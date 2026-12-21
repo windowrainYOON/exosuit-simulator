@@ -15,13 +15,24 @@ const Y = new Vector3(0, 1, 0);
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Stick deflection -> tilt degrees (signed). Log curve inside trim, steep outside. */
-export function shape(a: number): number {
+export function shape(a: number, i = cfg.innerMaxDeg, o = cfg.outerMaxDeg): number {
   const s = Math.min(Math.abs(a), 1);
-  const { trim, innerMaxDeg: i, outerMaxDeg: o, logK: k } = cfg;
+  const { trim, logK: k } = cfg;
   const d = s <= trim
     ? (i * Math.log1p((k * s) / trim)) / Math.log1p(k)
     : i + ((o - i) * (s - trim)) / (1 - trim);
   return Math.sign(a) * d;
+}
+
+/** Response multiplier: 1 inside trim, up to cfg.agility at full stick. */
+export function agility(inp: Input): number {
+  const a = Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry));
+  return 1 + (cfg.agility - 1) * clamp((a - cfg.trim) / (1 - cfg.trim), 0, 1);
+}
+
+/** Arm tuck (+) / spread (-): only when the sticks point in opposite x directions. */
+export function armThrottle(xL: number, xR: number): number {
+  return xL * xR < 0 ? Math.sign(xL) * Math.min(Math.abs(xL), Math.abs(xR)) : 0;
 }
 
 export class Suit {
@@ -39,6 +50,12 @@ export class Suit {
   thrust = 0;
   bank = 0; // cruise bank, rad, + = right
   hardLanded = false; // true for the step a hard landing happens
+  braked = false; // true for the step an emergency stop happens
+  throttle = 0; // cruise arm throttle, -1..1
+  pitchLatch = false; // cruise pitch ignored until sticks return to neutral
+  vsCmd = 0; // hover vertical speed command, ramps while a trigger is held
+  t = 0;
+  lowT = 0; // last time hands-up input was <= 0.3
 
   constructor() { this.reset(); }
 
@@ -50,6 +67,9 @@ export class Suit {
     this.heading = 0;
     this.mode = 'hover';
     this.stun = 0;
+    this.throttle = 0;
+    this.pitchLatch = false;
+    this.vsCmd = 0;
   }
 
   up() { return Y.clone().applyQuaternion(this.q); }
@@ -57,22 +77,31 @@ export class Suit {
   step(inp: Input, dt = DT) {
     const m = cfg.mass, g = cfg.g;
     this.hardLanded = false;
+    this.braked = false;
+    this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     const sx = clamp(xL + xR, -1, 1); // + = lean left
     const sy = clamp(yL + yR, -1, 1); // - = lean forward
-    const throttle = clamp(-(yL + yR) / 2, -1, 1);
+    const boost = agility(inp);
+    const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
+    if (handsUp <= cfg.brakeFrom) this.lowT = this.t;
     const u = this.up();
     const hq = new Quaternion().setFromAxisAngle(Y, this.heading);
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
     const tiltDeg = Math.acos(clamp(u.y, -1, 1)) / DEG;
     const fwdLean = u.dot(new Vector3(0, 0, 1).applyQuaternion(hq));
 
-    if (this.mode === 'hover' && hSpeed > cfg.cruiseEnterSpeed && tiltDeg > cfg.cruiseEnterTiltDeg && fwdLean > 0 && throttle > 0) {
+    if (this.mode === 'hover' && hSpeed > cfg.cruiseEnterSpeed && tiltDeg > cfg.cruiseEnterTiltDeg && fwdLean > 0 && sy < 0) {
       this.mode = 'cruise';
-    } else if (this.mode === 'cruise' && (this.vel.length() < cfg.cruiseExitSpeed || throttle < -0.8)) {
-      this.mode = 'hover'; // speed loss or flare (both sticks up)
-      this.heading = Math.atan2(this.vel.x, this.vel.z);
+      this.pitchLatch = true; // sticks are still held down from the hover lean
+    } else if (this.mode === 'cruise') {
+      // Emergency stop: hands snapped up fast (not a slow full nose-down).
+      this.braked = handsUp >= cfg.brakeStick && this.t - this.lowT <= cfg.brakeWindow;
+      if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
+        this.mode = 'hover';
+        this.heading = Math.atan2(this.vel.x, this.vel.z);
+      }
     }
 
     const force = new Vector3(0, -m * g, 0);
@@ -87,7 +116,7 @@ export class Suit {
       const brake = (v: number) => clamp(-cfg.brakeDegPerMps * v, -cfg.brakeMaxDeg, cfg.brakeMaxDeg);
       if (Math.abs(sy) < 0.05) pitch = brake(vH.z); // counter-tilt braking
       if (Math.abs(sx) < 0.05) lean = brake(vH.x);
-      this.heading += cfg.yawRateMax * ((yL - yR) / 2) * dt; // yL<0, yR>0 -> right turn (-)
+      this.heading += cfg.yawRateMax * boost * ((yL - yR) / 2) * dt; // yL<0, yR>0 -> right turn (-)
       // rotation.z < 0 leans the head toward +X (left).
       target = new Quaternion().setFromEuler(new Euler(pitch * DEG, this.heading, -lean * DEG, 'YXZ'));
 
@@ -100,11 +129,17 @@ export class Suit {
       force.add(this.FL).add(this.FR);
 
       // Feet thrust along body up, compensated for tilt, plus vertical speed hold.
-      const ay = cfg.vsGain * (cfg.vsMax * (inp.rt - inp.lt) - this.vel.y);
+      // Held trigger keeps accelerating the climb/descent; release stops fast and hovers.
+      const trig = inp.rt - inp.lt;
+      if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
+      this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
+      const ay = (trig === 0 ? cfg.vsStopGain : cfg.vsGain) * (this.vsCmd - this.vel.y);
       this.thrust = clamp((m * (g + ay)) / Math.max(u.y, cfg.minCos), 0, 6 * m * g);
       force.addScaledVector(this.vel, -cfg.dragHover * m * this.vel.length());
       this.bank = 0;
+      this.throttle = 0;
     } else {
+      this.vsCmd = 0;
       // Cruise: body along velocity, belly down, lift from the back, bank-to-turn.
       const V = this.vel.length();
       const vd = this.vel.clone().divideScalar(V);
@@ -115,13 +150,17 @@ export class Suit {
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 - gamma))
         .multiply(new Quaternion().setFromAxisAngle(Y, this.bank)); // + about local Y = right wing down
 
-      const gammaT = cfg.climbMaxDeg * DEG * (inp.rt - inp.lt);
+      // Aircraft pitch: hands down = nose up. Body moves opposite to the input.
+      if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
+      const gammaT = this.pitchLatch ? 0 : shape(-sy, cfg.cruisePitchInnerDeg, cfg.cruisePitchMaxDeg) * DEG;
       const aLift = clamp((g * Math.cos(gamma)) / Math.cos(this.bank) + cfg.climbGain * V * (gammaT - gamma), -2 * g, 6 * g)
         * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
       const back = new Vector3(0, 0, -1).applyQuaternion(this.q);
       force.addScaledVector(back, m * aLift);
-      this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(throttle, 0));
-      const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-throttle, 0));
+      // Arms tucked = accelerate, released = idle (slows to ~25 m/s), spread = airbrake.
+      this.throttle = armThrottle(xL, xR);
+      this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(this.throttle, 0));
+      const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-this.throttle, 0));
       force.addScaledVector(this.vel, -c * m * V);
       // Hands swept back along the body; thrust is carried by the feet term.
       this.FL.copy(u).multiplyScalar(this.thrust * 0.1);
@@ -138,7 +177,7 @@ export class Suit {
     if (e.w < 0) e.set(-e.x, -e.y, -e.z, -e.w);
     const s = Math.sqrt(Math.max(0, 1 - e.w * e.w));
     const err = s < 1e-6 ? new Vector3() : new Vector3(e.x, e.y, e.z).multiplyScalar((2 * Math.acos(clamp(e.w, -1, 1))) / s);
-    const wn = cfg.attWn;
+    const wn = cfg.attWn * boost;
     this.w.addScaledVector(err, wn * wn * dt).addScaledVector(this.w, -2 * wn * dt);
     const wl = this.w.length();
     if (wl > 1e-9) this.q.premultiply(new Quaternion().setFromAxisAngle(this.w.clone().divideScalar(wl), wl * dt)).normalize();

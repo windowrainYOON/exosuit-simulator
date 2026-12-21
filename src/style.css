@@ -36,3 +36,4 @@ body.nohud #show { display: block; }
 @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
 
 .lil-gui.root { z-index: 4; max-height: 80vh; }
+.cruise .trig { opacity: 0.3; }

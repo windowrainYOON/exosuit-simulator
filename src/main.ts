@@ -98,7 +98,7 @@ scene.add(dbgGroup);
 
 // --- State & tools ---
 const suit = new Suit();
-let paused = false, slow = false, acc = 0, landShake = 0;
+let paused = false, slow = false, acc = 0, landShake = 0, brakeFlash = 0;
 let gui: GUI | null = null;
 const camPos = new THREE.Vector3(0, 13, -8), camVel = new THREE.Vector3();
 let lastMode = suit.mode;
@@ -186,14 +186,21 @@ function feel(now: number, ratio: number, speed: number) {
     audio.osc.frequency.setTargetAtTime(40 + 30 * ratio, t, 0.05);
   }
   const act = gamepad()?.vibrationActuator;
-  if (suit.hardLanded) {
+  if (suit.braked) {
+    act?.playEffect('dual-rumble', { duration: 150, strongMagnitude: 0.8, weakMagnitude: 0.4 });
+    navigator.vibrate?.(80);
+  } else if (suit.hardLanded) {
     act?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 });
     navigator.vibrate?.(200);
   } else if (act && now - lastRumble > 100) {
     lastRumble = now;
     act.playEffect('dual-rumble', { duration: 120, strongMagnitude: Math.min(ratio * 0.15, 0.6), weakMagnitude: Math.min(speed / 90, 1) * 0.4 });
   }
-  if (suit.mode !== lastMode) { navigator.vibrate?.(40); lastMode = suit.mode; }
+  if (suit.mode !== lastMode) {
+    navigator.vibrate?.(40);
+    lastMode = suit.mode;
+    document.body.classList.toggle('cruise', suit.mode === 'cruise'); // dims LT/RT
+  }
 }
 
 // --- Loop ---
@@ -220,6 +227,7 @@ function frame(now: number) {
       suit.step(inp);
       acc -= DT;
       if (suit.hardLanded) landShake = 0.4;
+      if (suit.braked) brakeFlash = 1;
     }
   }
 
@@ -253,6 +261,7 @@ function frame(now: number) {
   camPos.addScaledVector(camVel, real);
   camera.position.copy(camPos);
   landShake = Math.max(0, landShake - real);
+  brakeFlash = Math.max(0, brakeFlash - real);
   const shake = Math.max(0, (speed - 40) / 50) * 0.05 + landShake * 0.5;
   camera.position.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0).multiplyScalar(shake));
   // Cruise: follow half of the bank so the horizon does not spin.
@@ -280,7 +289,8 @@ function frame(now: number) {
     frames = 0;
     hudT = now;
     const tilt = Math.round(Math.acos(Math.min(1, suit.up().y)) * 57.3);
-    hud.textContent = `${suit.mode.toUpperCase()}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | TILT ${tilt}° | T ${ratio.toFixed(2)}g | ${source} | ${fps} fps`;
+    const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
+    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | TILT ${tilt}° | T ${ratio.toFixed(2)}g | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);

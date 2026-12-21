@@ -1,8 +1,8 @@
 // Sign table: one row per stick direction. These gate the deploy.
 import { describe, expect, it } from 'vitest';
 import { Euler, Vector3 } from 'three';
-import { DT } from './config';
-import { type Input, shape, Suit, ZERO_INPUT } from './physics';
+import { cfg, DT } from './config';
+import { agility, armThrottle, type Input, shape, Suit, ZERO_INPUT } from './physics';
 
 const run = (s: Suit, inp: Partial<Input>, sec: number) => {
   for (let i = 0; i < sec / DT; i++) s.step({ ...ZERO_INPUT, ...inp });
@@ -71,9 +71,21 @@ describe('hover assists', () => {
     expect(Math.abs(s.pos.y - 10)).toBeLessThan(0.1);
   });
 
-  it('R2 climbs, L2 descends', () => {
-    expect(run(new Suit(), { rt: 1 }, 1).vel.y).toBeGreaterThan(3);
-    expect(run(new Suit(), { lt: 1 }, 1).vel.y).toBeLessThan(-3);
+  it('R2 climbs, L2 descends, and holding keeps accelerating', () => {
+    const up = run(new Suit(), { rt: 1 }, 1);
+    const v1 = up.vel.y;
+    expect(v1).toBeGreaterThan(2);
+    expect(run(up, { rt: 1 }, 2).vel.y).toBeGreaterThan(v1 + 5);
+    const dn = new Suit();
+    dn.pos.y = 300;
+    expect(run(dn, { lt: 1 }, 2).vel.y).toBeLessThan(-5);
+  });
+
+  it('trigger release stops fast and hovers', () => {
+    const s = run(new Suit(), { rt: 1 }, 3);
+    expect(s.vel.y).toBeGreaterThan(8);
+    run(s, {}, 1.5);
+    expect(Math.abs(s.vel.y)).toBeLessThan(0.5);
   });
 
   it('release: returns upright and brakes', () => {
@@ -86,26 +98,77 @@ describe('hover assists', () => {
 });
 
 describe('cruise', () => {
+  const TUCK = { lx: 1, rx: -1 }; // arms in = accelerate
   const cruising = () => {
     const s = new Suit();
     s.pos.y = 200;
-    return run(s, { ly: -1, ry: -1 }, 3);
+    run(s, { ly: -1, ry: -1 }, 1.5); // hover lean -> cruise
+    return run(s, TUCK, 3); // sticks y back to neutral releases the pitch latch
   };
 
-  it('full forward enters cruise and goes fast', () => {
+  it('full forward lean enters cruise; tuck accelerates', () => {
     const s = cruising();
     expect(s.mode).toBe('cruise');
-    expect(s.vel.length()).toBeGreaterThan(30);
+    expect(s.pitchLatch).toBe(false);
+    expect(s.vel.length()).toBeGreaterThan(40);
+  });
+
+  it('pitch latch: sticks still held down at entry do not pitch up', () => {
+    const s = new Suit();
+    s.pos.y = 200;
+    run(s, { ly: -1, ry: -1 }, 2);
+    expect(s.mode).toBe('cruise');
+    expect(s.pitchLatch).toBe(true);
+    expect(s.vel.y).toBeLessThan(3);
+  });
+
+  it('both hands down = nose up (climb), body moves opposite to input', () => {
+    const s = run(cruising(), { ...TUCK, ly: -0.6, ry: -0.6 }, 2);
+    expect(s.vel.y).toBeGreaterThan(5);
+  });
+
+  it('both hands up slowly = nose down (dive), no emergency stop', () => {
+    const s = cruising();
+    for (let i = 0; i <= 60; i++) s.step({ ...ZERO_INPUT, ...TUCK, ly: i / 120, ry: i / 120 }); // 0 -> 0.5 over 1 s
+    run(s, { ...TUCK, ly: 0.5, ry: 0.5 }, 1);
+    expect(s.mode).toBe('cruise');
+    expect(s.vel.y).toBeLessThan(-5);
+  });
+
+  it('hands snapped up fast = emergency stop to hover', () => {
+    const s = run(cruising(), { ly: 1, ry: 1 }, 0.05);
+    expect(s.mode).toBe('hover');
+  });
+
+  it('one hand snapped up does not stop', () => {
+    const s = run(cruising(), { ...TUCK, ry: 1 }, 0.05);
+    expect(s.mode).toBe('cruise');
+  });
+
+  it('arm throttle: opposite x only; one-hand x is pure roll', () => {
+    expect(armThrottle(1, -1)).toBe(1);
+    expect(armThrottle(-0.5, 0.8)).toBe(-0.5);
+    expect(armThrottle(0, 1)).toBe(0);
+    expect(armThrottle(0.5, 0.5)).toBe(0);
+  });
+
+  it('released arms slow to idle cruise (~25 m/s); spread brakes harder', () => {
+    const rel = run(cruising(), {}, 20);
+    expect(rel.mode).toBe('cruise');
+    expect(rel.vel.length()).toBeGreaterThan(18);
+    expect(rel.vel.length()).toBeLessThan(32);
+    const spread = run(cruising(), { lx: -1, rx: 1 }, 3);
+    expect(spread.vel.length()).toBeLessThan(run(cruising(), {}, 3).vel.length());
   });
 
   it('differential (left down, right up) banks right and turns right', () => {
-    const s = run(cruising(), { ly: -1, ry: 0 }, 3);
+    const s = run(cruising(), { ...TUCK, ly: -0.5, ry: 0.5 }, 3);
     expect(s.bank).toBeGreaterThan(0);
     expect(s.vel.x).toBeLessThan(0);
   });
 
   it('right stick right banks left and turns left', () => {
-    const s = run(cruising(), { ly: -0.5, ry: -0.5, rx: 1 }, 3);
+    const s = run(cruising(), { rx: 1 }, 3);
     expect(s.bank).toBeLessThan(0);
     expect(s.vel.x).toBeGreaterThan(0);
   });
@@ -113,14 +176,30 @@ describe('cruise', () => {
   it('holds altitude roughly at neutral', () => {
     const s = cruising();
     const y0 = s.pos.y;
-    run(s, { ly: -0.5, ry: -0.5 }, 5);
+    run(s, TUCK, 5);
     expect(s.mode).toBe('cruise');
     expect(Math.abs(s.pos.y - y0)).toBeLessThan(30);
   });
+});
 
-  it('flare (both sticks up) drops back to hover', () => {
-    const s = run(cruising(), { ly: 1, ry: 1 }, 0.1);
-    expect(s.mode).toBe('hover');
+describe('agility', () => {
+  it('1 inside trim, cfg.agility at full stick', () => {
+    expect(agility(ZERO_INPUT)).toBe(1);
+    expect(agility({ ...ZERO_INPUT, rx: 0.4 })).toBe(1);
+    expect(agility({ ...ZERO_INPUT, ly: -1 })).toBeCloseTo(cfg.agility);
+  });
+
+  it('full stick reaches a big lean faster than with agility off', () => {
+    const t = (ag: number) => {
+      const old = cfg.agility;
+      cfg.agility = ag;
+      const s = new Suit();
+      let i = 0;
+      while (s.up().x < Math.sin(60 * Math.PI / 180) && i < 600) s.step({ ...ZERO_INPUT, rx: 1 }), i++;
+      cfg.agility = old;
+      return i;
+    };
+    expect(t(1.8)).toBeLessThan(t(1));
   });
 });
 

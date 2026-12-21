@@ -11,7 +11,9 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 - Both sticks down (y < 0): exhaust -Z, reaction +Z, pitch forward (`rotation.x > 0`), accelerate forward.
 - Left down + right up: yaw right (heading decreases).
 - `F_x = +k_x(xL + xR)`, `F_z = -k_z(yL + yR)`, yaw rate `∝ (yL - yR)`.
-- Hover uses an attitude command (PD/SAS on quaternion error), target tilt clamped to ±82°. Cruise (auto when > 15 m/s and > 60° lean, exit < 8 m/s or flare) flies bank-to-turn.
+- Hover uses an attitude command (PD/SAS on quaternion error), target tilt clamped to ±82°. Cruise (auto when > 15 m/s and > 60° lean, exit < 8 m/s or emergency stop) flies bank-to-turn.
+- Cruise controls (body moves opposite to input): both hands down = nose up, up = nose down (flight path ±60°, pitch latched at entry until sticks return to neutral). Both hands snapped up fast = emergency stop to hover. Opposite x (`armThrottle`): arms tucked in = accelerate, spread out = airbrake, released = idle (~25 m/s). Sum x = roll, differential y = bank-to-turn.
+- Agility: past the trim boundary the SAS frequency and yaw rate scale up to `cfg.agility`.
 - Quaternion integration only, fixed timestep `DT = 1/60`.
 - Every sign rule above has a row in `src/physics.test.ts`. Change a sign only together with its test.
 
