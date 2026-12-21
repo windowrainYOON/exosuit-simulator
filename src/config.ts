@@ -12,9 +12,9 @@ export const cfg = {
   backwardScale: 0.7, // backward tilt/thrust is 30% weaker
 
   // Attitude SAS (PD on quaternion error)
-  attWn: 6, // rad/s natural frequency, critically damped
-  agility: 1.8, // response multiplier at full stick (ramps from the trim boundary)
-  yawRateMax: 1.5, // rad/s at full differential stick
+  attWn: 9, // rad/s natural frequency, critically damped
+  agility: 2.2, // response multiplier at full stick (ramps from the trim boundary)
+  yawRateMax: 2.5, // rad/s at full differential stick
 
   // Hover
   handAccel: 2, // m/s^2 per hand at full stick (reaction force)
@@ -37,9 +37,13 @@ export const cfg = {
   cruiseMaxAccel: 23, // extra with arms fully tucked; top ~90 m/s
   dragCruise: 0.0031, // 1/m; top speed ~90 m/s
   airbrake: 3, // drag multiplier at full brake
-  maxBankDeg: 70,
-  cruisePitchInnerDeg: 15, // flight path angle at the trim boundary
-  cruisePitchMaxDeg: 60, // flight path angle at full stick
+  maxBankDeg: 90, // bank at full stick (knife-edge for roll-pull turns)
+  cruiseBankInnerDeg: 25, // bank at the trim boundary
+  pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
+  pullMaxG: 7, // extra g at full pull
+  pushMaxG: 3, // max negative g (hands up)
+  liftMaxG: 9, // total lift cap
+  cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   climbGain: 2,
   brakeStick: 0.85, // emergency stop: hands-up input above this...
   brakeFrom: 0.3, // ...coming from below this...

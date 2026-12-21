@@ -145,15 +145,22 @@ export class Suit {
       const vd = this.vel.clone().divideScalar(V);
       const gamma = Math.asin(clamp(vd.y, -1, 1));
       this.heading = Math.atan2(vd.x, vd.z);
-      this.bank = cfg.maxBankDeg * DEG * clamp(-sx + (yR - yL) / 2, -1, 1);
+      // Bank: trim curve, so a big stick throw rolls much harder than a small one.
+      this.bank = shape(clamp(-sx + (yR - yL) / 2, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG;
       target = new Quaternion().setFromAxisAngle(Y, this.heading)
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 - gamma))
         .multiply(new Quaternion().setFromAxisAngle(Y, this.bank)); // + about local Y = right wing down
 
       // Aircraft pitch: hands down = nose up. Body moves opposite to the input.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
-      const gammaT = this.pitchLatch ? 0 : shape(-sy, cfg.cruisePitchInnerDeg, cfg.cruisePitchMaxDeg) * DEG;
-      const aLift = clamp((g * Math.cos(gamma)) / Math.cos(this.bank) + cfg.climbGain * V * (gammaT - gamma), -2 * g, 6 * g)
+      // Pitch is a body-axis g command (pull = lift along the back), so roll + pull = tight turn.
+      // Released: hold level flight. Wings-level pull stops at ±cruisePitchMaxDeg (no loops).
+      const p = this.pitchLatch ? 0 : -sy;
+      const maxGamma = DEG * cfg.cruisePitchMaxDeg;
+      let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
+      if ((pull > 0 && gamma > maxGamma) || (pull < 0 && gamma < -maxGamma)) pull = 0;
+      const hold = p === 0 ? cfg.climbGain * V * -gamma : 0;
+      const aLift = clamp((g * Math.cos(gamma)) / Math.max(Math.cos(this.bank), 0.3) + pull * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
         * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
       const back = new Vector3(0, 0, -1).applyQuaternion(this.q);
       force.addScaledVector(back, m * aLift);

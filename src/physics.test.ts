@@ -173,6 +173,24 @@ describe('cruise', () => {
     expect(s.vel.x).toBeGreaterThan(0);
   });
 
+  it('full roll reaches 70 deg bank within 0.5 s', () => {
+    const s = run(cruising(), { ...TUCK, rx: 1 }, 0.5);
+    const back = new Vector3(0, 0, -1).applyQuaternion(s.q); // lift axis tilts toward the turn
+    expect(Math.acos(back.y) * 180 / Math.PI).toBeGreaterThan(70);
+  });
+
+  it('roll + pull turns far tighter than roll alone at high speed', () => {
+    const turn = (pull: number) => {
+      const s = run(cruising(), TUCK, 3); // ~80 m/s
+      const h0 = Math.atan2(s.vel.x, s.vel.z);
+      run(s, { lx: 1, rx: -0.0001, ly: -pull, ry: -pull }, 2); // bank left (+ x) and pull
+      return Math.abs(Math.atan2(s.vel.x, s.vel.z) - h0);
+    };
+    const rollOnly = turn(0), rollPull = turn(1);
+    expect(rollPull).toBeGreaterThan(rollOnly * 1.5);
+    expect(rollPull).toBeGreaterThan(60 * Math.PI / 180); // > 60 deg in 2 s at speed
+  });
+
   it('holds altitude roughly at neutral', () => {
     const s = cruising();
     const y0 = s.pos.y;
