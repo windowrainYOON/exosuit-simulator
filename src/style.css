@@ -1,0 +1,38 @@
+:root {
+  --fg: rgba(255, 255, 255, 0.9);
+  --glass: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.35);
+  --on: rgba(64, 224, 255, 0.45);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+body { font: 13px/1.4 ui-monospace, Menlo, monospace; color: var(--fg); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+canvas { display: block; }
+button { font: inherit; color: var(--fg); background: var(--glass); border: 1px solid var(--line); border-radius: 8px; min-width: 44px; min-height: 44px; touch-action: none; }
+button:active, button.on { background: var(--on); }
+button:focus-visible { outline: 2px solid var(--on); }
+
+#bar { position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; z-index: 3; }
+#hud { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 8px; background: rgba(0, 0, 0, 0.35); border-radius: 6px; }
+#show { position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); display: none; z-index: 3; }
+body.nohud #ui { display: none; }
+body.nohud #show { display: block; }
+
+.zone { position: fixed; top: 64px; bottom: 0; width: 50%; z-index: 1; }
+.zone.l { left: 0; }
+.zone.r { right: 0; }
+.base { position: absolute; bottom: max(40px, env(safe-area-inset-bottom)); width: 120px; height: 120px; margin: -60px; border: 1px solid var(--line); border-radius: 50%; background: var(--glass); opacity: 0.5; pointer-events: none; }
+.zone.l .base { left: calc(max(40px, env(safe-area-inset-left)) + 60px); }
+.zone.r .base { right: calc(max(40px, env(safe-area-inset-right)) + 60px); }
+.zone .base:not(.on) { bottom: calc(max(40px, env(safe-area-inset-bottom)) + 60px); }
+.base.on { opacity: 1; }
+.knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
+.trig { position: fixed; bottom: calc(max(40px, env(safe-area-inset-bottom)) + 140px); width: 64px; z-index: 2; }
+.trig.lt { left: calc(max(40px, env(safe-area-inset-left)) + 28px); }
+.trig.rt { right: calc(max(40px, env(safe-area-inset-right)) + 28px); }
+@media (pointer: fine) { .zone, .trig { display: none; } }
+
+#rotate { display: none; position: fixed; inset: 0; z-index: 9; background: #000; align-items: center; justify-content: center; font-size: 16px; }
+@media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+
+.lil-gui.root { z-index: 4; max-height: 80vh; }

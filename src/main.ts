@@ -1,0 +1,286 @@
+// Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
+import * as THREE from 'three';
+import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
+import { cfg, DT } from './config';
+import { gamepad, readInput, setupTouch, source } from './input';
+import { Suit } from './physics';
+import './style.css';
+
+const mobile = matchMedia('(pointer: coarse)').matches;
+
+// --- Scene ---
+const renderer = new THREE.WebGLRenderer({ antialias: !mobile });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fb4c8);
+scene.fog = new THREE.Fog(0x9fb4c8, 200, 1800);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 3000);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445544, 2.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(100, 200, 50);
+scene.add(sun);
+
+// World: 4 km ground, grid, instanced box buildings (no collision).
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x5d6b55 }));
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground, new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545));
+{
+  const n = mobile ? 300 : 600;
+  const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x8a8f96 }), n);
+  const mtx = new THREE.Matrix4(), col = new THREE.Color();
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < n; i++) {
+    // Clusters around a few centers so there is something to fly past.
+    const c = i % 12, a = c * 0.52, r = 300 + (c % 3) * 400;
+    const x = Math.cos(a) * r + (rnd() - 0.5) * 300, z = Math.sin(a) * r + (rnd() - 0.5) * 300;
+    const w = 10 + rnd() * 25, h = 15 + rnd() ** 2 * 150;
+    if (Math.hypot(x, z) < 60) continue;
+    mtx.makeScale(w, h, w).setPosition(x, h / 2, z);
+    box.setMatrixAt(i, mtx);
+    box.setColorAt(i, col.setHSL(0.6, 0.05, 0.4 + rnd() * 0.3));
+  }
+  scene.add(box);
+}
+
+// Suit: primitives, origin at the CoM (shoulders), feet at -comHeight.
+const metal = new THREE.MeshLambertMaterial({ color: 0x50555c });
+const glow = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
+const flameMat = new THREE.MeshBasicMaterial({ color: 0x9ff3ff, transparent: true, opacity: 0.7 });
+const suitObj = new THREE.Group();
+const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z = 0) => {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  return m;
+};
+suitObj.add(
+  part(new THREE.BoxGeometry(0.45, 0.65, 0.26), metal, 0, -0.3),
+  part(new THREE.SphereGeometry(0.13), metal, 0, 0.2),
+  part(new THREE.BoxGeometry(0.06, 0.04, 0.02), glow, 0, 0.22, 0.12), // visor marks the front (+Z)
+  part(new THREE.CylinderGeometry(0.06, 0.06, 0.02), glow, 0, -0.2, 0.14).rotateX(Math.PI / 2),
+  part(new THREE.BoxGeometry(0.14, 0.8, 0.16), metal, 0.11, -1.0),
+  part(new THREE.BoxGeometry(0.14, 0.8, 0.16), metal, -0.11, -1.0),
+);
+const flame = () => {
+  const f = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1, 8).rotateX(Math.PI).translate(0, -0.5, 0), flameMat);
+  return f; // wide at the nozzle, extends along -Y; scale.y = length
+};
+const feetFlame = flame();
+feetFlame.position.set(0, -cfg.comHeight, 0);
+suitObj.add(feetFlame);
+const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
+  const pivot = new THREE.Group();
+  pivot.position.set(x, 0, 0);
+  pivot.add(part(new THREE.BoxGeometry(0.1, 0.65, 0.1), metal, 0, -0.33));
+  const f = flame();
+  f.position.y = -0.65; // exhaust leaves the palm along the arm
+  pivot.add(f);
+  suitObj.add(pivot);
+  return { pivot, f };
+});
+scene.add(suitObj);
+
+// Feet trail.
+const TRAIL = 300;
+const trailPos = new Float32Array(TRAIL * 3);
+const trailGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+scene.add(new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })));
+
+// Debug vectors (V): exhaust J orange, reaction F blue, feet red, velocity green.
+const arrow = (c: number) => new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 1, c);
+const dbg = { JL: arrow(0xff9933), JR: arrow(0xff9933), FL: arrow(0x3399ff), FR: arrow(0x3399ff), feet: arrow(0xff3333), vel: arrow(0x33ff66) };
+const dbgGroup = new THREE.Group();
+dbgGroup.add(...Object.values(dbg));
+dbgGroup.visible = false;
+scene.add(dbgGroup);
+
+// --- State & tools ---
+const suit = new Suit();
+let paused = false, slow = false, acc = 0, landShake = 0;
+let gui: GUI | null = null;
+const camPos = new THREE.Vector3(0, 13, -8), camVel = new THREE.Vector3();
+let lastMode = suit.mode;
+
+function resetAll() {
+  suit.reset();
+  camPos.set(0, 13, -8);
+  camVel.set(0, 0, 0);
+  for (let i = 0; i < TRAIL; i++) trailPos.set([0, 10 - cfg.comHeight, 0], i * 3);
+}
+resetAll();
+
+function toggleGui() {
+  if (gui) { gui.destroy(); gui = null; return; }
+  gui = new GUI({ title: 'Tuning (G)' });
+  for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
+    const v = cfg[k];
+    gui.add(cfg, k, 0, Math.max(1, v * 3));
+  }
+  gui.add({ copy: () => navigator.clipboard?.writeText(JSON.stringify(cfg, null, 2)) }, 'copy').name('Copy JSON');
+}
+
+const actions: Record<string, () => void> = {
+  KeyR: resetAll,
+  KeyP: () => (paused = !paused),
+  KeyT: () => (slow = !slow),
+  KeyG: toggleGui,
+  KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
+  KeyH: () => document.body.classList.toggle('nohud'),
+};
+addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
+for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); actions[b.dataset.k!]?.(); });
+}
+setupTouch(document.getElementById('ui')!);
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+// --- Audio: synthesized thrust (noise + low saw), started on first gesture ---
+let audio: { ctx: AudioContext; gain: GainNode; filter: BiquadFilterNode; osc: OscillatorNode } | null = null;
+function startAudio() {
+  if (audio) return;
+  const ctx = new AudioContext();
+  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const noise = ctx.createBufferSource();
+  noise.buffer = buf;
+  noise.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.Q.value = 0.7;
+  const osc = ctx.createOscillator();
+  osc.type = 'sawtooth';
+  const oscGain = ctx.createGain();
+  oscGain.gain.value = 0.15;
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  noise.connect(filter).connect(gain);
+  osc.connect(oscGain).connect(gain);
+  gain.connect(ctx.destination);
+  noise.start();
+  osc.start();
+  audio = { ctx, gain, filter, osc };
+}
+const firstGesture = () => {
+  startAudio();
+  if (mobile) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape').catch(() => {});
+  }
+};
+addEventListener('pointerdown', firstGesture, { once: true });
+addEventListener('keydown', firstGesture, { once: true });
+
+let lastRumble = 0;
+function feel(now: number, ratio: number, speed: number) {
+  if (audio) {
+    const t = audio.ctx.currentTime;
+    audio.gain.gain.setTargetAtTime(paused ? 0 : 0.05 + 0.25 * Math.min(ratio / 2, 1), t, 0.05);
+    audio.filter.frequency.setTargetAtTime(300 + 1500 * Math.min(ratio / 2, 1) + speed * 10, t, 0.05);
+    audio.osc.frequency.setTargetAtTime(40 + 30 * ratio, t, 0.05);
+  }
+  const act = gamepad()?.vibrationActuator;
+  if (suit.hardLanded) {
+    act?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 });
+    navigator.vibrate?.(200);
+  } else if (act && now - lastRumble > 100) {
+    lastRumble = now;
+    act.playEffect('dual-rumble', { duration: 120, strongMagnitude: Math.min(ratio * 0.15, 0.6), weakMagnitude: Math.min(speed / 90, 1) * 0.4 });
+  }
+  if (suit.mode !== lastMode) { navigator.vibrate?.(40); lastMode = suit.mode; }
+}
+
+// --- Loop ---
+const Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
+const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+const hud = document.getElementById('hud')!;
+let last = performance.now(), hudT = 0, frames = 0, fps = 0;
+
+function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3, scale: number) {
+  const l = v.length() * scale;
+  a.position.copy(origin);
+  a.visible = l > 0.01;
+  if (a.visible) a.setDirection(tmp2.copy(v).normalize()), a.setLength(l, Math.min(0.4, l * 0.3), 0.2);
+}
+
+function frame(now: number) {
+  requestAnimationFrame(frame);
+  const real = Math.min((now - last) / 1000, 0.1);
+  last = now;
+  const inp = readInput(real);
+  if (!paused) {
+    acc += real * (slow ? 0.25 : 1);
+    for (let n = 0; acc >= DT && n < 8; n++) {
+      suit.step(inp);
+      acc -= DT;
+      if (suit.hardLanded) landShake = 0.4;
+    }
+  }
+
+  const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
+  suitObj.position.copy(suit.pos);
+  suitObj.quaternion.copy(suit.q);
+
+  // Arms point along their exhaust (body frame); flames scale with thrust.
+  const inv = suit.q.clone().invert();
+  [suit.JL, suit.JR].forEach((J, i) => {
+    const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
+    const dir = jb.clone().multiplyScalar(2.5).add(DOWN).normalize();
+    arms[i].pivot.quaternion.setFromUnitVectors(DOWN, dir);
+    arms[i].f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
+  });
+  feetFlame.scale.set(1, 0.3 + Math.min(ratio, 4) * 0.5, 1);
+
+  // Trail from the feet.
+  trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);
+  const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos);
+  trailPos.set([feet.x, feet.y, feet.z], 0);
+  trailGeo.attributes.position.needsUpdate = true;
+  trailGeo.computeBoundingSphere();
+
+  // Chase camera: spring-damper. Hover follows heading, cruise follows velocity.
+  const cruise = suit.mode === 'cruise';
+  const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading));
+  const want = suit.pos.clone().addScaledVector(back, cruise ? 10 : 8).add(new THREE.Vector3(0, cruise ? 2.5 : 3, 0));
+  const k = 40;
+  camVel.addScaledVector(want.sub(camPos), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
+  camPos.addScaledVector(camVel, real);
+  camera.position.copy(camPos);
+  landShake = Math.max(0, landShake - real);
+  const shake = Math.max(0, (speed - 40) / 50) * 0.05 + landShake * 0.5;
+  camera.position.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0).multiplyScalar(shake));
+  // Cruise: follow half of the bank so the horizon does not spin.
+  camera.up.copy(cruise ? new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q).lerp(Y, 0.5).normalize() : Y);
+  camera.lookAt(suit.pos.clone().addScaledVector(back, -2));
+  camera.fov = 60 + Math.min(speed, 90) * 0.25;
+  camera.updateProjectionMatrix();
+
+  if (dbgGroup.visible) {
+    const s = 2 / mg, hands = [0.3, -0.3].map((x) => new THREE.Vector3(x, -0.65, 0).applyQuaternion(suit.q).add(suit.pos));
+    setArrow(dbg.JL, hands[0], suit.JL, s * 5);
+    setArrow(dbg.JR, hands[1], suit.JR, s * 5);
+    setArrow(dbg.FL, hands[0], suit.FL, s * 5);
+    setArrow(dbg.FR, hands[1], suit.FR, s * 5);
+    setArrow(dbg.feet, feet, suit.Ffeet, s);
+    setArrow(dbg.vel, suit.pos, suit.vel, 0.2);
+  }
+
+  feel(now, ratio, speed);
+  renderer.render(scene, camera);
+
+  frames++;
+  if (now - hudT > 250) {
+    fps = Math.round((frames * 1000) / (now - hudT));
+    frames = 0;
+    hudT = now;
+    const tilt = Math.round(Math.acos(Math.min(1, suit.up().y)) * 57.3);
+    hud.textContent = `${suit.mode.toUpperCase()}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | TILT ${tilt}° | T ${ratio.toFixed(2)}g | ${source} | ${fps} fps`;
+  }
+}
+requestAnimationFrame(frame);
