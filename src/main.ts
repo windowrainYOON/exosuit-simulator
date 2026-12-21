@@ -100,12 +100,12 @@ scene.add(dbgGroup);
 const suit = new Suit();
 let paused = false, slow = false, acc = 0, landShake = 0, brakeFlash = 0;
 let gui: GUI | null = null;
-const camPos = new THREE.Vector3(0, 13, -8), camVel = new THREE.Vector3();
+const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let lastMode = suit.mode;
 
 function resetAll() {
   suit.reset();
-  camPos.set(0, 13, -8);
+  camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
   for (let i = 0; i < TRAIL; i++) trailPos.set([0, 10 - cfg.comHeight, 0], i * 3);
 }
@@ -252,14 +252,15 @@ function frame(now: number) {
   trailGeo.attributes.position.needsUpdate = true;
   trailGeo.computeBoundingSphere();
 
-  // Chase camera: spring-damper. Hover follows heading, cruise follows velocity.
+  // Chase camera: spring-damper on the offset from the suit, so speed adds no lag distance.
+  // Hover follows heading, cruise follows velocity.
   const cruise = suit.mode === 'cruise';
   const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading));
-  const want = suit.pos.clone().addScaledVector(back, cruise ? 10 : 8).add(new THREE.Vector3(0, cruise ? 2.5 : 3, 0));
+  const want = back.clone().multiplyScalar(cruise ? 6 : 8).add(new THREE.Vector3(0, cruise ? 1.5 : 3, 0));
   const k = 40;
-  camVel.addScaledVector(want.sub(camPos), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
-  camPos.addScaledVector(camVel, real);
-  camera.position.copy(camPos);
+  camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
+  camOff.addScaledVector(camVel, real);
+  camera.position.copy(suit.pos).add(camOff);
   landShake = Math.max(0, landShake - real);
   brakeFlash = Math.max(0, brakeFlash - real);
   const shake = Math.max(0, (speed - 40) / 50) * 0.05 + landShake * 0.5;
@@ -267,7 +268,7 @@ function frame(now: number) {
   // Cruise: follow half of the bank so the horizon does not spin.
   camera.up.copy(cruise ? new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q).lerp(Y, 0.5).normalize() : Y);
   camera.lookAt(suit.pos.clone().addScaledVector(back, -2));
-  camera.fov = 60 + Math.min(speed, 90) * 0.25;
+  camera.fov = 60 + Math.min(speed, 90) * 0.12;
   camera.updateProjectionMatrix();
 
   if (dbgGroup.visible) {
