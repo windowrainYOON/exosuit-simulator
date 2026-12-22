@@ -88,6 +88,17 @@ describe('hover assists', () => {
     expect(Math.abs(s.vel.y)).toBeLessThan(0.5);
   });
 
+  it('hover assist: steering holds a lower drift speed than with assist off', () => {
+    const v = (assist: number) => {
+      const old = cfg.hoverAssist;
+      cfg.hoverAssist = assist;
+      const s = run(new Suit(), { rx: 0.4 }, 6);
+      cfg.hoverAssist = old;
+      return s.vel.length();
+    };
+    expect(v(0.3)).toBeLessThan(v(0) * 0.9);
+  });
+
   it('release: returns upright and brakes', () => {
     const s = run(new Suit(), { ly: -0.4, ry: -0.4 }, 2);
     const v0 = s.vel.length();
@@ -178,6 +189,11 @@ describe('cruise', () => {
     expect(roll(big)).toBeGreaterThan(roll(small) * 2);
   });
 
+  it('full differential roll rate stays near cfg.rollRateMax (no agility boost)', () => {
+    const s = run(cruising(), { ...TUCK, ly: -1, ry: 1 }, 0.25);
+    expect(s.rollAcc).toBeLessThanOrEqual(cfg.rollRateMax * 0.25 + 1e-9);
+  });
+
   it('held differential rolls past inverted; sticks back to neutral recovers level', () => {
     const s = cruising();
     let inverted = false;
@@ -236,17 +252,17 @@ describe('agility', () => {
     expect(agility({ ...ZERO_INPUT, ly: -1 })).toBeCloseTo(cfg.agility);
   });
 
-  it('full stick reaches a big lean faster than with agility off', () => {
+  it('hover: full stick reaches a big lean faster than with agility off', () => {
     const t = (ag: number) => {
-      const old = cfg.agility;
-      cfg.agility = ag;
+      const old = cfg.hoverAgility;
+      cfg.hoverAgility = ag;
       const s = new Suit();
       let i = 0;
       while (s.up().x < Math.sin(60 * Math.PI / 180) && i < 600) s.step({ ...ZERO_INPUT, rx: 1 }), i++;
-      cfg.agility = old;
+      cfg.hoverAgility = old;
       return i;
     };
-    expect(t(1.8)).toBeLessThan(t(1));
+    expect(t(2)).toBeLessThan(t(1));
   });
 });
 

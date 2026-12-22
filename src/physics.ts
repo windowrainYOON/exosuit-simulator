@@ -26,9 +26,9 @@ export function shape(a: number, i = cfg.innerMaxDeg, o = cfg.outerMaxDeg): numb
 }
 
 /** Response multiplier: 1 inside trim, up to cfg.agility at full stick. */
-export function agility(inp: Input): number {
+export function agility(inp: Input, max = cfg.agility): number {
   const a = Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry));
-  return 1 + (cfg.agility - 1) * clamp((a - cfg.trim) / (1 - cfg.trim), 0, 1);
+  return 1 + (max - 1) * clamp((a - cfg.trim) / (1 - cfg.trim), 0, 1);
 }
 
 /** Arm tuck (+) / spread (-): only when the sticks point in opposite x directions. */
@@ -87,7 +87,6 @@ export class Suit {
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     const sx = clamp(xL + xR, -1, 1); // + = lean left
     const sy = clamp(yL + yR, -1, 1); // - = lean forward
-    const boost = agility(inp);
     const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
     if (handsUp <= cfg.brakeFrom) this.lowT = this.t;
     const u = this.up();
@@ -108,6 +107,8 @@ export class Suit {
       }
     }
 
+    const hover = this.mode === 'hover';
+    const boost = agility(inp, hover ? cfg.hoverAgility : cfg.agility);
     const force = new Vector3(0, -m * g, 0);
     let target: Quaternion;
 
@@ -118,8 +119,9 @@ export class Suit {
       let lean = shape(sx); // + = left (+X)
       const vH = this.vel.clone().applyQuaternion(hq.clone().invert());
       const brake = (v: number) => clamp(-cfg.brakeDegPerMps * v, -cfg.brakeMaxDeg, cfg.brakeMaxDeg);
-      if (Math.abs(sy) < 0.05) pitch = brake(vH.z); // counter-tilt braking
-      if (Math.abs(sx) < 0.05) lean = brake(vH.x);
+      // Counter-tilt braking when released; a lighter share of it while steering keeps drift in check.
+      pitch = Math.abs(sy) < 0.05 ? brake(vH.z) : pitch + cfg.hoverAssist * brake(vH.z);
+      lean = Math.abs(sx) < 0.05 ? brake(vH.x) : lean + cfg.hoverAssist * brake(vH.x);
       this.heading += cfg.yawRateMax * boost * ((yL - yR) / 2) * dt; // yL<0, yR>0 -> right turn (-)
       // rotation.z < 0 leans the head toward +X (left).
       target = new Quaternion().setFromEuler(new Euler(pitch * DEG, this.heading, -lean * DEG, 'YXZ'));
@@ -155,7 +157,7 @@ export class Suit {
       // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
       // Sticks back to neutral: target snaps to level and the SAS rolls back.
       const diff = (yR - yL) / 2;
-      this.rollAcc = Math.abs(diff) > 0.05 ? wrapPi(this.rollAcc + cfg.rollRateMax * boost * shape(diff, 0.25, 1) * dt) : 0;
+      this.rollAcc = Math.abs(diff) > 0.05 ? wrapPi(this.rollAcc + cfg.rollRateMax * shape(diff, 0.25, 1) * dt) : 0;
       this.bank = wrapPi(this.bank + this.rollAcc);
       target = new Quaternion().setFromAxisAngle(Y, this.heading)
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 - gamma))
@@ -195,7 +197,7 @@ export class Suit {
     if (e.w < 0) e.set(-e.x, -e.y, -e.z, -e.w);
     const s = Math.sqrt(Math.max(0, 1 - e.w * e.w));
     const err = s < 1e-6 ? new Vector3() : new Vector3(e.x, e.y, e.z).multiplyScalar((2 * Math.acos(clamp(e.w, -1, 1))) / s);
-    const wn = cfg.attWn * boost;
+    const wn = (hover ? cfg.hoverWn : cfg.attWn) * boost;
     // Implicit PD step: stays stable at high wn*dt (explicit Euler blew up near wn = 30).
     this.w.addScaledVector(err, wn * wn * dt).divideScalar(1 + 2 * wn * dt + wn * wn * dt * dt);
     const wl = this.w.length();

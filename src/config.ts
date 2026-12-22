@@ -13,8 +13,11 @@ export const cfg = {
 
   // Attitude SAS (PD on quaternion error)
   attWn: 11, // rad/s natural frequency, critically damped
-  agility: 2.6, // response multiplier at full stick (ramps from the trim boundary)
-  yawRateMax: 2.5, // rad/s at full differential stick
+  agility: 2.6, // cruise response multiplier at full stick (ramps from the trim boundary)
+  hoverWn: 6, // rad/s, hover SAS: calmer than cruise
+  hoverAgility: 1.3, // hover response multiplier at full stick
+  hoverAssist: 0.3, // share of counter-tilt braking kept while steering in hover
+  yawRateMax: 1.8, // rad/s at full differential stick
 
   // Hover
   handAccel: 2, // m/s^2 per hand at full stick (reaction force)
@@ -39,7 +42,7 @@ export const cfg = {
   airbrake: 6, // drag multiplier at full brake
   maxBankDeg: 90, // bank at full stick (knife-edge for roll-pull turns)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
-  rollRateMax: 4.5, // rad/s continuous roll at full differential y
+  rollRateMax: 3, // rad/s continuous roll at full differential y
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
   pullMaxG: 9, // extra g at full pull
   pushMaxG: 3, // max negative g (hands up)
