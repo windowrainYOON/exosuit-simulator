@@ -136,16 +136,45 @@ const placeEnemy = (v: THREE.Vector3, near: boolean) => {
 };
 for (let i = 0; i < 24; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 8)); respawnAt.push(0); } // 8 ahead of the start
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
-scene.add(new THREE.Points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
+// Geometries below are rewritten every frame, so their bounding spheres go stale: never frustum-cull them.
+const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
+scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
 const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 100, LOCK_MAX = 500, LOCK_N = 4, LOCK_TIME = 1;
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, white points; flashes on hit.
 const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number }[] = [];
-const missileGeo = new THREE.BufferGeometry();
-scene.add(new THREE.Points(missileGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false })));
+// Fixed-size buffers + draw range (geometry that starts empty and is replaced each frame did not draw).
+const pool = (n: number, color = false) => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  if (color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  g.setDrawRange(0, 0);
+  return g;
+};
+const fill = (g: THREE.BufferGeometry, ps: THREE.Vector3[], cs?: THREE.Color[]) => {
+  const pa = g.getAttribute('position') as THREE.BufferAttribute, n = Math.min(ps.length, pa.count);
+  for (let i = 0; i < n; i++) { pa.setXYZ(i, ps[i].x, ps[i].y, ps[i].z); if (cs) (g.getAttribute('color') as THREE.BufferAttribute).setXYZ(i, cs[i].r, cs[i].g, cs[i].b); }
+  pa.needsUpdate = true;
+  if (cs) g.getAttribute('color').needsUpdate = true;
+  g.setDrawRange(0, n);
+};
+const missileGeo = pool(64);
+scene.add(points(missileGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false })));
 const flashes: { m: THREE.Mesh; age: number }[] = [];
+// Smoke trail: puffs every ~1.5 m along each missile path, fading into the sky color over SMOKE_LIFE s.
+const SMOKE_LIFE = 1.6, smoke: { p: THREE.Vector3; age: number }[] = [];
+const smokeGeo = pool(6000, true);
+const puff = (() => { // soft round sprite so near puffs are not big squares
+  const cv = document.createElement('canvas'); cv.width = cv.height = 32;
+  const g = cv.getContext('2d')!, r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  r.addColorStop(0, 'rgba(255,255,255,0.9)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(cv);
+})();
+scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
+const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 let lastFire = 0;
 function fire() {
   const now = performance.now();
@@ -174,9 +203,17 @@ function updateMissiles(dt: number) {
     if (m.age > 6 || !alive(m.t)) { missiles.splice(j, 1); continue; }
     const speed = Math.min(40 + m.age * 200, 180); // boosts to 180 m/s
     m.v.lerp(to.multiplyScalar(speed / Math.max(d, 1e-3)), Math.min(1, dt * (m.age < 0.25 ? 1 : 6))); // steers in after launch
+    const from = m.p.clone();
     m.p.addScaledVector(m.v, dt);
+    const n = Math.min(20, Math.ceil(from.distanceTo(m.p) / 1.5));
+    for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(m.p, q / n), age: (1 - q / n) * dt });
   }
-  missileGeo.setFromPoints(missiles.map((m) => m.p));
+  for (let j = smoke.length - 1; j >= 0; j--) {
+    const f = smoke[j]; f.age += dt; f.p.y += dt * 0.8; // drifts up a little
+    if (f.age > SMOKE_LIFE) smoke.splice(j, 1);
+  }
+  fill(smokeGeo, smoke.map((f) => f.p), smoke.map((f) => smokeNew.clone().lerp(sky, f.age / SMOKE_LIFE)));
+  fill(missileGeo, missiles.map((m) => m.p));
   for (let j = flashes.length - 1; j >= 0; j--) {
     const f = flashes[j]; f.age += dt;
     f.m.scale.setScalar(2 + f.age * 40); (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - f.age / 0.4;
