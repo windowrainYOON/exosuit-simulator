@@ -42,7 +42,7 @@ export class Suit {
   q = new Quaternion();
   w = new Vector3(); // angular velocity, world frame
   heading = 0; // rad about +Y; forward = (sin, 0, cos)
-  mode: 'hover' | 'cruise' = 'hover';
+  mode: 'hover' | 'cruise' | 'flip' = 'hover'; // flip = scripted superhero-landing tumble
   stun = 0; // hard-landing freeze timer
   // Telemetry, world frame, newtons.
   JL = new Vector3(); JR = new Vector3();
@@ -59,6 +59,12 @@ export class Suit {
   throttle = 0; // cruise arm throttle, -1..1
   pitchLatch = false; // cruise pitch ignored until sticks return to neutral
   vsCmd = 0; // hover vertical speed command, ramps while a trigger is held
+  vClimb = false; // cruise: full pull near vertical, body aligned straight up, gravity compensated
+  slam = false; // after the flip: feet-first drop into the ground, input ignored
+  flipT = 0;
+  flipQ0 = new Quaternion();
+  flipAxis = new Vector3(1, 0, 0);
+  flipAngle = 0;
   t = 0;
   lowT = 0; // last time hands-up input was <= 0.3
 
@@ -76,6 +82,8 @@ export class Suit {
     this.pitchLatch = false;
     this.vsCmd = 0;
     this.rollAcc = 0;
+    this.vClimb = false;
+    this.slam = false;
   }
 
   up() { return Y.clone().applyQuaternion(this.q); }
@@ -87,6 +95,10 @@ export class Suit {
     this.braked = false;
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
+    if (this.slam) inp = ZERO_INPUT;
+    // Steep dive close to the ground: superhero landing (tumble, then feet-first slam).
+    if (this.mode === 'cruise' && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) this.startFlip();
+    if (this.mode === 'flip') { this.flipStep(dt); return; }
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     const sx = clamp(xL + xR, -1, 1); // + = lean left
     const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
@@ -106,7 +118,7 @@ export class Suit {
       this.braked = handsUp >= cfg.brakeStick && this.t - this.lowT <= cfg.brakeWindow;
       if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
         this.mode = 'hover';
-        this.heading = Math.atan2(this.vel.x, this.vel.z);
+        if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
       }
     }
 
@@ -146,6 +158,7 @@ export class Suit {
       // Past minCos the thrust fades with u.y, so a body lying flat (just after an emergency stop) is not shoved forward.
       const uy = u.y >= cfg.minCos ? u.y : cfg.minCos ** 2 / Math.max(u.y, 1e-6);
       this.thrust = clamp((m * (g + ay)) / uy, 0, 6 * m * g);
+      if (this.slam) this.thrust = 0.2 * m * g; // superhero landing: keep dropping until the feet hit
       force.addScaledVector(this.vel, -m * Math.min(cfg.dragHover * this.vel.length(), (cfg.maxDecelG * g) / Math.max(this.vel.length(), 1e-6)));
       this.bank = 0;
       this.rollAcc = 0;
@@ -156,7 +169,7 @@ export class Suit {
       const V = this.vel.length();
       const vd = this.vel.clone().divideScalar(V);
       const gamma = Math.asin(clamp(vd.y, -1, 1));
-      this.heading = Math.atan2(vd.x, vd.z);
+      if (Math.hypot(vd.x, vd.z) > 0.05) this.heading = Math.atan2(vd.x, vd.z); // undefined straight up: keep it
       // Bank: trim curve, so a big stick throw rolls much harder than a small one.
       this.bank = shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG;
       // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
@@ -173,7 +186,9 @@ export class Suit {
       // Pitch is a body-axis g command (pull = lift along the back), so roll + pull = tight turn.
       // Released: hold level flight. Wings-level pull stops at ±cruisePitchMaxDeg (no loops).
       const p = this.pitchLatch ? 0 : -sy;
-      const maxGamma = DEG * cfg.cruisePitchMaxDeg;
+      // Full pull may go on past the normal limit to straight up (vertical climb); a partial pull stops there.
+      const maxGamma = DEG * (p >= cfg.vClimbStick ? 88 : cfg.cruisePitchMaxDeg);
+      this.vClimb = p >= cfg.vClimbStick && gamma > 70 * DEG;
       let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
       if ((pull > 0 && gamma > maxGamma) || (pull < 0 && gamma < -maxGamma)) pull = 0;
       if (pull > 0) pull *= Math.min(1, (V / cfg.cornerSpeed) ** 2); // less g at low speed, like real lift
@@ -188,6 +203,7 @@ export class Suit {
       // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
       this.throttle = armThrottle(xL, xR);
       this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(this.throttle, 0));
+      if (this.vClimb) this.thrust += m * g * Math.sin(gamma); // feet carry the weight: speed holds going straight up
       const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-this.throttle, 0));
       force.addScaledVector(this.vel, -m * Math.min(c * V, (cfg.maxDecelG * g) / V));
       // Arms follow the sticks (visual/telemetry only; thrust is carried by the feet term).
@@ -217,7 +233,41 @@ export class Suit {
 
     this.vel.addScaledVector(force, dt / m);
     this.pos.addScaledVector(this.vel, dt);
+    this.ground();
+  }
 
+  private startFlip() {
+    this.mode = 'flip';
+    this.flipT = 0;
+    this.vClimb = false;
+    this.flipQ0.copy(this.q);
+    if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
+    // Turn from the dive attitude to upright, plus one full extra turn about the same axis.
+    const d = new Quaternion().setFromAxisAngle(Y, this.heading).multiply(this.q.clone().invert());
+    if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
+    const sh = Math.sqrt(Math.max(0, 1 - d.w * d.w));
+    if (sh < 1e-4) this.flipAxis.set(1, 0, 0).applyAxisAngle(Y, this.heading);
+    else this.flipAxis.set(d.x / sh, d.y / sh, d.z / sh);
+    this.flipAngle = 2 * Math.acos(clamp(d.w, -1, 1)) + 2 * Math.PI;
+  }
+
+  /** Scripted tumble: attitude follows a fixed rotation, speed bleeds to a controlled feet-first drop. */
+  private flipStep(dt: number) {
+    this.flipT += dt;
+    const s = Math.min(this.flipT / cfg.flipTime, 1), e = s * s * (3 - 2 * s);
+    this.q.copy(new Quaternion().setFromAxisAngle(this.flipAxis, e * this.flipAngle).multiply(this.flipQ0));
+    this.w.set(0, 0, 0);
+    const v0 = this.vel.clone();
+    this.vel.lerp(new Vector3(this.vel.x * 0.2, -cfg.heroDropSpeed, this.vel.z * 0.2), 1 - Math.exp(-4 * dt));
+    this.gLoad = v0.sub(this.vel).length() / dt / cfg.g;
+    this.thrust = 0;
+    this.FL.set(0, 0, 0); this.FR.set(0, 0, 0); this.JL.set(0, 0, 0); this.JR.set(0, 0, 0); this.Ffeet.set(0, 0, 0);
+    this.pos.addScaledVector(this.vel, dt);
+    if (s >= 1) { this.mode = 'hover'; this.slam = true; this.vsCmd = 0; }
+    this.ground();
+  }
+
+  private ground() {
     // Ground: feet may not go below y = 0. Landing zeroes velocity.
     const feetY = this.pos.y - cfg.comHeight * this.up().y;
     const wasGround = this.onGround;
@@ -225,9 +275,10 @@ export class Suit {
     if (this.onGround && !wasGround && this.vel.y < -0.3 && this.vel.y >= -cfg.hardLandSpeed) this.softLanded = true;
     if (feetY < 0) {
       this.pos.y -= feetY;
+      this.slam = false;
       if (this.vel.y < -cfg.hardLandSpeed) { this.stun = cfg.hardLandTime; this.hardLanded = true; }
       if (this.vel.y < 0) this.vel.y = 0;
-      if (this.hardLanded) this.vel.set(0, 0, 0);
+      if (this.hardLanded || this.mode === 'flip') { this.vel.set(0, 0, 0); this.mode = 'hover'; }
       else if (this.mode === 'cruise') { // grazing touch: skid on, slow down in hover
         this.vel.multiplyScalar(cfg.groundSkid);
         this.heading = Math.atan2(this.vel.x, this.vel.z);

@@ -317,6 +317,50 @@ describe('feel fixes', () => {
   });
 });
 
+describe('vertical climb and superhero landing', () => {
+  const cruiseAt = (V: number, y = 500) => {
+    const s = new Suit();
+    s.mode = 'cruise'; s.pos.y = y; s.vel.set(0, 0, V);
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    return s;
+  };
+  it('full pull held goes straight up, body aligned, speed held', () => {
+    const s = run(cruiseAt(70), { ly: -1, ry: -1 }, 4);
+    expect(s.mode).toBe('cruise');
+    expect(s.vClimb).toBe(true);
+    expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
+    expect(s.up().y).toBeGreaterThan(0.97); // head straight up
+    expect(s.vel.length()).toBeGreaterThan(20);
+  });
+  it('partial pull still stops at the normal climb limit', () => {
+    const s = run(cruiseAt(70), { ly: -0.7, ry: -0.7 }, 4);
+    expect(s.vel.y / s.vel.length()).toBeLessThan(Math.sin(65 * Math.PI / 180));
+  });
+  it('steep dive near the ground: tumble, upright drop, hard landing, no skid', () => {
+    const s = cruiseAt(60, 80);
+    s.vel.set(0, -42, 42);
+    let flipped = false, hard = false, upAtEnd = 0;
+    for (let i = 0; i < 600 && !hard; i++) {
+      const was = s.mode;
+      s.step({ ...ZERO_INPUT, ly: 0.5, ry: 0.5 }); // holding the dive (push) all the way
+      if (s.mode === 'flip') flipped = true;
+      if (was === 'flip' && s.mode === 'hover') upAtEnd = s.up().y;
+      hard ||= s.hardLanded;
+    }
+    expect(flipped).toBe(true);
+    expect(upAtEnd).toBeGreaterThan(0.95);
+    expect(hard).toBe(true);
+    expect(s.vel.length()).toBe(0);
+  });
+  it('shallow low pass does not trigger the tumble', () => {
+    const s = cruiseAt(60, 20);
+    s.vel.set(0, -5, 60);
+    let flipped = false;
+    for (let i = 0; i < 60; i++) { s.step(ZERO_INPUT); flipped ||= s.mode === 'flip'; }
+    expect(flipped).toBe(false);
+  });
+});
+
 describe('landing events', () => {
   it('slow touchdown flags a soft landing once, fast one a hard landing', () => {
     const s = new Suit(); s.pos.y = 1.6; s.vel.y = -2;

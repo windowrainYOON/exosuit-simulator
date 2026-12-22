@@ -51,6 +51,10 @@ export const cfg = {
   pushMaxG: 3, // max negative g (hands up)
   liftMaxG: 8, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
+  vClimbStick: 0.9, // pull past this keeps going to a straight-up vertical climb
+  heroAlt: 30, // m: steep dive below this triggers the superhero landing
+  flipTime: 0.6, // s, tumble duration
+  heroDropSpeed: 12, // m/s feet-first drop speed after the tumble
   climbGain: 2,
   brakeStick: 0.95, // emergency stop: both hands up past this...
   brakeFrom: 0, // ...coming from neutral or below...
