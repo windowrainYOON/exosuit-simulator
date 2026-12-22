@@ -75,12 +75,19 @@ describe('hover assists', () => {
     const up = run(new Suit(), { lx: -1, rx: 1 }, 1);
     const v1 = up.vel.y;
     expect(v1).toBeGreaterThan(2);
-    expect(run(up, { lx: -1, rx: 1 }, 2).vel.y).toBeGreaterThan(v1 + 5);
+    expect(run(up, { lx: -1, rx: 1 }, 2).vel.y).toBeGreaterThan(v1 + 3); // the kick starts it fast, the ramp keeps going to vsMax
     const dn = new Suit();
     dn.pos.y = 300;
     expect(run(dn, { lx: 1, rx: -1 }, 2).vel.y).toBeLessThan(-5);
   });
 
+  it('climb kicks off hard, harder with more throw; descent has no kick', () => {
+    const vAfter = (inp: Partial<Input>) => run(new Suit(), inp, 0.3).vel.y;
+    expect(vAfter({ lx: -1, rx: 1 })).toBeGreaterThan(5); // push off: > 5 m/s in 0.3 s
+    expect(vAfter({ lx: -1, rx: 1 })).toBeGreaterThan(vAfter({ lx: -0.5, rx: 0.5 }) + 1);
+    const dn = new Suit(); dn.pos.y = 300;
+    expect(run(dn, { lx: 1, rx: -1 }, 0.3).vel.y).toBeGreaterThan(-2);
+  });
   it('climb release stops fast and hovers', () => {
     const s = run(new Suit(), { lx: -1, rx: 1 }, 3);
     expect(s.vel.y).toBeGreaterThan(8);

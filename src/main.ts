@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { gamepad, readInput, recenterTouch, setupTouch, source } from './input';
-import { Suit } from './physics';
+import { armThrottle, Suit } from './physics';
 import './style.css';
 
 const mobile = matchMedia('(pointer: coarse)').matches;
@@ -140,7 +140,7 @@ const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
 const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
 scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
 const alive = (i: number) => respawnAt[i] === 0;
-const LOCK_MIN = 30, LOCK_MAX = 500, LOCK_N = 4, LOCK_TIME = 1;
+const LOCK_MIN = 0, LOCK_MAX = 500, LOCK_N = 4, LOCK_TIME = 1;
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, white points; flashes on hit.
@@ -177,6 +177,9 @@ scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vert
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 const BEAM_RANGE = 200; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line; age: number }[] = [];
+// Repulsor shot: the arm rises to point at the target (AIM_T s), fires, holds a moment, then springs back.
+const AIM_T = 0.25, AIM_HOLD = 0.2, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
+const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
   const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
   f.position.copy(enemies[i]);
@@ -186,16 +189,13 @@ function kill(i: number) {
 }
 /** One shot per click at the nearest lock no missile is already chasing. side: +1 = left (LT), -1 = right (RT). */
 function fire(side: 1 | -1) {
-  const busy = new Set(missiles.map((m) => m.t));
+  const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => enemies[a].distanceTo(suit.pos) - enemies[b].distanceTo(suit.pos))[0];
   if (i === undefined) return;
   // Hand / shoulder on that side: body +X is the left.
   const hand = new THREE.Vector3(0.35 * side, -0.3, 0.2).applyQuaternion(suit.q).add(suit.pos);
-  if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) { // repulsor: instant hit, a short cyan beam
-    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([hand, enemies[i].clone()]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
-    scene.add(l); beams.push({ l, age: 0 });
-    kill(i);
-  } else { // missile off that shoulder, kicked outward, then it turns in
+  if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() }); // repulsor: point first, then fire
+  else { // missile off that shoulder, kicked outward, then it turns in
     const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
     missiles.push({ p: hand.add(new THREE.Vector3(0, 0.4, 0)), v: suit.vel.clone().add(out), t: i, age: 0 });
   }
@@ -224,6 +224,18 @@ function updateMissiles(dt: number) {
   }
   fill(smokeGeo, smoke.map((f) => f.p), smoke.map((f) => smokeNew.clone().lerp(sky, f.age / SMOKE_LIFE)));
   fill(missileGeo, missiles.map((m) => m.p));
+  for (let j = aims.length - 1; j >= 0; j--) {
+    const a = aims[j], was = a.t;
+    a.t += dt;
+    if (was < AIM_T && a.t >= AIM_T && alive(a.i)) { // fire from the pointing hand: short cyan beam, instant hit
+      const from = shoulder(a.side).addScaledVector(enemies[a.i].clone().sub(shoulder(a.side)).normalize(), 0.65);
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, enemies[a.i].clone()]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
+      scene.add(l); beams.push({ l, age: 0 });
+      kill(a.i);
+      navigator.vibrate?.(20);
+    }
+    if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1);
+  }
   for (let j = beams.length - 1; j >= 0; j--) {
     const b = beams[j]; b.age += dt;
     (b.l.material as THREE.LineBasicMaterial).opacity = 1 - b.age / 0.15;
@@ -583,6 +595,8 @@ function frame(now: number) {
   [suit.JL, suit.JR].forEach((J, i) => {
     const a = arms[i];
     const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
+    // Hover climb/descend (arms spread / pulled in) moves the suit, not the arms: drop that part of the pose.
+    if (suit.mode === 'hover') jb.x += (i === 0 ? -1 : 1) * armThrottle(inp.lx, inp.rx);
     const pose = jb.clone().setX(armCurve(jb.x)).setZ(armCurve(jb.z));
     if (suit.mode === 'cruise') pose.x = i === 0 ? Math.max(pose.x, 0) : Math.min(pose.x, 0); // left arm sits at +X
     let dir = pose.multiplyScalar(2.5).add(DOWN).normalize();
@@ -592,6 +606,8 @@ function frame(now: number) {
     else if (suit.mode === 'flip') dir = new THREE.Vector3(i === 0 ? -0.2 : 0.2, -0.4, 1).normalize(); // tucked, hugging the knees
     else if (suit.slam) dir = new THREE.Vector3(i === 0 ? 0.9 : -0.9, 0.5, -0.3).normalize(); // arms flung up and out for the drop
     else if (suit.vClimb) dir.set(i === 0 ? 0.05 : -0.05, -1, 0).normalize(); // arms pressed to the sides, rocket straight up
+    const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop();
+    if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
     const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25)).normalize(); // relaxed elbow bends slightly forward
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, armW], [a.fore, a.fv, foreT, armW * 0.6]] as const) {

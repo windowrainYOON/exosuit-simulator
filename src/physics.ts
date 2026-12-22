@@ -169,8 +169,9 @@ export class Suit {
       // Arms spread out = climb, pulled in = descend (the triggers fire); held keeps accelerating, release stops fast.
       const trig = armThrottle(xL, xR);
       if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
+      if (trig > 0) this.vsCmd = Math.max(this.vsCmd, cfg.climbKick * trig); // climb start: kick in by the throw, no slow build-up
       this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
-      const ay = (trig === 0 ? cfg.vsStopGain : cfg.vsGain) * (this.vsCmd - this.vel.y);
+      const ay = (trig === 0 ? cfg.vsStopGain : trig > 0 ? cfg.vsGain * (1 + 2 * trig) : cfg.vsGain) * (this.vsCmd - this.vel.y); // climb: harder push, more with more throw
       // Past minCos the thrust fades with u.y, so a body lying flat (just after an emergency stop) is not shoved forward.
       const uy = u.y >= cfg.minCos ? u.y : cfg.minCos ** 2 / Math.max(u.y, 1e-6);
       this.thrust = clamp((m * (g + ay)) / uy, 0, 6 * m * g);
