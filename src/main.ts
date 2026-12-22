@@ -179,19 +179,21 @@ scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vert
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
-// Chest reactor beam (hover only): both fire buttons held CHEST_T s. Wide beam toward the lock closest to the aim (or straight
+// Chest reactor beam (hover only): both fire buttons held: the body turns to the target (CHEST_AIM s), charges 0.8 s, fires. Wide beam toward the lock closest to the aim (or straight
 // ahead), destroys every hostile within CHEST_R m of it out to CHEST_LEN m, and kicks the suit back CHEST_RECOIL m/s.
-const CHEST_T = 1, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
+const CHEST_AIM = 0.3, CHEST_T = CHEST_AIM + 0.8, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
 const held: Record<number, boolean> = { 1: false, [-1]: false };
-let chestT = 0, chestFired = false, chestPose = 0;
+let chestT = 0, chestFired = false, chestPose = 0, chestAt: THREE.Vector3 | null = null;
+// Gathering light: sparks drawn in toward a charging palm or the chest reactor.
+const sparks: { o: THREE.Vector3; c: THREE.Object3D }[] = [], sparkGeo = pool(600);
+scene.add(points(sparkGeo, new THREE.PointsMaterial({ color: 0xbffaff, size: 3, sizeAttenuation: false })));
 const chestGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xbffaff }));
 chestGlow.visible = false;
 scene.add(chestGlow);
 function fireChest() {
   const from = CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
-  const lockI = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
-  const dir = lockI !== undefined ? enemies[lockI].clone().sub(from).normalize() : camera.getWorldDirection(new THREE.Vector3());
-  const len = lockI !== undefined ? Math.max(enemies[lockI].distanceTo(from) + 50, 150) : CHEST_LEN;
+  const dir = chestAt ? chestAt.clone().sub(from).normalize() : camera.getWorldDirection(new THREE.Vector3());
+  const len = chestAt ? Math.max(chestAt.distanceTo(from) + 50, 150) : CHEST_LEN;
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
     const t = e.clone().sub(from).dot(dir);
@@ -206,13 +208,13 @@ function fireChest() {
   landShake = Math.max(landShake, 0.3);
   navigator.vibrate?.([40, 30, 60]);
 }
-// Repulsor shot: the arm rises to point at the target and charges (AIM_T s: a glow grows in the palm), fires,
+// Repulsor shot: the arm rises to point at the target (0.25 s), then charges CHARGE_T s (a glow grows in the palm), fires,
 // holds a moment, then springs back.
 // Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
 let stance = 0, brace = 0, lean = 0, leanV = 0;
-const AIM_T = 0.55, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
+const AIM_T = 1.05, AIM_HOLD = 0.2, CHARGE_T = 0.8, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
@@ -298,11 +300,31 @@ function updateMissiles(dt: number) {
     if (b.age > life) { scene.remove(b.l); b.l.geometry.dispose(); beams.splice(j, 1); }
   }
   // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
-  if (held[1] && held[-1] && suit.mode === 'hover') chestT += dt; else chestT = 0, chestFired = false; // hover only
+  if (held[1] && held[-1] && suit.mode === 'hover') {
+    if (chestT === 0) { // aim first: pick the lock closest to the aim and turn the body to face it
+      const i = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
+      chestAt = i !== undefined ? enemies[i].clone() : null;
+      if (chestAt) dragYaw = THREE.MathUtils.euclideanModulo(Math.atan2(chestAt.x - suit.pos.x, chestAt.z - suit.pos.z) - suit.heading + Math.PI, 2 * Math.PI) - Math.PI;
+    }
+    chestT += dt;
+  } else chestT = 0, chestFired = false; // hover only
   if (chestT >= CHEST_T && !chestFired) { chestFired = true; fireChest(); }
   chestGlow.visible = chestT > 0 && !chestFired;
   chestGlow.position.copy(CHEST).applyQuaternion(suit.q).add(suit.pos);
-  chestGlow.scale.setScalar(0.03 + 0.17 * Math.min(chestT / CHEST_T, 1));
+  chestGlow.visible &&= chestT > CHEST_AIM;
+  chestGlow.scale.setScalar(0.03 + 0.17 * THREE.MathUtils.clamp((chestT - CHEST_AIM) / (CHEST_T - CHEST_AIM), 0, 1));
+  // Sparks spawn on a shell around each charging glow and are drawn in to it.
+  for (const [g, r, rate] of [[charges[0], 0.5, 50], [charges[1], 0.5, 50], [chestGlow, 1.2, 140]] as const) {
+    if (!g.visible) continue;
+    for (let q = Math.random() < (rate * dt) % 1 ? 1 : 0, n = Math.floor(rate * dt) + q; n > 0; n--)
+      sparks.push({ o: new THREE.Vector3().randomDirection().multiplyScalar(r), c: g });
+  }
+  for (let j = sparks.length - 1; j >= 0; j--) {
+    const sp = sparks[j];
+    sp.o.multiplyScalar(Math.max(0, 1 - dt * 5));
+    if (!sp.c.visible || sp.o.lengthSq() < 0.003) sparks.splice(j, 1);
+  }
+  fill(sparkGeo, sparks.map((sp) => sp.c.position.clone().add(sp.o)));
   chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
   for (let j = flashes.length - 1; j >= 0; j--) {
     const f = flashes[j]; f.age += dt;
