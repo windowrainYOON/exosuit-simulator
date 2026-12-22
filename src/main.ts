@@ -249,9 +249,9 @@ function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
   if (i === undefined) return;
-  // Cruise: every press starts a repulsor charge; letting go early turns it into a missile (short press = missile,
-  // long press = beam). Hover: under BEAM_RANGE a held charge, beyond it a missile at once.
-  if (suit.mode === 'cruise' || enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
+  // Under BEAM_RANGE a press starts a repulsor charge (cruise: letting go early turns it into a missile, short press =
+  // missile, long press = beam). Beyond BEAM_RANGE a missile at once, in every mode.
+  if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
   else launchMissile(i, side);
   navigator.vibrate?.(30);
 }
@@ -287,12 +287,14 @@ function updateMissiles(dt: number) {
   for (let j = aims.length - 1; j >= 0; j--) {
     const a = aims[j], was = a.t;
     // The charge needs its button held; both buttons held means a chest charge instead.
-    const hover = suit.mode === 'hover';
-    if (a.t < AIM_T && (!held[a.side] || (hover && held[1] && held[-1]))) {
-      if (!hover && !held[a.side] && alive(a.i)) launchMissile(a.i, a.side); // cruise short press = missile
+    const cruise = suit.mode === 'cruise', chestOk = suit.mode === 'hover' || suit.mode === 'ground';
+    if (a.t < AIM_T && (!held[a.side] || (chestOk && held[1] && held[-1]))) {
+      if (cruise && !held[a.side] && alive(a.i)) launchMissile(a.i, a.side); // cruise short press = missile
       aims.splice(j, 1); continue;
     }
     a.t += dt;
+    // Target ran (or the suit flew) out of beam range during the charge: a missile instead of a beam.
+    if (was < AIM_T && a.t >= AIM_T && alive(a.i) && enemies[a.i].distanceTo(suit.pos) > BEAM_RANGE * 1.1) { launchMissile(a.i, a.side); aims.splice(j, 1); continue; }
     if (was < AIM_T && a.t >= AIM_T && alive(a.i)) { // fire from the pointing hand: short cyan beam, instant hit
       const from = shoulder(a.side).addScaledVector(enemies[a.i].clone().sub(shoulder(a.side)).normalize(), 0.65);
       const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, enemies[a.i].clone()]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
@@ -358,6 +360,8 @@ function updateMissiles(dt: number) {
 }
 let ltWas = false, rtWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
+let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
+const atkAt = new THREE.Vector3();
 let hardPose = 0, softDip = 0, climbS = 0, vcS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
@@ -817,7 +821,8 @@ function frame(now: number) {
   // and pull back (dolly zoom) to flatten depth; hover sits closer.
   const manWant = THREE.MathUtils.clamp((suit.gLoad - 1.5) / 5 + suit.w.length() / 4, 0, 1);
   if (!paused) man += (manWant - man) * Math.min(1, real * 4);
-  const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : 55 + Math.min(speed, 20) * 0.3;
+  const walk = suit.mode === 'ground';
+  const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : walk ? 60 + 14 * runS : 55 + Math.min(speed, 20) * 0.3; // running: wide angle
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
@@ -827,12 +832,29 @@ function frame(now: number) {
   const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
-  const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
+  // Walking: thighs up in frame (~3 m); running: further out (~4.5 m).
+  const dist = cruise ? 7 * dolly : walk ? 3 + 1.5 * runS : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
   // Vertical climb (vcS): further below, looking up at the suit against the sky, and further out.
   const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7 - 0.3 * vcS).addScaledVector(Y, -0.3 - 0.9 * vcS).normalize().multiplyScalar(1 + 0.4 * vcS);
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0), 0)) // hover: eye level up close; free fall: above, looking down
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
+  // Repulsor attack camera. Cruise: from the press, close in over the shoulder (~3 m) and look at the target.
+  // Hover / ground: in attack mode (charging, chest beam, braced stance) within 1 m over the shoulder away from the
+  // firing hand, the suit pushed to one side so the aimed target is clear.
+  const aimNow = aims[aims.length - 1];
+  if (aimNow) { atkAt.copy(alive(aimNow.i) ? enemies[aimNow.i] : aimNow.at); atkSide = aimNow.side; atkHold = 0.6; }
+  else if (chestT > 0 && chestAt) { atkAt.copy(chestAt); atkSide = 1; }
+  atkHold = Math.max(0, atkHold - real);
+  const atkOn = !fpv && !settling && (cruise ? atkHold > 0 : (suit.mode === 'hover' || suit.mode === 'ground') && (!!aimNow || chestT > 0 || stance > 0));
+  if (!paused) atkS += ((atkOn ? 1 : 0) - atkS) * Math.min(1, real * 8);
+  const toT = atkAt.clone().sub(suit.pos);
+  if (atkS > 0.001 && toT.lengthSq() > 1) {
+    toT.normalize();
+    const side = toT.clone().cross(Y).normalize().multiplyScalar(atkSide === 1 ? 1 : -1); // camera opposite the firing hand
+    want.lerp(cruise ? toT.clone().multiplyScalar(-3).addScaledVector(side, 1).addScaledVector(Y, 0.8)
+      : toT.clone().multiplyScalar(-0.55).addScaledVector(side, 0.7).addScaledVector(Y, 0.35), atkS); // ~0.96 m, head clear of the aim
+  }
   const k = settling ? 8 : 40; // settling: soft follow into the hover framing
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);
@@ -849,7 +871,12 @@ function frame(now: number) {
     const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q), t = (Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y)));
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  camera.lookAt(suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0)));
+  const lookP = suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0));
+  if (atkS > 0.001) { // view held on the target
+    const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkAt.clone().sub(camera.position).normalize();
+    lookP.copy(camera.position).add(d0.lerp(d1, atkS));
+  }
+  camera.lookAt(lookP);
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
@@ -858,7 +885,7 @@ function frame(now: number) {
   // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
   // Ground: the right stick y tilts the view (held). Otherwise the tilt holds while hovering hands-off.
   if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
-  else if (lookId === -1 && (cruise || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
+  else if (lookId === -1 && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
   camera.fov = fovS;
   camera.updateProjectionMatrix();

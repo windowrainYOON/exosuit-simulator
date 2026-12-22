@@ -571,6 +571,17 @@ describe('free fall (thrust cut)', () => {
     run(s, { lx: -1, rx: 1 }, 0.1); // arms out: thrust back
     expect(s.mode).toBe('cruise');
   });
+  it('falling to the ground: the landing tumble starts higher the faster the fall, then a hard landing', () => {
+    const start = (vy: number, y: number) => {
+      const s = new Suit(); s.mode = 'fall'; s.pos.y = y; s.vel.set(0, vy, 0);
+      let alt = 0, hard = false;
+      for (let i = 0; i < 60 * 20 && !hard; i++) { const was: string = s.mode; s.step(ZERO_INPUT); if (was === 'fall' && (s.mode as string) === 'flip') alt = s.pos.y; hard ||= s.hardLanded; }
+      return { alt, hard };
+    };
+    const slow = start(-10, 25), fast = start(-55, 300); // short drop vs terminal-speed arch
+    expect(slow.hard && fast.hard).toBe(true);
+    expect(fast.alt).toBeGreaterThan(slow.alt + 10);
+  });
 });
 
 describe('robustness', () => {

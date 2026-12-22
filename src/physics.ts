@@ -124,6 +124,8 @@ export class Suit {
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     if (this.slam) inp = ZERO_INPUT;
     // Steep dive ground avoidance cannot save: superhero landing (tumble, then feet-first slam).
+    // Free fall: the landing tumble starts higher the faster the fall, so it has time to play out (0.5 s of fall + 12 m).
+    if (this.mode === 'fall' && this.vel.y < -8 && this.pos.y < 12 + 0.5 * -this.vel.y) this.startFlip();
     if (this.mode === 'cruise' && this.gcasFail && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) this.startFlip();
     if (this.mode === 'flip') { this.flipStep(dt); return; }
     // Vertical climb entry re-centers the sticks: the held position reads as neutral until the stick comes back.
@@ -510,7 +512,7 @@ export class Suit {
     if (feetY < 0) {
       this.pos.y -= feetY;
       this.slam = false;
-      if (this.vel.y < -cfg.hardLandSpeed) { this.stun = cfg.hardLandTime; this.hardLanded = true; }
+      if (this.vel.y < -cfg.hardLandSpeed || this.mode === 'fall') { this.stun = cfg.hardLandTime; this.hardLanded = true; } // a free fall always lands hard
       if (this.vel.y < 0) this.vel.y = 0;
       if (this.hardLanded || this.mode === 'flip' || this.mode === 'fall') { this.vel.set(0, 0, 0); this.mode = 'hover'; }
       else if (this.mode === 'cruise') { // grazing touch: skid on, slow down in hover
