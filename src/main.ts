@@ -159,6 +159,17 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); actions[b.dataset.k!]?.(); });
 }
 setupTouch(document.getElementById('ui')!);
+// Hover free look: drag the screen center to turn the view; the camera stays put. Resets once flying.
+let lookYaw = 0, lookPitch = 0, lookId = -1, lookX = 0, lookY = 0;
+const lookEl = document.querySelector<HTMLElement>('.look')!;
+lookEl.addEventListener('pointerdown', (e) => { if (lookId !== -1) return; lookId = e.pointerId; lookEl.setPointerCapture(lookId); lookX = e.clientX; lookY = e.clientY; });
+lookEl.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== lookId) return;
+  lookYaw -= (e.clientX - lookX) * 0.005;
+  lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005, -1.2, 1.2);
+  lookX = e.clientX; lookY = e.clientY;
+});
+for (const t of ['pointerup', 'pointercancel']) lookEl.addEventListener(t, (e) => { if ((e as PointerEvent).pointerId === lookId) lookId = -1; });
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
@@ -341,9 +352,9 @@ function frame(now: number) {
   if (!paused) {
     acc += real * (slow ? 0.25 : 1);
     for (let n = 0; acc >= DT && n < 8; n++) {
-      const wasVClimb = suit.vClimb;
+      const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
-      if (suit.vClimb && !wasVClimb) recenterTouch(); // held thumbs become the new neutral
+      if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3;
       if (suit.softLanded) softDip = 0.45;
@@ -460,6 +471,12 @@ function frame(now: number) {
     camera.up.copy(att.up);
     camera.lookAt(camera.position.clone().add(att.nose));
   }
+  // Free look holds while hovering hands-off; any stick/trigger input or cruise eases it back to center.
+  if (lookId === -1 && (cruise || Object.values(inp).some((v) => v !== 0))) {
+    const f = Math.max(0, 1 - real * 6);
+    lookYaw *= f; lookPitch *= f;
+  }
+  if (lookYaw || lookPitch) { camera.rotateOnWorldAxis(Y, lookYaw); camera.rotateX(lookPitch); }
   camera.fov = fovS;
   camera.updateProjectionMatrix();
 

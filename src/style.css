@@ -18,7 +18,10 @@ button:focus-visible { outline: 2px solid var(--on); }
 body.nohud #ui { display: none; }
 body.nohud #show { display: block; }
 
-.zone { position: fixed; top: 64px; bottom: 0; width: 50%; z-index: 1; }
+.zone { position: fixed; top: 64px; bottom: 0; width: 35%; z-index: 1; }
+.cruise .zone { width: 50%; }
+.look { position: fixed; top: 64px; bottom: 0; left: 35%; width: 30%; z-index: 1; } /* hover: drag to look around */
+.cruise .look { display: none; }
 .zone.l { left: 0; }
 .zone.r { right: 0; }
 .base { position: absolute; bottom: max(40px, env(safe-area-inset-bottom)); width: 120px; height: 120px; margin: -60px; border: 1px solid var(--line); border-radius: 50%; background: var(--glass); opacity: 0.5; pointer-events: none; }
