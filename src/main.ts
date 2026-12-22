@@ -248,12 +248,39 @@ function kill(i: number) {
 function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
-  if (i === undefined) return;
+  if (i === undefined) { if (!snipe && !aims.length) snipe = { side, t: 0 }; return; } // nothing locked: sniper mode
   // Under BEAM_RANGE a press starts a repulsor charge (cruise: letting go early turns it into a missile, short press =
   // missile, long press = beam). Beyond BEAM_RANGE a missile at once, in every mode.
   if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
   else launchMissile(i, side);
   navigator.vibrate?.(30);
+}
+/** Hand repulsor shot from that hand to `to`: short cyan beam, recoil, torso jolt, braced stance; kills hostile i. */
+function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
+  const from = shoulder(side).addScaledVector(to.clone().sub(shoulder(side)).normalize(), 0.65);
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
+  scene.add(l); beams.push({ l, age: 0 });
+  suit.vel.addScaledVector(to.clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
+  atkAt.copy(to);
+  if (i !== undefined) kill(i);
+  leanV -= 4; // torso jolts back, the brace pulls it forward again
+  if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
+  navigator.vibrate?.(20);
+}
+// Sniper mode: a trigger pressed with nothing locked zooms the view on the aim point and slows time 4x while held;
+// released after the charge, the hand fires along the aim (first hostile near the line of sight, up to SNIPE_RANGE).
+const SNIPE_RANGE = 1000, SNIPE_ZOOM_FOV = 14;
+let snipe: { side: 1 | -1; t: number } | null = null, snipeS = 0;
+function fireSnipe(side: 1 | -1) {
+  const o = camera.position.clone(), d = camera.getWorldDirection(new THREE.Vector3());
+  let best: number | undefined, bestT = SNIPE_RANGE;
+  enemies.forEach((e, i) => {
+    if (!alive(i)) return;
+    const v = e.clone().sub(o), t = v.dot(d);
+    if (t <= 0 || t >= bestT || v.addScaledVector(d, -t).length() > 2 + t * 0.003 || !clearLine(o, e)) return;
+    best = i; bestT = t;
+  });
+  shootBeam(side, best !== undefined ? enemies[best].clone() : o.addScaledVector(d, SNIPE_RANGE), best);
 }
 /** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
 function launchMissile(i: number, side: 1 | -1) {
@@ -296,19 +323,19 @@ function updateMissiles(dt: number) {
     // Target ran (or the suit flew) out of beam range during the charge: a missile instead of a beam.
     if (was < AIM_T && a.t >= AIM_T && alive(a.i) && enemies[a.i].distanceTo(suit.pos) > BEAM_RANGE * 1.1) { launchMissile(a.i, a.side); aims.splice(j, 1); continue; }
     if (was < AIM_T && a.t >= AIM_T && alive(a.i)) { // fire from the pointing hand: short cyan beam, instant hit
-      const from = shoulder(a.side).addScaledVector(enemies[a.i].clone().sub(shoulder(a.side)).normalize(), 0.65);
-      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, enemies[a.i].clone()]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
-      scene.add(l); beams.push({ l, age: 0 });
-      suit.vel.addScaledVector(enemies[a.i].clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
-      kill(a.i);
-      leanV -= 4; // torso jolts back, the brace pulls it forward again
-      if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
-      navigator.vibrate?.(20);
+      shootBeam(a.side, enemies[a.i].clone(), a.i);
     }
     if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1);
   }
   // Palm glow while charging: grows over the last CHARGE_T s before the shot.
   charges.forEach((g, k) => {
+    if (snipe?.side === (k === 0 ? 1 : -1)) { // sniper charge: palm glow along the aim
+      const sh = shoulder(snipe.side);
+      g.visible = true;
+      g.position.copy(sh).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 0.62);
+      g.scale.setScalar(0.02 + 0.09 * Math.min(snipe.t / AIM_T, 1));
+      return;
+    }
     const a = aims.filter((x) => x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
     g.visible = !!a && alive(a.i);
     if (!a || !g.visible) return;
@@ -372,6 +399,7 @@ let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama stat
 
 function resetAll() {
   suit.reset();
+  snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
   camYaw = 0;
@@ -409,8 +437,9 @@ const lookEl = document.querySelector<HTMLElement>('.look')!;
 lookEl.addEventListener('pointerdown', (e) => { if (lookId !== -1) return; lookId = e.pointerId; lookEl.setPointerCapture(lookId); lookX = e.clientX; lookY = e.clientY; });
 lookEl.addEventListener('pointermove', (e) => {
   if (e.pointerId !== lookId) return;
-  if (suit.mode === 'hover' || suit.mode === 'ground') dragYaw -= (e.clientX - lookX) * 0.01; // ~630 px swipe = full turn
-  lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005, -1.2, 1.2);
+  const fine = snipe ? 0.25 : 1; // sniper zoom: finer drag
+  if (suit.mode === 'hover' || suit.mode === 'ground') dragYaw -= (e.clientX - lookX) * 0.01 * fine; // ~630 px swipe = full turn
+  lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005 * fine, -1.2, 1.2);
   lookX = e.clientX; lookY = e.clientY;
 });
 for (const t of ['pointerup', 'pointercancel']) lookEl.addEventListener(t, (e) => { if ((e as PointerEvent).pointerId === lookId) lookId = -1; });
@@ -684,9 +713,15 @@ function frame(now: number) {
   if (inp.lt > 0 && !ltWas) fire(1);
   if (inp.rt > 0 && !rtWas) fire(-1);
   ltWas = held[1] = inp.lt > 0; rtWas = held[-1] = inp.rt > 0;
-  if (!paused) updateMissiles(real * (slow ? 0.25 : 1));
+  if (snipe && !paused) { // charge runs in real time; both buttons in hover / ground = chest beam instead
+    snipe.t += real;
+    if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) snipe = null;
+    else if (!held[snipe.side]) { if (snipe.t >= AIM_T) fireSnipe(snipe.side); snipe = null; }
+  }
+  const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : 1);
+  if (!paused) updateMissiles(real * ts);
   if (!paused) {
-    acc += real * (slow ? 0.25 : 1);
+    acc += real * ts;
     // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
     if (suit.mode !== 'hover' && suit.mode !== 'ground') dragYaw = 0;
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
@@ -743,7 +778,8 @@ function frame(now: number) {
     else if (suit.mode === 'fall') dir.set(i === 0 ? 1 : -1, 0.6, -0.5).normalize().lerp(new THREE.Vector3(i === 0 ? 0.1 : -0.1, -1, -0.15).normalize(), suit.diveS).normalize(); // free fall: arms out in the arch, along the body in a dive
     // Chest beam: arms pulled back and a little out, chest pushed forward, to take the kick.
     if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
-    const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop();
+    const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop()
+      ?? (snipe?.side === (i === 0 ? 1 : -1) ? { side: snipe.side, at: camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 200) } : undefined); // sniper: arm along the aim
     if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
     else if (suit.mode === 'ground') dir.set(0, -1, -(i === 0 ? 1 : -1) * walkAmp * (0.6 + 0.9 * runS) * Math.sin(walkPh)).normalize(); // arms swing against the legs, big pumps on a run
     const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25 + 1.2 * runS)).normalize(); // relaxed elbow bends slightly forward; running: bent ~90 deg
@@ -823,7 +859,9 @@ function frame(now: number) {
   if (!paused) man += (manWant - man) * Math.min(1, real * 4);
   const walk = suit.mode === 'ground';
   const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : walk ? 60 + 14 * runS : 55 + Math.min(speed, 20) * 0.3; // running: wide angle
+  if (!paused) snipeS += ((snipe ? 1 : 0) - snipeS) * Math.min(1, real * 10);
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
+  const fovView = fovS + (SNIPE_ZOOM_FOV - fovS) * snipeS; // sniper zoom on the aim point
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
   const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
@@ -877,6 +915,11 @@ function frame(now: number) {
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
   }
   camera.lookAt(lookP);
+  if (snipeS > 0.01 && !fpv) { // sniper: the view moves up to the helmet, keeping its direction, so the suit is not in the way
+    const d = camera.getWorldDirection(new THREE.Vector3()), at = attitude();
+    camera.position.lerp(suit.pos.clone().addScaledVector(at.up, cruise ? 0.25 : 0.55).addScaledVector(d, 0.35), snipeS);
+    camera.lookAt(camera.position.clone().add(d));
+  }
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
@@ -885,9 +928,9 @@ function frame(now: number) {
   // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
   // Ground: the right stick y tilts the view (held). Otherwise the tilt holds while hovering hands-off.
   if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
-  else if (lookId === -1 && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
+  else if (lookId === -1 && !snipe && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
-  camera.fov = fovS;
+  camera.fov = fovView;
   camera.updateProjectionMatrix();
 
   if (dbgGroup.visible) {
@@ -917,7 +960,7 @@ function frame(now: number) {
       ? `BANK ${Math.round(att.roll * 57.3)}° PITCH ${Math.round(att.pitch * 57.3)}°`
       : `TILT ${tilt}°`;
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' SNIPER' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);

@@ -516,8 +516,7 @@ describe('ground (walking)', () => {
     expect(s.mode).toBe('ground');
     run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.2);
     expect(s.mode).toBe('hover');
-    run(s, { lx: -1, rx: 1 }, 1); // arms still out: latched, no extra climb
-    run(s, {}, 3);
+    run(s, {}, 3); // let go at once: settles at launchAlt
     expect(s.pos.y - y0).toBeGreaterThan(cfg.launchAlt - 1.5);
     expect(s.pos.y - y0).toBeLessThan(cfg.launchAlt + 1.5);
     expect(Math.abs(s.vel.y)).toBeLessThan(0.5);
@@ -581,6 +580,29 @@ describe('free fall (thrust cut)', () => {
     const slow = start(-10, 25), fast = start(-55, 300); // short drop vs terminal-speed arch
     expect(slow.hard && fast.hard).toBe(true);
     expect(fast.alt).toBeGreaterThan(slow.alt + 10);
+  });
+});
+
+describe('launch into the vertical climb', () => {
+  const launch = () => {
+    const s = new Suit(); s.mode = 'ground'; s.onGround = true; s.pos.y = cfg.comHeight;
+    run(s, { lx: -1, rx: 1 }, cfg.launchTime + 0.05);
+    return s;
+  };
+  it('arms kept spread 1 s after the launch: straight into the vertical climb, still fast', () => {
+    const s = launch();
+    run(s, { lx: -1, rx: 1 }, cfg.launchClimbHold + 0.1);
+    expect(s.mode).toBe('cruise');
+    expect(s.vClimb).toBe(true);
+    run(s, ZERO_INPUT, 1);
+    expect(s.vel.y).toBeGreaterThan(30);
+  });
+  it('let go early: brakes to a hover', () => {
+    const s = launch();
+    run(s, { lx: -1, rx: 1 }, 0.4);
+    run(s, ZERO_INPUT, 3);
+    expect(s.mode).toBe('hover');
+    expect(Math.abs(s.vel.y)).toBeLessThan(1);
   });
 });
 

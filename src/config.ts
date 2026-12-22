@@ -89,6 +89,7 @@ export const cfg = {
   launchSpeed: 45, // m/s up at launch
   launchBrakeG: 5, // g the hands may push down to stop the launch at launchAlt
   launchAlt: 20, // m above the take-off point where the launch settles into hover
+  launchClimbHold: 1, // s: arms kept spread after a launch go straight into the vertical climb
   hardLandTime: 0.8, // s of frozen input
   groundSkid: 0.6, // speed kept when cruise grazes the ground
 };

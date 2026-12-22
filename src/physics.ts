@@ -68,6 +68,7 @@ export class Suit {
   launchT = 0; // ground: seconds the take-off charge has been held
   launched = false; // true for the step the suit springs off the ground
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
+  launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
   altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
   running = false; // ground: stick past runStick
   groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
@@ -169,6 +170,14 @@ export class Suit {
       this.vsCmd = 0;
     }
 
+    if (this.mode === 'hover' && this.launchHoldT >= cfg.launchClimbHold) { // held launch: straight into the vertical climb
+      this.mode = 'cruise';
+      this.altHold = null;
+      this.launchLatch = false;
+      this.launchHoldT = 0;
+      this.ref.set(0, 0, 0);
+      this.vClimb = true;
+    }
     const hover = this.mode === 'hover';
     const boost = agility(inp, hover ? cfg.hoverAgility : cfg.agility);
     let heavy = 1; // cruise: < 1 while the arms are spread to accelerate (duller roll)
@@ -200,6 +209,15 @@ export class Suit {
       // Feet thrust along body up, compensated for tilt, plus vertical speed hold.
       // Arms spread out = climb, pulled in = descend (the triggers fire); held keeps accelerating, release stops fast.
       let trig = armThrottle(xL, xR);
+      // Arms kept spread after a launch: keep rising (the stop point moves ahead); after launchClimbHold s, vertical climb.
+      // Let go earlier and the launch brakes to a stop where it is.
+      if (this.launchLatch && this.altHold !== null && trig > 0.5) {
+        this.launchHoldT += dt;
+        if (this.launchHoldT > 0.25) this.altHold = this.pos.y + 100; // still held: full launch speed on (a quick release still stops at launchAlt)
+      } else if (this.launchHoldT > 0) { // let go: stop where the brake can, not below the normal launch height
+        if (this.launchHoldT > 0.25 && this.altHold !== null) this.altHold = this.pos.y + Math.max(this.vel.y, 0) ** 2 / (2 * cfg.launchBrakeG * g);
+        this.launchHoldT = 0;
+      }
       if (this.launchLatch) { if (Math.abs(trig) < 0.1) this.launchLatch = false; trig = 0; } // arms still out from the launch
       if (trig !== 0) this.altHold = null;
       if (this.altHold !== null) { // launch: fly the braking curve that stops right at the hold altitude
