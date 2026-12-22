@@ -38,6 +38,10 @@ function readKeys(): Input {
 
 const touch: Input = { ...ZERO_INPUT };
 const triggerHeld = { lt: false, rt: false };
+const recenters: (() => void)[] = [];
+
+/** Held touch sticks: the finger's current spot becomes the new center (vertical-climb entry). */
+export function recenterTouch() { recenters.forEach((f) => f()); }
 
 /** Floating sticks: each screen half grabs its stick; the base jumps to the finger. */
 export function setupTouch(root: HTMLElement) {
@@ -46,7 +50,7 @@ export function setupTouch(root: HTMLElement) {
     const zone = root.querySelector<HTMLElement>(`.zone.${side}`)!;
     const base = zone.querySelector<HTMLElement>('.base')!;
     const knob = base.querySelector<HTMLElement>('.knob')!;
-    let id = -1, ox = 0, oy = 0;
+    let id = -1, ox = 0, oy = 0, fx = 0, fy = 0;
     const set = (x: number, y: number) => {
       touch[`${side}x`] = x;
       touch[`${side}y`] = y;
@@ -63,7 +67,7 @@ export function setupTouch(root: HTMLElement) {
       id = e.pointerId;
       zone.setPointerCapture(id); // keeps the drag even when the finger leaves the zone
       const r = zone.getBoundingClientRect();
-      ox = e.clientX; oy = e.clientY;
+      ox = fx = e.clientX; oy = fy = e.clientY;
       base.style.left = `${ox - r.left}px`;
       base.style.top = `${oy - r.top}px`;
       base.style.bottom = 'auto';
@@ -72,11 +76,21 @@ export function setupTouch(root: HTMLElement) {
     });
     zone.addEventListener('pointermove', (e) => {
       if (e.pointerId !== id) return;
+      fx = e.clientX; fy = e.clientY;
       let dx = e.clientX - ox, dy = e.clientY - oy;
       const d = Math.hypot(dx, dy);
       if (d > R) { dx *= R / d; dy *= R / d; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`; // 1:1 with the finger
       set(dx / R, -dy / R);
+    });
+    recenters.push(() => {
+      if (id === -1) return;
+      const r = zone.getBoundingClientRect();
+      ox = fx; oy = fy;
+      base.style.left = `${ox - r.left}px`;
+      base.style.top = `${oy - r.top}px`;
+      knob.style.transform = '';
+      set(0, 0);
     });
     zone.addEventListener('pointerup', end);
     zone.addEventListener('pointercancel', end);

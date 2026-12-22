@@ -52,6 +52,10 @@ export const cfg = {
   liftMaxG: 8, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   vClimbStick: 0.9, // pull past this keeps going to a straight-up vertical climb
+  rollDeadzone: 0.25, // differential y below this does not roll (thumb mismatch while pulling)
+  gOnset: 20, // g/s: how fast the pull g can build
+  levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing
+  aoaPerG: 2, // deg of visible nose-up per pull g (body leads the flight path)
   heroAlt: 30, // m: steep dive below this triggers the superhero landing
   flipTime: 0.6, // s, tumble duration
   heroDropSpeed: 12, // m/s feet-first drop speed after the tumble

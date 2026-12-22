@@ -302,6 +302,22 @@ describe('feel fixes', () => {
     expect(peak(80)).toBeGreaterThan(7.5);
     expect(peak(80)).toBeLessThan(8.6); // turn g capped near 8
   });
+  it('roll, then release the roll and pull: bank holds, level turn', () => {
+    const s = cruiseAt(70); s.pos.y = 300;
+    run(s, { ly: -1, ry: 1 }, 0.4); // diff-y roll right
+    const h0 = s.heading;
+    run(s, { ly: -1, ry: -1 }, 1.5);
+    expect(Math.abs(s.bank)).toBeGreaterThan(60 * Math.PI / 180);
+    expect(h0 - s.heading).toBeGreaterThan(Math.PI / 2); // > 90 deg right turn
+    expect(Math.abs(s.vel.y / s.vel.length())).toBeLessThan(Math.sin(10 * Math.PI / 180)); // altitude about held
+    run(s, ZERO_INPUT, 1.5);
+    expect(Math.abs(s.bank)).toBeLessThan(0.05); // all released: back to level
+  });
+  it('thumb mismatch while pulling does not roll', () => {
+    const s = cruiseAt(70); s.pos.y = 300;
+    run(s, { ly: -0.9, ry: -0.7 }, 1.5);
+    expect(Math.abs(s.bank)).toBeLessThan(5 * Math.PI / 180);
+  });
   it('cruise grazing the ground skids on instead of stopping dead', () => {
     const s = cruiseAt(60); s.pos.y = 0.01; s.vel.y = -2;
     s.step(ZERO_INPUT);
@@ -331,6 +347,24 @@ describe('vertical climb and superhero landing', () => {
     expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
     expect(s.up().y).toBeGreaterThan(0.97); // head straight up
     expect(s.vel.length()).toBeGreaterThan(20);
+  });
+  it('vertical climb latches: held stick reads as neutral, climb goes on, release keeps it, push leaves', () => {
+    const s = run(cruiseAt(70), { ly: -1, ry: -1 }, 2.5);
+    expect(s.vClimb).toBe(true);
+    run(s, { ly: -1, ry: -1 }, 1.5); // still held at the entry position = neutral
+    expect(s.vClimb).toBe(true);
+    expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
+    run(s, ZERO_INPUT, 1); // released: anchor clears, still neutral
+    expect(s.vClimb).toBe(true);
+    expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
+    run(s, { ly: 0.5, ry: 0.5 }, 1); // push: noses over, leaves the vertical climb
+    expect(s.vClimb).toBe(false);
+    expect(s.vel.y / s.vel.length()).toBeLessThan(Math.sin(75 * Math.PI / 180));
+  });
+  it('full pull in a bank turns instead of going vertical', () => {
+    const s = run(cruiseAt(70), { lx: -1, rx: -1, ly: -1, ry: -1 }, 2);
+    expect(s.vClimb).toBe(false);
+    expect(Math.abs(s.vel.y / s.vel.length())).toBeLessThan(Math.sin(30 * Math.PI / 180));
   });
   it('partial pull still stops at the normal climb limit', () => {
     const s = run(cruiseAt(70), { ly: -0.7, ry: -0.7 }, 4);

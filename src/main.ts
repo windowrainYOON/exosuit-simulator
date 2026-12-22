@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
-import { gamepad, readInput, setupTouch, source } from './input';
+import { gamepad, readInput, recenterTouch, setupTouch, source } from './input';
 import { Suit } from './physics';
 import './style.css';
 
@@ -341,7 +341,9 @@ function frame(now: number) {
   if (!paused) {
     acc += real * (slow ? 0.25 : 1);
     for (let n = 0; acc >= DT && n < 8; n++) {
+      const wasVClimb = suit.vClimb;
       suit.step(inp);
+      if (suit.vClimb && !wasVClimb) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3;
       if (suit.softLanded) softDip = 0.45;
@@ -433,7 +435,7 @@ function frame(now: number) {
   const climbWant = cruise ? THREE.MathUtils.clamp((suit.vel.y / Math.max(speed, 1) - 0.25) / 0.45, 0, 1) : 0;
   if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
   const wing = new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
-  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.5 + dist * 0.18, 0))
+  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15, 0)) // hover: eye level up close
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1)); // close in: over the right shoulder, head off the center
   const k = 40;
@@ -452,7 +454,7 @@ function frame(now: number) {
     const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q), t = (Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y)));
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  camera.lookAt(suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2)));
+  camera.lookAt(suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2)).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0)));
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
