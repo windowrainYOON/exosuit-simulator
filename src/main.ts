@@ -235,34 +235,36 @@ function drawHud(pitch: number, roll: number, hdg: number, left: string[], right
   const c = hctx, W = innerWidth, H = innerHeight;
   c.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
   c.clearRect(0, 0, W, H);
-  const fs = Math.max(12, Math.round(H / 32)), k = H / 80; // px per degree of pitch
+  const fs = Math.max(12, Math.round(H / 32)), k = H / 160; // px per degree of pitch
+  // Center symbols use a smaller size and stay inside the middle ~20% of the screen.
+  const s = Math.max(10, Math.round(fs * 0.7)), font = (px: number) => (c.font = `${px}px ui-monospace, Menlo, monospace`);
   c.strokeStyle = c.fillStyle = 'rgba(120,255,160,0.9)';
   c.lineWidth = 1.5;
-  c.font = `${fs}px ui-monospace, Menlo, monospace`;
+  font(s);
   c.textBaseline = 'middle';
   const cx = W / 2, cy = H * 0.45;
   const line = (x1: number, y1: number, x2: number, y2: number) => { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
 
   // Pitch ladder, clipped to a band so the sides stay clear.
   c.save();
-  c.beginPath(); c.rect(cx - W * 0.22, cy - H * 0.3, W * 0.44, H * 0.6); c.clip();
+  c.beginPath(); c.rect(cx - W * 0.1, cy - H * 0.14, W * 0.2, H * 0.28); c.clip();
   c.translate(cx, cy); c.rotate(-roll); c.translate(0, pitch * 57.3 * k);
-  const gap = W * 0.05;
-  line(-W * 0.2, 0, -gap, 0); line(gap, 0, W * 0.2, 0); // horizon with an open center
+  const gap = W * 0.02;
+  line(-W * 0.1, 0, -gap, 0); line(gap, 0, W * 0.1, 0); // horizon with an open center
   c.textAlign = 'left';
   for (let d = -80; d <= 80; d += 10) if (d) {
-    const y = -d * k, w = W * 0.07, tick = d > 0 ? fs * 0.5 : -fs * 0.5;
+    const y = -d * k, w = W * 0.035, tick = d > 0 ? s * 0.4 : -s * 0.4;
     c.setLineDash(d < 0 ? [6, 5] : []); // below the horizon: dashed
     line(-gap - w, y, -gap, y); line(gap, y, gap + w, y);
     c.setLineDash([]);
     line(-gap - w, y, -gap - w, y + tick); line(gap + w, y, gap + w, y + tick);
-    c.fillText(String(Math.abs(d)), gap + w + 4, y);
+    c.fillText(String(Math.abs(d)), gap + w + 3, y);
   }
   c.restore();
 
   // Fixed suit marker at the center: small circle with wings.
-  c.beginPath(); c.arc(cx, cy, fs * 0.35, 0, 2 * Math.PI); c.stroke();
-  line(cx - fs * 1.6, cy, cx - fs * 0.35, cy); line(cx + fs * 0.35, cy, cx + fs * 1.6, cy); line(cx, cy - fs * 0.35, cx, cy - fs);
+  c.beginPath(); c.arc(cx, cy, s * 0.3, 0, 2 * Math.PI); c.stroke();
+  line(cx - s * 1.2, cy, cx - s * 0.3, cy); line(cx + s * 0.3, cy, cx + s * 1.2, cy); line(cx, cy - s * 0.3, cx, cy - s * 0.8);
 
   // Speed (left) and altitude (right) boxes, extra readouts under them.
   const box = (x: number, txt: string, alignRight: boolean) => {
@@ -270,31 +272,33 @@ function drawHud(pitch: number, roll: number, hdg: number, left: string[], right
     c.strokeRect(bx, cy - bh / 2, tw, bh);
     c.textAlign = 'center'; c.fillText(txt, bx + tw / 2, cy);
   };
+  font(fs);
   const lx = W * 0.1, rx = W * 0.9;
   box(lx, left[0], false); box(rx, right[0], true);
   c.textAlign = 'left'; left.slice(1).forEach((t, i) => c.fillText(t, lx, cy + fs * (2 + i * 1.3)));
   c.textAlign = 'right'; right.slice(1).forEach((t, i) => c.fillText(t, rx, cy + fs * (2 + i * 1.3)));
 
   // Heading tape: ticks every 10 deg over +-40, current heading boxed.
-  const ty = H - fs * 4.2, px = W * 0.12 / 40;
+  font(s);
+  const ty = H - s * 5, px = (W * 0.1) / 30; // +-30 deg over the middle 20%
   c.textAlign = 'center';
-  for (let d = Math.ceil((hdg - 40) / 10) * 10; d <= hdg + 40; d += 10) {
-    const x = cx + (d - hdg) * px * 1.5;
-    line(x, ty - fs * 1.4, x, ty - fs * 0.8);
-    if (Math.abs(d - hdg) > 6) c.fillText(String(((d % 360) + 360) % 360 / 10 | 0).padStart(2, '0'), x, ty);
+  for (let d = Math.ceil((hdg - 30) / 10) * 10; d <= hdg + 30; d += 10) {
+    const x = cx + (d - hdg) * px;
+    line(x, ty - s * 1.3, x, ty - s * 0.8);
+    if (Math.abs(d - hdg) > 8) c.fillText(String(((d % 360) + 360) % 360 / 10 | 0).padStart(2, '0'), x, ty);
   }
   const hb = String(Math.round(hdg) % 360).padStart(3, '0');
-  c.strokeRect(cx - fs * 1.4, ty - fs * 0.75, fs * 2.8, fs * 1.5); c.fillText(hb, cx, ty);
+  c.strokeRect(cx - s * 1.3, ty - s * 0.7, s * 2.6, s * 1.4); c.fillText(hb, cx, ty);
 
   // Bank arc under the tape (smile shape, ticks hang outward), pointer moves with the roll.
-  const ar = fs * 4, ccy = ty + fs * 2.2 - ar; // circle center above the arc
+  const ar = s * 3.5, ccy = ty + s * 3 - ar; // circle center above the arc
   const at = (a: number, r: number) => [cx + Math.cos(a) * r, ccy + Math.sin(a) * r] as const;
   for (const b of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
-    const a = Math.PI / 2 + (b * Math.PI) / 180, l = b % 30 ? fs * 0.4 : fs * 0.7;
+    const a = Math.PI / 2 + (b * Math.PI) / 180, l = b % 30 ? s * 0.35 : s * 0.6;
     line(...at(a, ar), ...at(a, ar + l));
   }
   const ra = Math.PI / 2 - THREE.MathUtils.clamp(roll, -Math.PI / 3, Math.PI / 3), d = 0.12; // pinned at the scale end past 60 deg
-  c.beginPath(); c.moveTo(...at(ra, ar - fs * 0.15)); c.lineTo(...at(ra - d, ar - fs * 0.9)); c.lineTo(...at(ra + d, ar - fs * 0.9)); c.closePath(); c.stroke();
+  c.beginPath(); c.moveTo(...at(ra, ar - s * 0.15)); c.lineTo(...at(ra - d, ar - s * 0.8)); c.lineTo(...at(ra + d, ar - s * 0.8)); c.closePath(); c.stroke();
 }
 
 let last = performance.now(), hudT = 0, frames = 0, fps = 0;
