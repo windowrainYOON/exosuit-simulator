@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
-import { fireStick, gamepad, readInput, recenterTouch, setupTouch, source } from './input';
+import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
 import { armThrottle, Suit } from './physics';
 import './style.css';
 
@@ -429,6 +429,9 @@ const actions: Record<string, () => void> = {
   KeyC: () => (fpv = !fpv),
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
+// Pad tools (standard numbering; Xbox / PlayStation): Options/Menu = pause, Create/View = reset, Triangle/Y = camera
+// view (C), touchpad = HUD. Polled each frame.
+const padActions: Record<number, string> = { 9: 'KeyP', 8: 'KeyR', 3: 'KeyC', 17: 'KeyH' };
 for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); actions[b.dataset.k!]?.(); });
 }
@@ -712,6 +715,7 @@ function frame(now: number) {
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
   // Hand repulsors charge only while their button stays held (see the aims loop).
+  for (const btn of padPressed()) actions[padActions[btn]]?.();
   if (inp.lt > 0 && !ltWas) fire(1);
   if (inp.rt > 0 && !rtWas) fire(-1);
   ltWas = held[1] = inp.lt > 0; rtWas = held[-1] = inp.rt > 0;
@@ -720,7 +724,7 @@ function frame(now: number) {
     if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) snipe = null;
     else if (!held[snipe.side] || (snipe.adj && snipe.t >= SNIPE_LONG)) { if (snipe.t >= AIM_T || snipe.adj) fireSnipe(snipe.side); snipe = null; }
     else {
-      const fs = fireStick[snipe.side === 1 ? 'lt' : 'rt'];
+      const fs = source === 'pad' ? padDpad() : fireStick[snipe.side === 1 ? 'lt' : 'rt']; // pad: D-pad fine aim
       if (Math.hypot(fs.x, fs.y) > 0.1) {
         snipe.adj = true;
         snipeYaw -= fs.x * SNIPE_RATE * real; snipePitch = THREE.MathUtils.clamp(snipePitch + fs.y * SNIPE_RATE * real, -0.6, 0.6);

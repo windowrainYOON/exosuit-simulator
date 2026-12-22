@@ -12,12 +12,51 @@ export function gamepad(): Gamepad | null {
   return navigator.getGamepads?.().find((p) => p) ?? null;
 }
 
+// PlayStation pads (DualShock 4 / DualSense) show up with the "standard" mapping in Chrome / Edge / Safari:
+// same layout as Xbox (L2/R2 = buttons 6/7). Without it (Firefox, some macOS / Android builds) the raw HID layout is
+// used: right stick on axes 2 / 5, L2 / R2 as axes 3 / 4 (-1 released .. 1 full).
+const isPS = (p: Gamepad) => /054c|playstation|dualsense|dualshock|wireless controller/i.test(p.id);
+const trigSeen = [false, false]; // raw trigger axes read 0 (not -1) until first moved on some browsers
 function readPad(): Input | null {
   const p = gamepad();
   if (!p) return null;
   const a = p.axes, b = p.buttons;
-  // Standard mapping: axes y are down-positive, so negate. Buttons 6/7 = LT/RT.
-  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0 };
+  // Axes y are down-positive, so negate. Buttons 6/7 = L2/R2 (LT/RT).
+  if (p.mapping === 'standard' || !isPS(p) || a.length < 6)
+    return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0 };
+  const trig = (k: 0 | 1) => {
+    const v = a[3 + k] ?? 0;
+    if (v !== 0) trigSeen[k] = true;
+    return Math.max(b[6 + k]?.value ?? 0, trigSeen[k] ? (v + 1) / 2 : 0);
+  };
+  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)) };
+}
+
+// Pad buttons for the test tools, in standard numbering (raw PS HID: create 8, options 9, triangle 3, PS 12, pad 13).
+const padWas = new Set<number>();
+/** Standard-numbered pad buttons pressed since the last call (rising edge). */
+export function padPressed(): number[] {
+  const p = gamepad();
+  if (!p) return [];
+  const raw = p.mapping !== 'standard' && isPS(p);
+  const out: number[] = [];
+  p.buttons.forEach((btn, i) => {
+    const std = raw ? ({ 12: 16, 13: 17 } as Record<number, number>)[i] ?? i : i;
+    if (btn.pressed && !padWas.has(std)) out.push(std);
+    if (btn.pressed) padWas.add(std); else padWas.delete(std);
+  });
+  return out;
+}
+/** D-pad as a small stick (standard buttons 12-15), x right / y up; raw PS pads report it as a hat axis 9. */
+export function padDpad(): { x: number; y: number } {
+  const p = gamepad();
+  if (!p) return { x: 0, y: 0 };
+  const b = (i: number) => (p.buttons[i]?.pressed ? 1 : 0);
+  if (p.mapping === 'standard' || !isPS(p)) return { x: b(15) - b(14), y: b(12) - b(13) };
+  const h = p.axes[9];
+  if (h === undefined || h > 1) return { x: 0, y: 0 }; // hat: -1 up, clockwise in 1/7 steps; > 1 = centered
+  const ang = Math.round((h + 1) * 3.5) * (Math.PI / 4); // step k = (h+1)*3.5, k * 45 deg clockwise from up
+  return { x: Math.round(Math.sin(ang)), y: Math.round(Math.cos(ang)) };
 }
 
 const keys = new Set<string>();
