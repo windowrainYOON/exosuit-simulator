@@ -123,11 +123,27 @@ scene.add(dbgGroup);
 // --- State & tools ---
 const suit = new Suit();
 suit.obstacles = buildings;
+
+// Hostiles: yellow points. Aiming at one locks up to 4 near the aim point at 100-500 m (red boxes); radar on the HUD.
+const enemies: THREE.Vector3[] = [];
+{
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 24; i++) {
+    const near = i < 8; // a group ahead of the start, inside lock range
+    const a = near ? (rnd() - 0.5) * 2 : rnd() * Math.PI * 2, r = near ? 150 + rnd() * 300 : 300 + rnd() * 1200;
+    enemies.push(new THREE.Vector3(Math.sin(a) * r, 15 + rnd() * 140, Math.cos(a) * r));
+  }
+  scene.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(enemies), new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
+}
+const LOCK_MIN = 100, LOCK_MAX = 500, LOCK_N = 4;
+const locked = new Set<number>();
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let hardPose = 0, softDip = 0, climbS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let camYaw = 0; // hover camera direction, trails the body's facing
+let dragS = 0; // smoothed 0..1 while dragging to turn: the camera steps aside so the aim point stays visible
 let lastMode = suit.mode;
 let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama state
 
@@ -349,6 +365,47 @@ function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3,
   if (a.visible) a.setDirection(tmp2.copy(v).normalize()), a.setLength(l, Math.min(0.4, l * 0.3), 0.2);
 }
 
+/** Lock-on (aim point = HUD waterline) and radar, drawn over the HUD canvas. */
+function drawTargets() {
+  const c = hctx, W = innerWidth, H = innerHeight, ax = W / 2, ay = H * 0.45;
+  camera.updateMatrixWorld();
+  const scr = enemies.map((e) => {
+    const p = e.clone().project(camera), d = e.distanceTo(suit.pos);
+    const on = p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
+    const x = ((p.x + 1) / 2) * W, y = ((1 - p.y) / 2) * H;
+    return { x, y, d, on, aim: Math.hypot(x - ax, y - ay), ok: on && d >= LOCK_MIN && d <= LOCK_MAX };
+  });
+  for (const i of locked) if (!scr[i].ok || scr[i].aim > H * 0.4) locked.delete(i); // drop: out of range or view
+  if (scr.some((t) => t.ok && t.aim < H * 0.08)) { // aim on a hostile: lock the nearest-to-center ones
+    locked.clear();
+    scr.map((t, i) => [t, i] as const).filter(([t]) => t.ok && t.aim < H * 0.3).sort((a, b) => a[0].aim - b[0].aim)
+      .slice(0, LOCK_N).forEach(([, i]) => locked.add(i));
+  }
+  c.lineWidth = 1.5;
+  c.font = `${Math.max(10, Math.round(H / 45))}px ui-monospace, Menlo, monospace`;
+  c.textAlign = 'center';
+  c.strokeStyle = c.fillStyle = 'rgba(255,60,60,0.95)';
+  for (const i of locked) {
+    const t = scr[i], b = 13;
+    c.strokeRect(t.x - b, t.y - b, b * 2, b * 2);
+    c.fillText(`${Math.round(t.d)}`, t.x, t.y + b + 9);
+  }
+  // Radar: heading-up (camera), 1 km range, top right.
+  const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 1000;
+  const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
+  c.strokeStyle = 'rgba(120,255,160,0.9)';
+  c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
+  c.setLineDash([3, 4]); c.beginPath(); c.arc(cx, cy, R / 2, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+  c.beginPath(); c.moveTo(cx, cy - 5); c.lineTo(cx - 4, cy + 4); c.lineTo(cx + 4, cy + 4); c.closePath(); c.stroke();
+  enemies.forEach((e, i) => {
+    const dx = e.x - suit.pos.x, dz = e.z - suit.pos.z;
+    const fw = dx * Math.sin(ang) + dz * Math.cos(ang), rt = -dx * Math.cos(ang) + dz * Math.sin(ang);
+    if (Math.hypot(fw, rt) > range) return;
+    c.fillStyle = locked.has(i) ? 'rgba(255,60,60,1)' : 'rgba(255,221,51,1)';
+    c.fillRect(cx + (rt / range) * R - 2, cy - (fw / range) * R - 2, 4, 4);
+  });
+}
+
 function frame(now: number) {
   requestAnimationFrame(frame);
   const real = Math.min((now - last) / 1000, 0.1);
@@ -438,7 +495,10 @@ function frame(now: number) {
   const cruise = suit.mode === 'cruise';
   const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
   const bodyYaw = cruise || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
-  if (!paused) camYaw += Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 6));
+  dragS += ((lookId !== -1 && !cruise ? 1 : 0) - dragS) * Math.min(1, real * 6);
+  const dYaw = paused ? 0 : Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 6));
+  camYaw += dYaw;
+  if (!cruise) { camOff.applyAxisAngle(Y, dYaw); camVel.applyAxisAngle(Y, dYaw); } // hover: orbit with camYaw, no chord cut past the suit
   const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   // Drama: cruise goes wide-angle for speed; hard maneuvers (high g, fast rotation) narrow the FOV
   // and pull back (dolly zoom) to flatten depth; hover sits closer.
@@ -461,7 +521,7 @@ function frame(now: number) {
   const wing = new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15, 0)) // hover: eye level up close
     .lerp(wing.multiplyScalar(dist), climbS)
-    .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1)); // close in: over the right shoulder, head off the center
+    .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
   const k = 40;
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);
@@ -478,7 +538,7 @@ function frame(now: number) {
     const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q), t = (Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y)));
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  camera.lookAt(suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2)).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0)));
+  camera.lookAt(suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0)));
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
@@ -503,6 +563,7 @@ function frame(now: number) {
   drawHud(att.pitch, att.roll, att.hdg,
     [(speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
     [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`]);
+  drawTargets();
   feel(now, ratio, speed);
   renderer.render(scene, camera);
 

@@ -304,7 +304,7 @@ describe('feel fixes', () => {
   });
   it('roll, then release the roll and pull: bank holds, level turn', () => {
     const s = cruiseAt(70); s.pos.y = 300;
-    run(s, { ly: -1, ry: 1 }, 0.4); // diff-y roll right
+    run(s, { ly: -1, ry: 1 }, 0.28); // diff-y roll right, about 60 deg
     const h0 = s.heading;
     run(s, { ly: -1, ry: -1 }, 1.5);
     expect(Math.abs(s.bank)).toBeGreaterThan(60 * Math.PI / 180);
@@ -312,6 +312,13 @@ describe('feel fixes', () => {
     expect(Math.abs(s.vel.y / s.vel.length())).toBeLessThan(Math.sin(10 * Math.PI / 180)); // altitude about held
     run(s, ZERO_INPUT, 1.5);
     expect(Math.abs(s.bank)).toBeLessThan(0.05); // all released: back to level
+  });
+  it('differential-y roll jinks sideways toward the roll', () => {
+    const a = run(cruiseAt(60), { ly: -1, ry: 1 }, 0.5); // roll right
+    const old = cfg.jinkAccel; cfg.jinkAccel = 0;
+    const b = run(cruiseAt(60), { ly: -1, ry: 1 }, 0.5); // same roll without the jink
+    cfg.jinkAccel = old;
+    expect(b.pos.x - a.pos.x).toBeGreaterThan(1.5); // jink pushed it further right (-X)
   });
   it('thumb mismatch while pulling does not roll', () => {
     const s = cruiseAt(70); s.pos.y = 300;
@@ -476,15 +483,26 @@ describe('building collision', () => {
     expect(crashed).toBe(false);
     expect(s.pos.z).toBeLessThan(20); // stayed outside the wall
   });
-  it('fast cruise into a wall: crash, bounce back, stunned hover', () => {
-    const s = new Suit(); s.obstacles = [B]; s.mode = 'cruise'; s.pos.set(0, 20, 0); s.vel.set(0, 0, 60);
+  it('fast cruise at a wall: brakes hard to a stop just in front of it, no crash', () => {
+    const s = new Suit(); s.obstacles = [B]; s.mode = 'cruise'; s.pos.set(0, 20, -40); s.vel.set(0, 0, 60);
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    let crashed = false, braked = false;
+    for (let i = 0; i < 180; i++) { s.step(ZERO_INPUT); crashed ||= s.crashed; braked ||= s.braked; }
+    expect(braked).toBe(true);
+    expect(crashed).toBe(false);
+    expect(s.pos.z).toBeLessThan(20);
+    expect(s.pos.z).toBeGreaterThan(10); // stopped close in front
+    expect(Math.abs(s.vel.z)).toBeLessThan(3);
+  });
+  it('wall too close to brake for: crash stops at the wall (no bounce), stunned hover', () => {
+    const s = new Suit(); s.obstacles = [B]; s.mode = 'cruise'; s.pos.set(0, 20, 15); s.vel.set(0, 0, 60);
     s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
     let crashed = false;
-    for (let i = 0; i < 60 && !crashed; i++) { s.step(ZERO_INPUT); crashed ||= s.crashed; }
+    for (let i = 0; i < 30 && !crashed; i++) { s.step(ZERO_INPUT); crashed ||= s.crashed; }
     expect(crashed).toBe(true);
     expect(s.mode).toBe('hover');
-    expect(s.vel.z).toBeLessThan(0); // bounced back
-    expect(s.pos.z).toBeLessThan(20);
+    expect(s.vel.z).toBeGreaterThanOrEqual(0); // no bounce back
+    expect(s.vel.z).toBeLessThan(1);
     expect(s.stun).toBeGreaterThan(0);
   });
 });

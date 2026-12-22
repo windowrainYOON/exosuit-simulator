@@ -54,6 +54,7 @@ export class Suit {
   gLoad = 1; // felt load factor (non-gravity force / mg)
   hardLanded = false; // true for the step a hard landing happens
   crashed = false; // true for the step the suit hits a building wall hard
+  wallBraking = false; // braking for a wall ahead
   obstacles: { x: number; z: number; hw: number; h: number }[] = []; // buildings: square footprint (half width), height
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
@@ -205,7 +206,11 @@ export class Suit {
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
       const p = this.pitchLatch ? 0 : -sy;
       const diff = (yR - yL) / 2, dz = cfg.rollDeadzone;
-      if (Math.abs(diff) > dz) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz), 0.25, 1) * dt);
+      const rollThrow = Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0; // + = right
+      if (rollThrow) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
+      // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
+      const side = vd.clone().cross(Y);
+      if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
       else if (p > 0.05) { if (Math.abs(sx) < 0.05) this.rollAcc = prevBank; } // keep the bank already rolled in
       else this.rollAcc = 0;
       this.bank = wrapPi(this.bank + this.rollAcc);
@@ -281,6 +286,16 @@ export class Suit {
     const wl = this.w.length();
     if (wl > 1e-9) this.q.premultiply(new Quaternion().setFromAxisAngle(this.w.clone().divideScalar(wl), wl * dt)).normalize();
 
+    // Wall ahead at more than crashSpeed: brake hard along the wall normal to stop just in front of it.
+    const wall = this.wallAhead();
+    if (wall) {
+      const vn = -this.vel.dot(wall.n);
+      if (vn > cfg.crashSpeed) {
+        force.addScaledVector(wall.n, m * Math.min((vn * vn) / (2 * Math.max(wall.t * vn - 1.5, 0.3)), cfg.wallBrakeG * g));
+        if (!this.wallBraking) this.braked = true; // HUD BRAKE + haptic, once per brake
+        this.wallBraking = true;
+      } else this.wallBraking = false;
+    } else this.wallBraking = false;
     this.vel.addScaledVector(force, dt / m);
     const py = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
@@ -319,6 +334,25 @@ export class Suit {
     this.ground(py);
   }
 
+  /** First building wall the horizontal velocity runs into within wallLook s: time and outward normal. */
+  private wallAhead(): { t: number; n: Vector3 } | null {
+    const R = 0.4, drop = cfg.comHeight * Math.max(this.up().y, 0), vx = this.vel.x, vz = this.vel.z;
+    let best: { t: number; n: Vector3 } | null = null;
+    const slab = (p: number, c: number, e: number, v: number) => {
+      if (Math.abs(v) < 1e-6) return Math.abs(p - c) < e ? [-Infinity, Infinity] : [Infinity, -Infinity];
+      const a = (c - e - p) / v, b = (c + e - p) / v;
+      return a < b ? [a, b] : [b, a];
+    };
+    for (const b of this.obstacles) {
+      if (this.pos.y - drop >= b.h) continue; // above the roof
+      const e = b.hw + R, [x0, x1] = slab(this.pos.x, b.x, e, vx), [z0, z1] = slab(this.pos.z, b.z, e, vz);
+      const t = Math.max(x0, z0);
+      if (t < 0 || t > Math.min(x1, z1) || t > cfg.wallLook || (best && t >= best.t)) continue;
+      best = { t, n: x0 > z0 ? new Vector3(-Math.sign(vx), 0, 0) : new Vector3(0, 0, -Math.sign(vz)) };
+    }
+    return best;
+  }
+
   private ground(prevY: number) {
     // Buildings: a roof the suit came down onto is the floor; a wall pushes it out (scrape or crash).
     const R = 0.4, drop = cfg.comHeight * Math.max(this.up().y, 0); // body radius; CoM to feet height
@@ -331,8 +365,8 @@ export class Suit {
       this.pos.addScaledVector(n, Math.min(ex, ez)); // push out of the wall
       const vn = this.vel.dot(n);
       if (vn >= 0) continue;
-      if (-vn > cfg.crashSpeed) { // crash: bounce off, lose most speed, stunned, falls as hover
-        this.vel.addScaledVector(n, -vn).multiplyScalar(0.3).addScaledVector(n, -vn * 0.3);
+      if (-vn > cfg.crashSpeed) { // crash (the wall brake could not stop it): stop, stunned, falls as hover
+        this.vel.addScaledVector(n, -vn).multiplyScalar(0.3); // stops at the wall (no bounce), slides on a little
         this.crashed = true; this.stun = cfg.hardLandTime; this.mode = 'hover';
         this.gcas = this.gcasFail = this.vClimb = false;
       } else this.vel.addScaledVector(n, -vn).multiplyScalar(0.97); // scrape: slide along, a little friction

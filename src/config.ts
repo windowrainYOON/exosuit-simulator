@@ -44,7 +44,8 @@ export const cfg = {
   airbrake: 2, // drag multiplier at full brake
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
-  rollRateMax: 3.9, // rad/s continuous roll at full differential y
+  rollRateMax: 5.5, // rad/s continuous roll at full differential y
+  jinkAccel: 15, // m/s^2 sideways push toward a differential-y roll (evasive jink)
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
   pullMaxG: 8, // extra g at full pull
   cornerSpeed: 30, // m/s: below this the pull g shrinks with V^2
@@ -69,7 +70,9 @@ export const cfg = {
 
   // Landing
   hardLandSpeed: 3, // m/s vertical
-  crashSpeed: 8, // m/s into a building wall: slower scrapes along it, faster is a crash (bounce, stun, drop to hover)
+  crashSpeed: 8, // m/s into a building wall: slower scrapes along it, faster gets the wall brake
+  wallLook: 0.8, // s: a wall this close ahead at more than crashSpeed brakes the suit to a stop in front of it
+  wallBrakeG: 15, // max wall-brake deceleration in g; whatever is left at contact is a crash (stop, stun)
   hardLandTime: 0.8, // s of frozen input
   groundSkid: 0.6, // speed kept when cruise grazes the ground
 };
