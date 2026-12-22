@@ -41,3 +41,4 @@ body.nohud #show { display: block; }
 .lil-gui.root { z-index: 4; max-height: 80vh; }
 #hudc { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
 body.nohud #hudc { display: none; }
+.trig { color: #ff6b6b; border-color: rgba(255, 107, 107, 0.6); } /* LT / RT fire the left / right hand */
