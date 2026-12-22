@@ -60,26 +60,48 @@ suitObj.add(
   part(new THREE.SphereGeometry(0.13), metal, 0, 0.2),
   part(new THREE.BoxGeometry(0.06, 0.04, 0.02), glow, 0, 0.22, 0.12), // visor marks the front (+Z)
   part(new THREE.CylinderGeometry(0.06, 0.06, 0.02), glow, 0, -0.2, 0.14).rotateX(Math.PI / 2),
-  part(new THREE.BoxGeometry(0.14, 0.8, 0.16), metal, 0.11, -1.0),
-  part(new THREE.BoxGeometry(0.14, 0.8, 0.16), metal, -0.11, -1.0),
 );
 const flame = () => {
   const f = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1, 8).rotateX(Math.PI).translate(0, -0.5, 0), flameMat);
   return f; // wide at the nozzle, extends along -Y; scale.y = length
 };
-const feetFlame = flame();
-feetFlame.position.set(0, -cfg.comHeight, 0);
-suitObj.add(feetFlame);
+// Jointed limbs: shoulder -> elbow -> hand, hip -> knee -> foot. Poses are springs, so a released
+// stick lets the arm swing back and settle instead of snapping; the forearm trails the upper arm.
+const DOWN0 = new THREE.Vector3(0, -1, 0);
 const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
-  const pivot = new THREE.Group();
+  const pivot = new THREE.Group(); // shoulder
   pivot.position.set(x, 0, 0);
-  pivot.add(part(new THREE.BoxGeometry(0.1, 0.65, 0.1), metal, 0, -0.33));
+  pivot.add(part(new THREE.BoxGeometry(0.11, 0.32, 0.11), metal, 0, -0.16));
+  const elbow = new THREE.Group();
+  elbow.position.y = -0.32;
+  elbow.add(part(new THREE.BoxGeometry(0.09, 0.3, 0.09), metal, 0, -0.15));
   const f = flame();
-  f.position.y = -0.65; // exhaust leaves the palm along the arm
-  pivot.add(f);
+  f.position.y = -0.31; // exhaust leaves the palm along the forearm
+  elbow.add(f);
+  pivot.add(elbow);
   suitObj.add(pivot);
-  return { pivot, f };
+  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3() };
 });
+const legs = [0.11, -0.11].map((x) => {
+  const hip = new THREE.Group();
+  hip.position.set(x, -0.62, 0);
+  hip.add(part(new THREE.BoxGeometry(0.15, 0.4, 0.17), metal, 0, -0.2));
+  const knee = new THREE.Group();
+  knee.position.y = -0.4;
+  knee.add(part(new THREE.BoxGeometry(0.13, 0.38, 0.15), metal, 0, -0.19));
+  const f = flame();
+  f.position.y = -0.38; // feet thrust leaves the soles
+  knee.add(f);
+  hip.add(knee);
+  suitObj.add(hip);
+  // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
+  return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
+});
+/** Damped spring step (zeta 0.6: a little overshoot reads as natural settling). Substeps keep it stable. */
+function spring(p: number, v: number, target: number, w: number, dt: number): [number, number] {
+  v += (w * w * (target - p) - 2 * 0.6 * w * v) * dt;
+  return [p + v * dt, v];
+}
 scene.add(suitObj);
 
 // Feet trail.
@@ -334,15 +356,35 @@ function frame(now: number) {
   // Arms move less than the sticks: small inputs barely twitch (power curve), hard maneuvers (camera
   // drama `man`) swing them wide. Cruise arms pulled inward stop at attention instead of crossing the torso.
   const armGain = 0.35 + 0.65 * man, armCurve = (v: number) => Math.sign(v) * Math.abs(v) ** 1.5 * armGain;
+  const n = Math.max(1, Math.ceil(real * 240)), h = real / n, armW = 10 + 8 * man;
   [suit.JL, suit.JR].forEach((J, i) => {
+    const a = arms[i];
     const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
     const pose = jb.clone().setX(armCurve(jb.x)).setZ(armCurve(jb.z));
     if (suit.mode === 'cruise') pose.x = i === 0 ? Math.max(pose.x, 0) : Math.min(pose.x, 0); // left arm sits at +X
     const dir = pose.multiplyScalar(2.5).add(DOWN).normalize();
-    arms[i].pivot.quaternion.setFromUnitVectors(DOWN, dir);
-    arms[i].f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
+    const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25)).normalize(); // relaxed elbow bends slightly forward
+    for (let k = 0; k < n; k++) {
+      for (const [p, v, t, w] of [[a.dir, a.v, dir, armW], [a.fore, a.fv, foreT, armW * 0.6]] as const) {
+        v.addScaledVector(t.clone().sub(p), w * w * h).addScaledVector(v, -2 * 0.6 * w * h);
+        p.addScaledVector(v, h).normalize();
+      }
+    }
+    a.pivot.quaternion.setFromUnitVectors(DOWN, a.dir);
+    a.elbow.quaternion.setFromUnitVectors(DOWN, a.fore.clone().applyQuaternion(a.pivot.quaternion.clone().invert()));
+    a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
   });
-  feetFlame.scale.set(1, 0.3 + Math.min(ratio, 4) * 0.5, 1);
+  // Legs: knees a little bent in hover, straight in cruise, crouch on a hard landing,
+  // and they lag behind body rotation (swing opposite to the angular velocity).
+  const wb = suit.w.clone().applyQuaternion(inv), hoverPose = suit.mode === 'hover';
+  const kneeT = landShake > 0 ? 1.1 : hoverPose ? 0.3 : 0.05;
+  const legT = [-kneeT / 2 + THREE.MathUtils.clamp(-wb.x * 0.12, -0.5, 0.5), THREE.MathUtils.clamp(-wb.z * 0.12, -0.4, 0.4), kneeT];
+  for (const l of legs) {
+    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], legT[j], 9, h);
+    l.hip.rotation.set(l.q[0], 0, l.q[1]);
+    l.knee.rotation.set(l.q[2], 0, 0);
+    l.f.scale.set(1, 0.3 + Math.min(ratio, 4) * 0.4, 1);
+  }
 
   // Trail from the feet.
   trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);
@@ -368,7 +410,9 @@ function frame(now: number) {
   lastHeading = suit.heading;
   const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
-  const want = back.clone().multiplyScalar((cruise ? 7 : 5) * dolly).add(new THREE.Vector3(0, (cruise ? 1.5 : 1.6) * dolly, 0));
+  // Hover: tight behind the suit, about 3 m at rest out to 7 m at speed (clamped 2-7 m). Cruise: 7 m scaled by the dolly zoom.
+  const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((3 + 4 * Math.min(speed / 20, 1)) * dolly, 2, 7);
+  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.5 + dist * 0.18, 0));
   const k = 40;
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);

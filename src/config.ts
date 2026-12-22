@@ -44,12 +44,12 @@ export const cfg = {
   airbrake: 2, // drag multiplier at full brake
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
-  rollRateMax: 3, // rad/s continuous roll at full differential y
+  rollRateMax: 3.9, // rad/s continuous roll at full differential y
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
-  pullMaxG: 9, // extra g at full pull
-  cornerSpeed: 45, // m/s: below this the pull g shrinks with V^2
+  pullMaxG: 8, // extra g at full pull
+  cornerSpeed: 30, // m/s: below this the pull g shrinks with V^2
   pushMaxG: 3, // max negative g (hands up)
-  liftMaxG: 12, // total lift cap
+  liftMaxG: 8, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   climbGain: 2,
   brakeStick: 0.95, // emergency stop: both hands up past this...

@@ -298,8 +298,9 @@ describe('feel fixes', () => {
   });
   it('full pull pulls less g at low speed', () => {
     const peak = (V: number) => { const s = cruiseAt(V); let g = 0; for (let i = 0; i < 60; i++) { s.step({ ...ZERO_INPUT, ly: -1, ry: -1 }); g = Math.max(g, s.gLoad); } return g; };
-    expect(peak(20)).toBeLessThan(4);
-    expect(peak(80)).toBeGreaterThan(8);
+    expect(peak(20)).toBeLessThan(5);
+    expect(peak(80)).toBeGreaterThan(7.5);
+    expect(peak(80)).toBeLessThan(8.6); // turn g capped near 8
   });
   it('cruise grazing the ground skids on instead of stopping dead', () => {
     const s = cruiseAt(60); s.pos.y = 0.01; s.vel.y = -2;
