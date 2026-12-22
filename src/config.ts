@@ -57,8 +57,9 @@ export const cfg = {
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing
   aoaPerG: 2, // deg of visible nose-up per pull g (body leads the flight path)
   heroAlt: 30, // m: a steep dive that ground avoidance cannot save starts the superhero landing below this
-  gcasLookahead: 0.6, // s to impact: ground avoidance decides here (save if the pull-out needs < liftMaxG, else crash)
+  gcasLookahead: 0.6, // s to impact: ground avoidance decides here (save if the pull-out needs < gcasMaxG, else crash)
   gcasFloor: 3, // m: the auto pull-out bottoms out at this height
+  gcasMaxG: 4, // ground avoidance saves only pull-outs under this g; at or over it the dive ends in a hard landing
   flipTime: 0.6, // s, tumble duration
   heroDropSpeed: 12, // m/s feet-first drop speed after the tumble
   climbGain: 2,

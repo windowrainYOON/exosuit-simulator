@@ -370,13 +370,13 @@ describe('vertical climb and superhero landing', () => {
     const s = run(cruiseAt(70), { ly: -0.7, ry: -0.7 }, 4);
     expect(s.vel.y / s.vel.length()).toBeLessThan(Math.sin(65 * Math.PI / 180));
   });
-  it('dive the ground avoidance can save with < 8 g: auto pull-out to level flight, no landing', () => {
-    const s = cruiseAt(60, 80);
-    s.vel.set(0, -42, 42);
-    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI * 0.75);
+  it('dive the ground avoidance can save under 4 g: auto pull-out to level flight, then controls come back', () => {
+    const s = cruiseAt(40, 25);
+    s.vel.set(0, -20, 34.6); // 40 m/s, 30 deg down
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + Math.PI / 6);
     let saved = false, hard = false, minY = 99, maxG = 0;
-    for (let i = 0; i < 360; i++) {
-      s.step({ ...ZERO_INPUT, ly: 0.5, ry: 0.5 }); // still pushing: avoidance overrides, then holds level
+    for (let i = 0; i < 180; i++) {
+      s.step({ ...ZERO_INPUT, ly: 0.05, ry: 0.05 }); // still pushing a little: avoidance overrides, then holds level
       saved ||= s.gcas; hard ||= s.hardLanded; minY = Math.min(minY, s.pos.y);
       if (s.gcas) maxG = Math.max(maxG, s.gLoad);
     }
@@ -384,10 +384,24 @@ describe('vertical climb and superhero landing', () => {
     expect(hard).toBe(false);
     expect(s.mode).toBe('cruise');
     expect(minY).toBeGreaterThan(1);
-    expect(maxG).toBeLessThan(8.6);
-    expect(Math.abs(s.vel.y)).toBeLessThan(1); // level
+    expect(maxG).toBeLessThan(4.5);
+    expect(s.gcas).toBe(false); // handed back (exact level is never reached: used to lock the controls)
+    expect(Math.abs(s.vel.y)).toBeLessThan(1.5);
+    run(s, ZERO_INPUT, 0.5);
+    const y0 = s.pos.y;
+    run(s, { ly: -1, ry: -1 }, 1);
+    expect(s.pos.y - y0).toBeGreaterThan(5); // pull works again
   });
-  it('steep fast dive that needs >= 8 g: no save, tumble, upright drop, hard landing, no skid', () => {
+  it('dive that needs >= 4 g to clear the ground: no save, hard landing', () => {
+    const s = cruiseAt(90, 25);
+    s.vel.set(0, -30.8, 84.6); // 90 m/s, 20 deg down
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + Math.PI / 9);
+    let saved = false, hard = false;
+    for (let i = 0; i < 180 && !hard; i++) { s.step({ ...ZERO_INPUT, ly: 0.05, ry: 0.05 }); saved ||= s.gcas; hard ||= s.hardLanded; }
+    expect(saved).toBe(false);
+    expect(hard).toBe(true);
+  });
+  it('steep fast dive that needs >= 4 g: no save, tumble, upright drop, hard landing, no skid', () => {
     const s = cruiseAt(60, 80);
     s.vel.set(0, -66, 24); // ~70 m/s, 70 deg down
     s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + 70 * Math.PI / 180);

@@ -63,7 +63,7 @@ export class Suit {
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
   pullG = 0; // cruise pull g after the onset limit
   gcas = false; // cruise ground avoidance pulling out (inputs ignored, wings level)
-  gcasFail = false; // pull-out needs >= liftMaxG: this dive ends in a hard / superhero landing
+  gcasFail = false; // pull-out needs >= gcasMaxG: this dive ends in a hard / superhero landing
   slam = false; // after the flip: feet-first drop into the ground, input ignored
   flipT = 0;
   flipQ0 = new Quaternion();
@@ -184,14 +184,15 @@ export class Suit {
       const vd = this.vel.clone().divideScalar(V);
       const gamma = Math.asin(clamp(vd.y, -1, 1));
       if (Math.hypot(vd.x, vd.z) > 0.05) this.heading = Math.atan2(vd.x, vd.z); // undefined straight up: keep it
-      // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under liftMaxG: take over and
-      // pull out to level flight. At or over it: no save, the dive ends in a hard (or superhero) landing.
+      // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under gcasMaxG: take over and
+      // pull out to level flight. At or over gcasMaxG: no save, the dive ends in a hard (or superhero) landing.
       const pullOut = () => (V * V * (1 - Math.cos(gamma))) / (Math.max(this.pos.y - cfg.gcasFloor, 0.1) * g) + Math.cos(gamma);
       if (this.vel.y >= 0) this.gcasFail = false;
       if (!this.gcas && !this.gcasFail && this.vel.y < -1 && this.pos.y / -this.vel.y < cfg.gcasLookahead) {
-        if (pullOut() < cfg.liftMaxG) this.gcas = true; else this.gcasFail = true;
+        if (pullOut() < cfg.gcasMaxG) this.gcas = true; else this.gcasFail = true;
       }
-      if (this.gcas && gamma >= 0) this.gcas = false; // level: hand back, pitch held level until the sticks are neutral
+      // Near level ends it: the pull-out only approaches gamma = 0, so waiting for exactly 0 locked the controls.
+      if (this.gcas && gamma >= -2 * DEG) this.gcas = false; // level: hand back, pitch held level until the sticks are neutral
       if (this.gcas) this.pitchLatch = true;
       const prevBank = this.gcas ? 0 : this.bank;
       // Bank: trim curve, so a big stick throw rolls much harder than a small one.
