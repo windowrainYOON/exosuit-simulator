@@ -24,8 +24,8 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 ## Files
 - `src/config.ts`: all tunables (edited live by the G panel).
 - `src/physics.ts`: pure physics, three.js math only, no scene objects.
-- `src/input.ts`: gamepad / keyboard / touch; last active source wins.
-- `src/main.ts`: render, chase camera (cruise wide-angle, dolly zoom on hard maneuvers, lead framing toward turns) / first-person (C), line-art fighter HUD (style ref: `docs/hud design ref*.jpg`), jointed limbs on springs (arms smaller than the sticks, wider in hard maneuvers; forearm and legs trail), hover camera ~1.8 m at eye level (over the right shoulder) out to 7 m at speed, hover free look (drag the screen center `.look`, camera stays put; past 45° the suit heading turns with it; eases back on any input or cruise), touch sticks re-center on hover-to-cruise entry, wingman view (low, off to the side) in steep cruise climbs, landing poses (soft: knee dip; hard: kneel with a hand planted; `Suit.softLanded` / `hardLanded`), audio, haptics, test tools (R P T G V C H).
+- `src/input.ts`: gamepad / keyboard / touch; last active source wins. Touch sticks read only the pull from where the thumb lands (80 ms settle re-anchor, 6 px radial dead zone).
+- `src/main.ts`: render, chase camera (cruise wide-angle, dolly zoom on hard maneuvers, lead framing toward turns) / first-person (C), line-art fighter HUD (style ref: `docs/hud design ref*.jpg`), jointed limbs on springs (arms smaller than the sticks, wider in hard maneuvers; forearm and legs trail), hover camera ~1.8 m at eye level (over the right shoulder) out to 7 m at speed, hover center drag (`.look`): sideways turns the suit heading, up/down tilts the view only (eases back on any input or cruise); hover camera trails the body's facing (body moves first, view follows), touch sticks re-center on hover-to-cruise entry, wingman view (low, off to the side) in steep cruise climbs, landing poses (soft: knee dip; hard: kneel with a hand planted; `Suit.softLanded` / `hardLanded`), audio, haptics, test tools (R P T G V C H).
 
 ## Commands
 - `npm run dev` (LAN, for phones), `npm test`, `npm run build`.

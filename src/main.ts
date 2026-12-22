@@ -124,6 +124,7 @@ let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlas
 let hardPose = 0, softDip = 0, climbS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
+let camYaw = 0; // hover camera direction, trails the body's facing
 let lastMode = suit.mode;
 let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama state
 
@@ -131,6 +132,7 @@ function resetAll() {
   suit.reset();
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
+  camYaw = 0;
   for (let i = 0; i < TRAIL; i++) trailPos.set([0, 10 - cfg.comHeight, 0], i * 3);
 }
 resetAll();
@@ -159,18 +161,15 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); actions[b.dataset.k!]?.(); });
 }
 setupTouch(document.getElementById('ui')!);
-// Hover free look: drag the screen center to turn the view; the camera stays put. Resets once flying.
-let lookYaw = 0, lookPitch = 0, lookId = -1, lookX = 0, lookY = 0;
+// Hover center drag: sideways turns the suit (the camera follows after), up/down tilts the view only.
+let lookPitch = 0, lookId = -1, lookX = 0, lookY = 0;
 const lookEl = document.querySelector<HTMLElement>('.look')!;
 lookEl.addEventListener('pointerdown', (e) => { if (lookId !== -1) return; lookId = e.pointerId; lookEl.setPointerCapture(lookId); lookX = e.clientX; lookY = e.clientY; });
 lookEl.addEventListener('pointermove', (e) => {
   if (e.pointerId !== lookId) return;
-  lookYaw -= (e.clientX - lookX) * 0.005;
+  if (suit.mode === 'hover') suit.heading -= (e.clientX - lookX) * 0.005;
   lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005, -1.2, 1.2);
   lookX = e.clientX; lookY = e.clientY;
-  // Past 45 deg the suit turns with the view (hover heading), so a long drag turns the character too.
-  const over = lookYaw - THREE.MathUtils.clamp(lookYaw, -0.8, 0.8);
-  if (over && suit.mode === 'hover') { suit.heading += over; lookYaw -= over; }
 });
 for (const t of ['pointerup', 'pointercancel']) lookEl.addEventListener(t, (e) => { if ((e as PointerEvent).pointerId === lookId) lookId = -1; });
 addEventListener('resize', () => {
@@ -427,9 +426,12 @@ function frame(now: number) {
   trailGeo.computeBoundingSphere();
 
   // Chase camera: spring-damper on the offset from the suit, so speed adds no lag distance.
-  // Hover follows heading, cruise follows velocity.
+  // Hover: the body turns first, the camera swings after it (trails the body's facing). Cruise follows velocity.
   const cruise = suit.mode === 'cruise';
-  const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading));
+  const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
+  const bodyYaw = cruise || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
+  if (!paused) camYaw += Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 3));
+  const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   // Drama: cruise goes wide-angle for speed; hard maneuvers (high g, fast rotation) narrow the FOV
   // and pull back (dolly zoom) to flatten depth; hover sits closer.
   const manWant = THREE.MathUtils.clamp((suit.gLoad - 1.5) / 5 + suit.w.length() / 4, 0, 1);
@@ -438,7 +440,7 @@ function frame(now: number) {
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
-  const rightV = new THREE.Vector3(-Math.cos(suit.heading), 0, Math.sin(suit.heading)); // from heading: stays valid in steep climbs
+  const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
   const turnRate = Math.atan2(Math.sin(suit.heading - lastHeading), Math.cos(suit.heading - lastHeading)) / Math.max(real, 1e-3);
   lastHeading = suit.heading;
   const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
@@ -474,12 +476,9 @@ function frame(now: number) {
     camera.up.copy(att.up);
     camera.lookAt(camera.position.clone().add(att.nose));
   }
-  // Free look holds while hovering hands-off; any stick/trigger input or cruise eases it back to center.
-  if (lookId === -1 && (cruise || Object.values(inp).some((v) => v !== 0))) {
-    const f = Math.max(0, 1 - real * 6);
-    lookYaw *= f; lookPitch *= f;
-  }
-  if (lookYaw || lookPitch) { camera.rotateOnWorldAxis(Y, lookYaw); camera.rotateX(lookPitch); }
+  // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
+  if (lookId === -1 && (cruise || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
+  if (lookPitch) camera.rotateX(lookPitch);
   camera.fov = fovS;
   camera.updateProjectionMatrix();
 

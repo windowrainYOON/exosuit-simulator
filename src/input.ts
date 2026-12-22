@@ -46,14 +46,20 @@ export function recenterTouch() { recenters.forEach((f) => f()); }
 /** Floating sticks: each screen half grabs its stick; the base jumps to the finger. */
 export function setupTouch(root: HTMLElement) {
   const R = 60; // px, full deflection radius
+  const DZ_PX = 6; // px, thumb wobble that reads as zero
   for (const side of ['l', 'r'] as const) {
     const zone = root.querySelector<HTMLElement>(`.zone.${side}`)!;
     const base = zone.querySelector<HTMLElement>('.base')!;
     const knob = base.querySelector<HTMLElement>('.knob')!;
-    let id = -1, ox = 0, oy = 0, fx = 0, fy = 0;
+    let id = -1, ox = 0, oy = 0, fx = 0, fy = 0, t0 = 0;
     const set = (x: number, y: number) => {
       touch[`${side}x`] = x;
       touch[`${side}y`] = y;
+    };
+    const moveBase = () => {
+      const r = zone.getBoundingClientRect();
+      base.style.left = `${ox - r.left}px`;
+      base.style.top = `${oy - r.top}px`;
     };
     const end = (e: PointerEvent) => {
       if (e.pointerId !== id) return;
@@ -63,13 +69,11 @@ export function setupTouch(root: HTMLElement) {
       knob.style.transform = '';
     };
     zone.addEventListener('pointerdown', (e) => {
-      if (id !== -1) return;
-      id = e.pointerId;
+      id = e.pointerId; // a new thumb always takes over (a lost pointerup must not leave the stick stuck)
+      t0 = e.timeStamp;
       zone.setPointerCapture(id); // keeps the drag even when the finger leaves the zone
-      const r = zone.getBoundingClientRect();
       ox = fx = e.clientX; oy = fy = e.clientY;
-      base.style.left = `${ox - r.left}px`;
-      base.style.top = `${oy - r.top}px`;
+      moveBase();
       base.style.bottom = 'auto';
       base.style.right = 'auto';
       base.classList.add('on');
@@ -77,18 +81,20 @@ export function setupTouch(root: HTMLElement) {
     zone.addEventListener('pointermove', (e) => {
       if (e.pointerId !== id) return;
       fx = e.clientX; fy = e.clientY;
+      // Thumb landing: the contact point settles for a moment; re-anchor so only the deliberate pull counts.
+      if (e.timeStamp - t0 < 80) { ox = fx; oy = fy; moveBase(); }
       let dx = e.clientX - ox, dy = e.clientY - oy;
       const d = Math.hypot(dx, dy);
       if (d > R) { dx *= R / d; dy *= R / d; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`; // 1:1 with the finger
-      set(dx / R, -dy / R);
+      // Radial dead zone: thumb wobble under DZ_PX reads as zero; the rest rescales to 0..1.
+      const k = d < DZ_PX ? 0 : (Math.min(d, R) - DZ_PX) / (R - DZ_PX) / Math.min(d, R);
+      set(dx * k, -dy * k);
     });
     recenters.push(() => {
       if (id === -1) return;
-      const r = zone.getBoundingClientRect();
       ox = fx; oy = fy;
-      base.style.left = `${ox - r.left}px`;
-      base.style.top = `${oy - r.top}px`;
+      moveBase();
       knob.style.transform = '';
       set(0, 0);
     });
