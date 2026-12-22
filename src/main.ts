@@ -178,7 +178,34 @@ const puff = (() => { // soft round sprite so near puffs are not big squares
 scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
-const beams: { l: THREE.Line; age: number }[] = [];
+const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
+// Chest reactor beam: both fire buttons held CHEST_T s. Wide beam toward the lock closest to the aim (or straight
+// ahead), destroys every hostile within CHEST_R m of it out to CHEST_LEN m, and kicks the suit back CHEST_RECOIL m/s.
+const CHEST_T = 2, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
+const held: Record<number, boolean> = { 1: false, [-1]: false };
+let chestT = 0, chestFired = false, chestPose = 0;
+const chestGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xbffaff }));
+chestGlow.visible = false;
+scene.add(chestGlow);
+function fireChest() {
+  const from = CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
+  const lockI = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
+  const dir = lockI !== undefined ? enemies[lockI].clone().sub(from).normalize() : camera.getWorldDirection(new THREE.Vector3());
+  const len = lockI !== undefined ? Math.max(enemies[lockI].distanceTo(from) + 50, 150) : CHEST_LEN;
+  enemies.forEach((e, i) => {
+    if (!alive(i)) return;
+    const t = e.clone().sub(from).dot(dir);
+    if (t > 0 && t < len && e.clone().sub(from).addScaledVector(dir, -t).length() < CHEST_R) kill(i);
+  });
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, len, 10, 1, true).translate(0, len / 2, 0).rotateX(Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xbffaff, transparent: true, side: THREE.DoubleSide }));
+  m.position.copy(from); m.lookAt(from.clone().add(dir));
+  scene.add(m); beams.push({ l: m, age: 0, life: 0.45 });
+  suit.vel.addScaledVector(dir, -CHEST_RECOIL);
+  leanV -= 6; // chest kicked back, the brace pushes it forward again
+  landShake = Math.max(landShake, 0.3);
+  navigator.vibrate?.([40, 30, 60]);
+}
 // Repulsor shot: the arm rises to point at the target and charges (AIM_T s: a glow grows in the palm), fires,
 // holds a moment, then springs back.
 // Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
@@ -234,6 +261,8 @@ function updateMissiles(dt: number) {
   fill(missileGeo, missiles.map((m) => m.p));
   for (let j = aims.length - 1; j >= 0; j--) {
     const a = aims[j], was = a.t;
+    // The charge needs its button held; both buttons held means a chest charge instead.
+    if (a.t < AIM_T && (!held[a.side] || (held[1] && held[-1]))) { aims.splice(j, 1); continue; }
     a.t += dt;
     if (was < AIM_T && a.t >= AIM_T && alive(a.i)) { // fire from the pointing hand: short cyan beam, instant hit
       const from = shoulder(a.side).addScaledVector(enemies[a.i].clone().sub(shoulder(a.side)).normalize(), 0.65);
@@ -257,10 +286,17 @@ function updateMissiles(dt: number) {
     g.scale.setScalar(0.02 + 0.09 * THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1));
   });
   for (let j = beams.length - 1; j >= 0; j--) {
-    const b = beams[j]; b.age += dt;
-    (b.l.material as THREE.LineBasicMaterial).opacity = 1 - b.age / 0.15;
-    if (b.age > 0.15) { scene.remove(b.l); b.l.geometry.dispose(); beams.splice(j, 1); }
+    const b = beams[j], life = b.life ?? 0.15; b.age += dt;
+    (b.l.material as THREE.Material).opacity = 1 - b.age / life;
+    if (b.age > life) { scene.remove(b.l); b.l.geometry.dispose(); beams.splice(j, 1); }
   }
+  // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
+  if (held[1] && held[-1]) chestT += dt; else chestT = 0, chestFired = false;
+  if (chestT >= CHEST_T && !chestFired) { chestFired = true; fireChest(); }
+  chestGlow.visible = chestT > 0 && !chestFired;
+  chestGlow.position.copy(CHEST).applyQuaternion(suit.q).add(suit.pos);
+  chestGlow.scale.setScalar(0.03 + 0.17 * Math.min(chestT / CHEST_T, 1));
+  chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
   for (let j = flashes.length - 1; j >= 0; j--) {
     const f = flashes[j]; f.age += dt;
     f.m.scale.setScalar(2 + f.age * 40); (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - f.age / 0.4;
@@ -581,9 +617,10 @@ function frame(now: number) {
   realDt = real;
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
+  // Hand repulsors charge only while their button stays held (see the aims loop).
   if (inp.lt > 0 && !ltWas) fire(1);
   if (inp.rt > 0 && !rtWas) fire(-1);
-  ltWas = inp.lt > 0; rtWas = inp.rt > 0;
+  ltWas = held[1] = inp.lt > 0; rtWas = held[-1] = inp.rt > 0;
   if (!paused) updateMissiles(real * (slow ? 0.25 : 1));
   if (!paused) {
     acc += real * (slow ? 0.25 : 1);
@@ -610,7 +647,7 @@ function frame(now: number) {
   if (suit.mode !== 'hover' || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
-  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace, 12, real / m);
+  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace + 0.15 * chestPose, 12, real / m);
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)
 
   // Arms point along their exhaust (body frame); flames scale with thrust.
@@ -633,6 +670,8 @@ function frame(now: number) {
     else if (suit.mode === 'flip') dir = new THREE.Vector3(i === 0 ? -0.2 : 0.2, -0.4, 1).normalize(); // tucked, hugging the knees
     else if (suit.slam) dir = new THREE.Vector3(i === 0 ? 0.9 : -0.9, 0.5, -0.3).normalize(); // arms flung up and out for the drop
     else if (suit.vClimb) dir.set(i === 0 ? 0.05 : -0.05, -1, 0).normalize(); // arms pressed to the sides, rocket straight up
+    // Chest beam: arms pulled back and a little out, chest pushed forward, to take the kick.
+    if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
     const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop();
     if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
     const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25)).normalize(); // relaxed elbow bends slightly forward
@@ -659,7 +698,7 @@ function frame(now: number) {
       : suit.mode === 'flip' ? [-1.5, 0, 2.1] // tuck
       : suit.slam ? [li === 0 ? 0.1 : -0.3, 0, 0.25] // feet first, ready to take the hit
       : suit.vClimb ? [0, 0, 0]
-      : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j]); // brace: feet apart, knees bent
+      : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
     t[0] -= lean; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
