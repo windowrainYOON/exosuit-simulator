@@ -183,15 +183,20 @@ export class Suit {
       let trig = armThrottle(xL, xR);
       if (this.launchLatch) { if (Math.abs(trig) < 0.1) this.launchLatch = false; trig = 0; } // arms still out from the launch
       if (trig !== 0) this.altHold = null;
-      if (this.altHold !== null) { // launch: settle at the hold altitude
-        this.vsCmd = clamp(2 * (this.altHold - this.pos.y), -6, cfg.launchSpeed);
-        if (Math.abs(this.altHold - this.pos.y) < 0.3) this.altHold = null;
+      if (this.altHold !== null) { // launch: fly the braking curve that stops right at the hold altitude
+        const d = this.altHold - this.pos.y;
+        this.vsCmd = Math.sign(d) * Math.min(Math.sqrt(2 * cfg.launchBrakeG * g * Math.abs(d)), cfg.launchSpeed);
+        if (Math.abs(d) < 0.3 && Math.abs(this.vel.y) < 1) this.altHold = null;
       } else {
         if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
         if (trig > 0) this.vsCmd = Math.max(this.vsCmd, cfg.climbKick * trig); // climb start: kick in by the throw, no slow build-up
         this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
       }
-      const ay = (trig === 0 ? cfg.vsStopGain : trig > 0 ? cfg.vsGain * (1 + 2 * trig) : cfg.vsGain) * (this.vsCmd - this.vel.y); // climb: harder push, more with more throw
+      let ay = (trig === 0 ? cfg.vsStopGain : trig > 0 ? cfg.vsGain * (1 + 2 * trig) : cfg.vsGain) * (this.vsCmd - this.vel.y); // climb: harder push, more with more throw
+      if (this.altHold !== null) {
+        ay = Math.max(8 * (this.vsCmd - this.vel.y), -cfg.launchBrakeG * g);
+        if (g + ay < 0) force.y += m * (g + ay); // feet cannot pull down: the hands push the suit down to stop the launch
+      }
       // Past minCos the thrust fades with u.y, so a body lying flat (just after an emergency stop) is not shoved forward.
       const uy = u.y >= cfg.minCos ? u.y : cfg.minCos ** 2 / Math.max(u.y, 1e-6);
       this.thrust = clamp((m * (g + ay)) / uy, 0, 6 * m * g);

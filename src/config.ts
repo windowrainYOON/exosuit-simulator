@@ -76,13 +76,14 @@ export const cfg = {
   wallLook: 0.8, // s: a wall this close ahead at more than crashSpeed brakes the suit to a stop in front of it
   wallBrakeG: 15, // max wall-brake deceleration in g; whatever is left at contact is a crash (stop, stun)
   walkSpeed: 2.5, // m/s on the ground at the run threshold (scales with stick throw below it)
-  runSpeed: 7, // m/s on the ground with the stick past runStick
+  runSpeed: 9, // m/s on the ground with the stick past runStick
   runStick: 0.8, // ground: stick throw that switches walk to run
   lookRate: 2.5, // rad/s ground turn with the right stick
   launchStick: 0.7, // ground: both sticks pushed out past this charge a launch
   launchTime: 1, // s of charge before the suit springs off the ground
-  launchSpeed: 14, // m/s up at launch
-  launchAlt: 10, // m above the take-off point where the launch settles into hover
+  launchSpeed: 45, // m/s up at launch
+  launchBrakeG: 5, // g the hands may push down to stop the launch at launchAlt
+  launchAlt: 20, // m above the take-off point where the launch settles into hover
   hardLandTime: 0.8, // s of frozen input
   groundSkid: 0.6, // speed kept when cruise grazes the ground
 };

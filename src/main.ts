@@ -213,7 +213,7 @@ function fireChest() {
 // Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
-let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0;
+let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 0; // runS: 0 walk .. 1 run
 const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
@@ -686,7 +686,7 @@ function frame(now: number) {
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
-  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace + 0.15 * chestPose, 12, real / m);
+  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace + 0.15 * chestPose + 0.35 * runS, 12, real / m); // running: torso forward ~20 deg
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)
 
   // Arms point along their exhaust (body frame); flames scale with thrust.
@@ -713,8 +713,8 @@ function frame(now: number) {
     if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
     const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop();
     if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
-    else if (suit.mode === 'ground') dir.set(0, -1, -(i === 0 ? 1 : -1) * walkAmp * 0.6 * Math.sin(walkPh)).normalize(); // arms swing against the legs
-    const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25)).normalize(); // relaxed elbow bends slightly forward
+    else if (suit.mode === 'ground') dir.set(0, -1, -(i === 0 ? 1 : -1) * walkAmp * (0.6 + 0.9 * runS) * Math.sin(walkPh)).normalize(); // arms swing against the legs, big pumps on a run
+    const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25 + 1.2 * runS)).normalize(); // relaxed elbow bends slightly forward; running: bent ~90 deg
     const aw = aim ? 30 : armW; // aiming: the arm snaps up fast
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, aw], [a.fore, a.fv, foreT, aw * 0.6]] as const) {
@@ -728,8 +728,9 @@ function frame(now: number) {
   });
   // Walking: stride phase advances with ground speed; amplitude grows to a run.
   const gSpeed = suit.mode === 'ground' ? Math.hypot(suit.vel.x, suit.vel.z) : 0;
-  walkPh += gSpeed * real * 2.4;
-  walkAmp += (Math.min(gSpeed / cfg.runSpeed, 1) * 0.75 - walkAmp) * Math.min(1, real * 8);
+  walkPh += gSpeed * real * (2.4 - 0.9 * runS); // longer strides when running
+  walkAmp += ((gSpeed / cfg.runSpeed) * (0.5 + 0.55 * runS) - walkAmp) * Math.min(1, real * 8);
+  runS += ((suit.running && suit.mode === 'ground' && gSpeed > cfg.walkSpeed ? 1 : 0) - runS) * Math.min(1, real * 6);
   // Legs: knees a little bent in hover, straight in cruise, crouch on a hard landing,
   // and they lag behind body rotation (swing opposite to the angular velocity).
   const wb = suit.w.clone().applyQuaternion(inv), hoverPose = suit.mode === 'hover';
@@ -743,13 +744,13 @@ function frame(now: number) {
       : suit.mode === 'flip' ? [-1.5, 0, 2.1] // tuck
       : suit.slam ? [li === 0 ? 0.1 : -0.3, 0, 0.25] // feet first, ready to take the hit
       : suit.vClimb ? [0, 0, 0]
-      : suit.mode === 'ground' && chestPose === 0 && brace < 0.05 ? [-walkAmp * Math.sin(walkPh + li * Math.PI), 0, 0.15 + walkAmp * 0.9 * Math.max(0, Math.sin(walkPh + li * Math.PI + Math.PI / 2))]
+      : suit.mode === 'ground' && chestPose === 0 && brace < 0.05 ? [-walkAmp * Math.sin(walkPh + li * Math.PI), 0, 0.15 + walkAmp * (0.9 + 1.1 * runS) * Math.max(0, Math.sin(walkPh + li * Math.PI + Math.PI / 2))]
       : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
     t[0] -= lean; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.scale.set(1, 0.3 + Math.min(ratio, 4) * 0.4, 1);
+    l.f.scale.set(1, suit.mode === 'ground' ? 0.01 : 0.3 + Math.min(ratio, 4) * 0.4, 1); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1);
