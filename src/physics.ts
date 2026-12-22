@@ -86,7 +86,7 @@ export class Suit {
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     const sx = clamp(xL + xR, -1, 1); // + = lean left
-    const sy = clamp(yL + yR, -1, 1); // - = lean forward
+    const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
     const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
     if (handsUp <= cfg.brakeFrom) this.lowT = this.t;
     const u = this.up();
@@ -116,7 +116,7 @@ export class Suit {
       // Attitude command: reaction pushes the body, body leans the same way.
       let pitch = shape(-sy); // + = forward
       if (pitch < 0) pitch *= cfg.backwardScale;
-      let lean = shape(sx); // + = left (+X)
+      let lean = clamp(shape(sx), -cfg.hoverSideMaxDeg, cfg.hoverSideMaxDeg); // + = left (+X)
       const vH = this.vel.clone().applyQuaternion(hq.clone().invert());
       const brake = (v: number) => clamp(-cfg.brakeDegPerMps * v, -cfg.brakeMaxDeg, cfg.brakeMaxDeg);
       // Counter-tilt braking when released; a lighter share of it while steering keeps drift in check.
@@ -140,8 +140,10 @@ export class Suit {
       if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
       this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
       const ay = (trig === 0 ? cfg.vsStopGain : cfg.vsGain) * (this.vsCmd - this.vel.y);
-      this.thrust = clamp((m * (g + ay)) / Math.max(u.y, cfg.minCos), 0, 6 * m * g);
-      force.addScaledVector(this.vel, -cfg.dragHover * m * this.vel.length());
+      // Past minCos the thrust fades with u.y, so a body lying flat (just after an emergency stop) is not shoved forward.
+      const uy = u.y >= cfg.minCos ? u.y : cfg.minCos ** 2 / Math.max(u.y, 1e-6);
+      this.thrust = clamp((m * (g + ay)) / uy, 0, 6 * m * g);
+      force.addScaledVector(this.vel, -m * Math.min(cfg.dragHover * this.vel.length(), (cfg.maxDecelG * g) / Math.max(this.vel.length(), 1e-6)));
       this.bank = 0;
       this.rollAcc = 0;
       this.throttle = 0;
@@ -171,19 +173,26 @@ export class Suit {
       const maxGamma = DEG * cfg.cruisePitchMaxDeg;
       let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
       if ((pull > 0 && gamma > maxGamma) || (pull < 0 && gamma < -maxGamma)) pull = 0;
+      if (pull > 0) pull *= Math.min(1, (V / cfg.cornerSpeed) ** 2); // less g at low speed, like real lift
       const hold = p === 0 ? cfg.climbGain * V * -gamma : 0;
-      const aLift = clamp((g * Math.cos(gamma) * Math.cos(this.bank)) / Math.max(Math.cos(this.bank) ** 2, 0.3) + pull * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
+      const aLift = clamp((g * Math.cos(gamma) * Math.cos(this.bank)) / Math.max(Math.cos(this.bank) ** 2, 0.0625) + pull * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
         * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
+      // Lift is perpendicular to velocity: it turns the flight path but adds or removes no speed.
       const back = new Vector3(0, 0, -1).applyQuaternion(this.q);
+      back.addScaledVector(vd, -back.dot(vd));
+      if (back.lengthSq() > 1e-6) back.normalize();
       force.addScaledVector(back, m * aLift);
       // Arms tucked = accelerate, released = idle (slows to ~25 m/s), spread = airbrake.
       this.throttle = armThrottle(xL, xR);
       this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(this.throttle, 0));
       const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-this.throttle, 0));
-      force.addScaledVector(this.vel, -c * m * V);
-      // Hands swept back along the body; thrust is carried by the feet term.
-      this.FL.copy(u).multiplyScalar(this.thrust * 0.1);
-      this.FR.copy(this.FL);
+      force.addScaledVector(this.vel, -m * Math.min(c * V, (cfg.maxDecelG * g) / V));
+      // Arms follow the sticks (visual/telemetry only; thrust is carried by the feet term).
+      // Body frame in cruise: +Z = chest (ground), -Y = feet (aft). Stick down = exhaust toward the ground.
+      const hand = (x: number, y: number) =>
+        new Vector3(x, 0, y).multiplyScalar(m * cfg.handAccel).applyQuaternion(this.q).addScaledVector(u, this.thrust * 0.1);
+      this.FL.copy(hand(xL, yL));
+      this.FR.copy(hand(xR, yR));
     }
 
     this.Ffeet.copy(u).multiplyScalar(this.thrust);
@@ -212,7 +221,12 @@ export class Suit {
       this.pos.y -= feetY;
       if (this.vel.y < -cfg.hardLandSpeed) { this.stun = cfg.hardLandTime; this.hardLanded = true; }
       if (this.vel.y < 0) this.vel.y = 0;
-      if (this.mode === 'cruise' || this.hardLanded) { this.vel.set(0, 0, 0); this.mode = 'hover'; }
+      if (this.hardLanded) this.vel.set(0, 0, 0);
+      else if (this.mode === 'cruise') { // grazing touch: skid on, slow down in hover
+        this.vel.multiplyScalar(cfg.groundSkid);
+        this.heading = Math.atan2(this.vel.x, this.vel.z);
+        this.mode = 'hover';
+      }
     }
 
     if (![this.pos.x, this.pos.y, this.pos.z, this.q.w].every(Number.isFinite)) this.reset();

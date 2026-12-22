@@ -27,8 +27,10 @@ export const cfg = {
   vsStopGain: 5, // 1/s on release: fast stop back to hover
   minCos: 0.25, // feet thrust compensation floor (NaN guard)
   dragHover: 0.042, // 1/m, quadratic drag; ~20 m/s at 60 deg
-  brakeDegPerMps: 3, // counter-tilt braking when stick released
-  brakeMaxDeg: 25,
+  brakeDegPerMps: 4, // counter-tilt braking when stick released
+  brakeMaxDeg: 35,
+  hoverSideMaxDeg: 50, // sideways lean cap: sideways stays slower than forward
+  maxDecelG: 5, // drag/airbrake deceleration cap
 
   // Hover <-> cruise
   cruiseEnterSpeed: 15, // m/s horizontal
@@ -39,12 +41,13 @@ export const cfg = {
   cruiseIdleAccel: 2.9, // m/s^2 feet thrust, arms released; settles ~25 m/s
   cruiseMaxAccel: 35, // extra with arms fully tucked; top ~90 m/s
   dragCruise: 0.0046, // 1/m; top speed ~90 m/s
-  airbrake: 6, // drag multiplier at full brake
-  maxBankDeg: 90, // bank at full stick (knife-edge for roll-pull turns)
+  airbrake: 2, // drag multiplier at full brake
+  maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
   rollRateMax: 3, // rad/s continuous roll at full differential y
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
   pullMaxG: 9, // extra g at full pull
+  cornerSpeed: 45, // m/s: below this the pull g shrinks with V^2
   pushMaxG: 3, // max negative g (hands up)
   liftMaxG: 12, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
@@ -56,6 +59,7 @@ export const cfg = {
   // Landing
   hardLandSpeed: 3, // m/s vertical
   hardLandTime: 0.8, // s of frozen input
+  groundSkid: 0.6, // speed kept when cruise grazes the ground
 };
 
 export const DT = 1 / 60;

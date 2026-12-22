@@ -258,11 +258,61 @@ describe('agility', () => {
       cfg.hoverAgility = ag;
       const s = new Suit();
       let i = 0;
-      while (s.up().x < Math.sin(60 * Math.PI / 180) && i < 600) s.step({ ...ZERO_INPUT, rx: 1 }), i++;
+      while (s.up().x < Math.sin(40 * Math.PI / 180) && i < 600) s.step({ ...ZERO_INPUT, rx: 1 }), i++;
       cfg.hoverAgility = old;
       return i;
     };
     expect(t(2)).toBeLessThan(t(1));
+  });
+});
+
+describe('feel fixes', () => {
+  const cruiseAt = (V: number) => {
+    const s = new Suit();
+    s.mode = 'cruise'; s.pos.y = 500; s.vel.set(0, 0, V);
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    return s;
+  };
+  const tiltDeg = (s: Suit) => Math.acos(Math.min(1, s.up().y)) * 180 / Math.PI;
+
+  it('half throw on both thumbs is half command, not full', () => {
+    expect(tiltDeg(run(new Suit(), { ly: -0.5, ry: -0.5 }, 2))).toBeLessThan(30);
+  });
+  it('hover sideways lean is capped', () => {
+    expect(tiltDeg(run(new Suit(), { rx: 1 }, 3))).toBeLessThan(cfg.hoverSideMaxDeg + 3);
+  });
+  it('lift adds no speed: roll + pull at 20 m/s does not accelerate', () => {
+    expect(run(cruiseAt(20), { rx: 1, ly: -1, ry: -1 }, 2).vel.length()).toBeLessThan(26);
+  });
+  it('emergency stop and airbrake stay under the decel cap', () => {
+    for (const [s, inp] of [[cruiseAt(90), { ly: 1, ry: 1 }], [cruiseAt(90), { lx: -1, rx: 1 }]] as const) {
+      let v0 = s.vel.length(), peak = 0;
+      const brake = 'ly' in inp; // emergency stop is a snap: one frame up, then released
+      for (let i = 0; i < 120; i++) { s.step(brake && i > 0 ? ZERO_INPUT : { ...ZERO_INPUT, ...inp }); const v = s.vel.length(); peak = Math.max(peak, (v0 - v) / DT); v0 = v; }
+      expect(peak / cfg.g).toBeLessThan(cfg.maxDecelG + 1.5);
+    }
+  });
+  it('full bank alone holds altitude', () => {
+    const s = run(cruiseAt(70), {}, 0.5), y0 = s.pos.y;
+    expect(Math.abs(run(s, { rx: 1 }, 2).pos.y - y0)).toBeLessThan(5); // was ~18 m
+  });
+  it('full pull pulls less g at low speed', () => {
+    const peak = (V: number) => { const s = cruiseAt(V); let g = 0; for (let i = 0; i < 60; i++) { s.step({ ...ZERO_INPUT, ly: -1, ry: -1 }); g = Math.max(g, s.gLoad); } return g; };
+    expect(peak(20)).toBeLessThan(4);
+    expect(peak(80)).toBeGreaterThan(8);
+  });
+  it('cruise grazing the ground skids on instead of stopping dead', () => {
+    const s = cruiseAt(60); s.pos.y = 0.01; s.vel.y = -2;
+    s.step(ZERO_INPUT);
+    expect(s.mode).toBe('hover');
+    expect(s.vel.length()).toBeGreaterThan(30);
+  });
+  it('cruise arms follow the sticks: right stick right swings the right arm right', () => {
+    const s = cruiseAt(40); s.step({ ...ZERO_INPUT, rx: 1 });
+    const inv = s.q.clone().invert();
+    expect(s.JR.clone().applyQuaternion(inv).x).toBeLessThan(0); // exhaust toward -X (right)
+    s.step({ ...ZERO_INPUT, ly: -1 });
+    expect(s.JL.clone().applyQuaternion(s.q.clone().invert()).z).toBeGreaterThan(0); // stick down: exhaust toward the chest/ground
   });
 });
 

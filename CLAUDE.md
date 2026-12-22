@@ -14,6 +14,9 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 - Hover uses an attitude command (PD/SAS on quaternion error), target tilt clamped to ±82°. Cruise (auto when > 15 m/s and > 60° lean, exit < 8 m/s or emergency stop) flies bank-to-turn.
 - Cruise controls (body moves opposite to input): both hands down = pull (body-axis g command, up to +9g; roll + pull = tight turn), up = push (to -3g); released = level flight hold; wings-level pull stops at ±60° flight path; pitch latched at entry until sticks return to neutral. Bank uses the trim curve up to 90°. Both hands snapped from neutral to ≥0.95 within 0.1 s = emergency stop to hover. Opposite x (`armThrottle`): arms tucked in = accelerate, spread out = airbrake, released = idle (~25 m/s). Sum x = bank angle. Differential y (left down, right up = right) = continuous roll, rate grows with throw; sticks back to neutral = roll back to level. Turn = roll + pull.
 - Agility: past the trim boundary the SAS frequency and yaw rate scale up to `cfg.agility` (2.6, cruise) or `cfg.hoverAgility` (1.3). Hover uses its own calmer `hoverWn` and keeps `hoverAssist` of the counter-tilt brake while steering. Roll rate is not boosted. PD is integrated implicitly so high gains stay stable.
+- Attitude commands use the average of the two sticks' y (`(yL + yR) / 2`), so each thumb needs full throw for full command. Hand forces still use each stick.
+- Cruise lift is projected perpendicular to velocity (no free speed). Pull g shrinks with (V / `cornerSpeed`)² at low speed. Drag and airbrake deceleration are capped at `maxDecelG`. Cruise grazing the ground skids into hover (`groundSkid`); hard landing still stops.
+- Cruise arms follow the sticks (telemetry/visual only): stick down = exhaust toward the chest/ground (+Z body), stick right = exhaust -X.
 - Quaternion integration only, fixed timestep `DT = 1/60`.
 - Every sign rule above has a row in `src/physics.test.ts`. Change a sign only together with its test.
 
@@ -21,7 +24,7 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 - `src/config.ts`: all tunables (edited live by the G panel).
 - `src/physics.ts`: pure physics, three.js math only, no scene objects.
 - `src/input.ts`: gamepad / keyboard / touch; last active source wins.
-- `src/main.ts`: render, chase camera, HUD, audio, haptics, test tools (R P T G V H).
+- `src/main.ts`: render, chase / first-person camera (C), HUD + attitude indicator, audio, haptics, test tools (R P T G V C H).
 
 ## Commands
 - `npm run dev` (LAN, for phones), `npm test`, `npm run build`.

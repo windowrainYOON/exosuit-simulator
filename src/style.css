@@ -37,3 +37,4 @@ body.nohud #show { display: block; }
 
 .lil-gui.root { z-index: 4; max-height: 80vh; }
 .cruise .trig { opacity: 0.3; }
+#adi { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); width: 120px; height: 120px; margin-left: -60px; z-index: 2; pointer-events: none; }

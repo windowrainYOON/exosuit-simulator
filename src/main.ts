@@ -98,7 +98,7 @@ scene.add(dbgGroup);
 
 // --- State & tools ---
 const suit = new Suit();
-let paused = false, slow = false, acc = 0, landShake = 0, brakeFlash = 0;
+let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let lastMode = suit.mode;
@@ -128,6 +128,7 @@ const actions: Record<string, () => void> = {
   KeyG: toggleGui,
   KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
   KeyH: () => document.body.classList.toggle('nohud'),
+  KeyC: () => (fpv = !fpv),
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
@@ -207,6 +208,49 @@ function feel(now: number, ratio: number, speed: number) {
 const Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 const hud = document.getElementById('hud')!;
+const adi = document.getElementById('adi') as HTMLCanvasElement, adiCtx = adi.getContext('2d')!;
+adi.width = adi.height = 120 * Math.min(devicePixelRatio, 2);
+
+/** Pilot frame: hover = facing +Z with head up; cruise = head first (+Y) with the back (-Z) up. */
+function attitude() {
+  const cruise = suit.mode === 'cruise';
+  const nose = new THREE.Vector3(0, cruise ? 1 : 0, cruise ? 0 : 1).applyQuaternion(suit.q);
+  const up = new THREE.Vector3(0, cruise ? 0 : 1, cruise ? -1 : 0).applyQuaternion(suit.q);
+  const right = new THREE.Vector3().crossVectors(nose, up); // +Z x +Y = -X = right
+  return {
+    nose, up,
+    pitch: Math.asin(THREE.MathUtils.clamp(nose.y, -1, 1)), // + = nose up
+    roll: Math.atan2(-right.y, up.y), // + = right wing down
+    hdg: (Math.atan2(-nose.x, nose.z) * 57.3 + 360) % 360, // 0 = +Z, increases to the right
+  };
+}
+
+// Artificial horizon: sky/ground disk turned by -roll and shifted by pitch, fixed suit marker.
+function drawAdi(pitch: number, roll: number) {
+  const c = adiCtx, W = adi.width, r = W / 2, k = r / 35; // px per degree: about +-35 deg visible
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, W, W);
+  c.save();
+  c.beginPath(); c.arc(r, r, r - 1, 0, 2 * Math.PI); c.clip();
+  c.translate(r, r); c.rotate(-roll); c.translate(0, (pitch * 57.3) * k);
+  c.fillStyle = 'rgba(70,140,210,0.55)'; c.fillRect(-2 * W, -4 * W, 4 * W, 4 * W);
+  c.fillStyle = 'rgba(120,85,50,0.55)'; c.fillRect(-2 * W, 0, 4 * W, 4 * W);
+  c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = W / 60;
+  c.beginPath(); c.moveTo(-2 * W, 0); c.lineTo(2 * W, 0); c.stroke();
+  c.lineWidth = W / 120;
+  c.fillStyle = 'rgba(255,255,255,0.9)'; c.font = `${W / 12}px ui-monospace, monospace`; c.textBaseline = 'middle';
+  for (let d = -90; d <= 90; d += 10) if (d) {
+    const y = -d * k, w = d % 30 ? r * 0.2 : r * 0.4;
+    c.beginPath(); c.moveTo(-w, y); c.lineTo(w, y); c.stroke();
+    if (!(d % 30)) c.fillText(String(d), w + 4, y);
+  }
+  c.restore();
+  c.strokeStyle = 'rgba(255,210,60,1)'; c.lineWidth = W / 40; // fixed suit marker
+  c.beginPath(); c.moveTo(r * 0.45, r); c.lineTo(r * 0.85, r); c.moveTo(r * 1.15, r); c.lineTo(r * 1.55, r); c.stroke();
+  c.beginPath(); c.arc(r, r, W / 50, 0, 2 * Math.PI); c.stroke();
+  c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = W / 80;
+  c.beginPath(); c.arc(r, r, r - 1, 0, 2 * Math.PI); c.stroke();
+}
 let last = performance.now(), hudT = 0, frames = 0, fps = 0;
 
 function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3, scale: number) {
@@ -261,6 +305,7 @@ function frame(now: number) {
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);
   camera.position.copy(suit.pos).add(camOff);
+  const att = attitude();
   landShake = Math.max(0, landShake - real);
   brakeFlash = Math.max(0, brakeFlash - real);
   const shake = Math.max(0, (speed - 40) / 50) * 0.05 + landShake * 0.5;
@@ -273,6 +318,11 @@ function frame(now: number) {
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
   camera.lookAt(suit.pos.clone().addScaledVector(back, -2));
+  if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
+    camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
+    camera.up.copy(att.up);
+    camera.lookAt(camera.position.clone().add(att.nose));
+  }
   camera.fov = 60 + Math.min(speed, 90) * 0.12;
   camera.updateProjectionMatrix();
 
@@ -286,6 +336,7 @@ function frame(now: number) {
     setArrow(dbg.vel, suit.pos, suit.vel, 0.2);
   }
 
+  drawAdi(att.pitch, att.roll);
   feel(now, ratio, speed);
   renderer.render(scene, camera);
 
@@ -295,8 +346,11 @@ function frame(now: number) {
     frames = 0;
     hudT = now;
     const tilt = Math.round(Math.acos(Math.min(1, suit.up().y)) * 57.3);
+    const ang = cruise
+      ? `BANK ${Math.round(att.roll * 57.3)}° | PITCH ${Math.round(att.pitch * 57.3)}° | HDG ${Math.round(att.hdg)}`
+      : `TILT ${tilt}° | HDG ${Math.round(att.hdg)}`;
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | TILT ${tilt}° | T ${ratio.toFixed(2)}g | G ${suit.gLoad.toFixed(1)} | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${fpv ? ' FPV' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | ${ang} | T ${ratio.toFixed(2)}g | G ${suit.gLoad.toFixed(1)} | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);
