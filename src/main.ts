@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
-import { gamepad, readInput, recenterTouch, setupTouch, source } from './input';
+import { fireStick, gamepad, readInput, recenterTouch, setupTouch, source } from './input';
 import { armThrottle, Suit } from './physics';
 import './style.css';
 
@@ -248,7 +248,7 @@ function kill(i: number) {
 function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
-  if (i === undefined) { if (!snipe && !aims.length) snipe = { side, t: 0 }; return; } // nothing locked: sniper mode
+  if (i === undefined) { if (!snipe && !aims.length) snipe = { side, t: 0, adj: false }; return; } // nothing locked: sniper mode
   // Under BEAM_RANGE a press starts a repulsor charge (cruise: letting go early turns it into a missile, short press =
   // missile, long press = beam). Beyond BEAM_RANGE a missile at once, in every mode.
   if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
@@ -269,8 +269,10 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
 }
 // Sniper mode: a trigger pressed with nothing locked zooms the view on the aim point and slows time 4x while held;
 // released after the charge, the hand fires along the aim (first hostile near the line of sight, up to SNIPE_RANGE).
-const SNIPE_RANGE = 1000, SNIPE_ZOOM_FOV = 14;
-let snipe: { side: 1 | -1; t: number } | null = null, snipeS = 0;
+// Fine aim: dragging the held FIRE button turns the aim (rate by throw); once used, the charge stretches to
+// SNIPE_LONG s (auto-fires when full) and letting go fires at once.
+const SNIPE_RANGE = 1000, SNIPE_ZOOM_FOV = 14, SNIPE_LONG = 4, SNIPE_RATE = 0.25; // rad/s at full throw
+let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0;
 function fireSnipe(side: 1 | -1) {
   const o = camera.position.clone(), d = camera.getWorldDirection(new THREE.Vector3());
   let best: number | undefined, bestT = SNIPE_RANGE;
@@ -333,7 +335,7 @@ function updateMissiles(dt: number) {
       const sh = shoulder(snipe.side);
       g.visible = true;
       g.position.copy(sh).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 0.62);
-      g.scale.setScalar(0.02 + 0.09 * Math.min(snipe.t / AIM_T, 1));
+      g.scale.setScalar(0.02 + 0.09 * Math.min(snipe.t / (snipe.adj ? SNIPE_LONG : AIM_T), 1));
       return;
     }
     const a = aims.filter((x) => x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
@@ -716,8 +718,16 @@ function frame(now: number) {
   if (snipe && !paused) { // charge runs in real time; both buttons in hover / ground = chest beam instead
     snipe.t += real;
     if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) snipe = null;
-    else if (!held[snipe.side]) { if (snipe.t >= AIM_T) fireSnipe(snipe.side); snipe = null; }
+    else if (!held[snipe.side] || (snipe.adj && snipe.t >= SNIPE_LONG)) { if (snipe.t >= AIM_T || snipe.adj) fireSnipe(snipe.side); snipe = null; }
+    else {
+      const fs = fireStick[snipe.side === 1 ? 'lt' : 'rt'];
+      if (Math.hypot(fs.x, fs.y) > 0.1) {
+        snipe.adj = true;
+        snipeYaw -= fs.x * SNIPE_RATE * real; snipePitch = THREE.MathUtils.clamp(snipePitch + fs.y * SNIPE_RATE * real, -0.6, 0.6);
+      }
+    }
   }
+  if (!snipe) snipeYaw = snipePitch = 0;
   const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : 1);
   if (!paused) updateMissiles(real * ts);
   if (!paused) {
@@ -861,7 +871,7 @@ function frame(now: number) {
   const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : walk ? 60 + 14 * runS : 55 + Math.min(speed, 20) * 0.3; // running: wide angle
   if (!paused) snipeS += ((snipe ? 1 : 0) - snipeS) * Math.min(1, real * 10);
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
-  const fovView = fovS + (SNIPE_ZOOM_FOV - fovS) * snipeS; // sniper zoom on the aim point
+  const fovView = fovS + ((cruise ? SNIPE_ZOOM_FOV : 28) - fovS) * snipeS; // sniper zoom on the aim point (hover: less, the suit stays at the edge)
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
   const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
@@ -915,10 +925,14 @@ function frame(now: number) {
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
   }
   camera.lookAt(lookP);
-  if (snipeS > 0.01 && !fpv) { // sniper: the view moves up to the helmet, keeping its direction, so the suit is not in the way
+  if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction. Cruise: from the helmet. Hover / ground: over the
+    // shoulder away from the firing hand, the suit kept off to one side at the edge of the frame.
     const d = camera.getWorldDirection(new THREE.Vector3()), at = attitude();
-    camera.position.lerp(suit.pos.clone().addScaledVector(at.up, cruise ? 0.25 : 0.55).addScaledVector(d, 0.35), snipeS);
+    const side = d.clone().cross(Y).normalize().multiplyScalar(snipe?.side === -1 ? -1 : 1);
+    camera.position.lerp(cruise ? suit.pos.clone().addScaledVector(at.up, 0.25).addScaledVector(d, 0.35)
+      : suit.pos.clone().addScaledVector(d, -1.2).addScaledVector(side, 0.55).addScaledVector(Y, 0.4), snipeS);
     camera.lookAt(camera.position.clone().add(d));
+    camera.rotateY(snipeYaw * snipeS); camera.rotateX(snipePitch * snipeS); // fine aim from the FIRE button drag
   }
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);

@@ -38,6 +38,8 @@ function readKeys(): Input {
 
 const touch: Input = { ...ZERO_INPUT };
 const triggerHeld = { lt: false, rt: false };
+/** Drag on a held touch FIRE button, x right / y up, -1..1 (sniper fine aim). */
+export const fireStick = { lt: { x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } }, rt: { x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } } };
 const recenters: (() => void)[] = [];
 
 /** Held touch sticks: the finger's current spot becomes the new center (vertical-climb entry). */
@@ -103,8 +105,11 @@ export function setupTouch(root: HTMLElement) {
   }
   for (const t of ['lt', 'rt'] as const) {
     const b = root.querySelector<HTMLElement>(`.trig.${t}`)!;
-    const on = (v: boolean) => () => { triggerHeld[t] = v; b.classList.toggle('on', v); };
-    b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); on(true)(); });
+    const on = (v: boolean) => () => { triggerHeld[t] = v; b.classList.toggle('on', v); if (!v) fireStick[t].set(0, 0); };
+    let x0 = 0, y0 = 0;
+    b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); x0 = e.clientX; y0 = e.clientY; on(true)(); });
+    // Held FIRE button doubles as a small joystick (sniper fine aim): drag from the press point, 60 px = full.
+    b.addEventListener('pointermove', (e) => { if (triggerHeld[t]) fireStick[t].set(Math.max(-1, Math.min(1, (e.clientX - x0) / 60)), Math.max(-1, Math.min(1, (y0 - e.clientY) / 60))); });
     b.addEventListener('pointerup', on(false));
     b.addEventListener('pointercancel', on(false));
   }
