@@ -180,6 +180,10 @@ const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Colo
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line; age: number }[] = [];
 // Repulsor shot: the arm rises to point at the target (AIM_T s), fires, holds a moment, then springs back.
+// Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
+// stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
+const RECOIL = 2, STANCE_T = 2.5;
+let stance = 0, brace = 0, lean = 0, leanV = 0;
 const AIM_T = 0.25, AIM_HOLD = 0.2, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
@@ -233,7 +237,10 @@ function updateMissiles(dt: number) {
       const from = shoulder(a.side).addScaledVector(enemies[a.i].clone().sub(shoulder(a.side)).normalize(), 0.65);
       const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, enemies[a.i].clone()]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
       scene.add(l); beams.push({ l, age: 0 });
+      suit.vel.addScaledVector(enemies[a.i].clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
       kill(a.i);
+      leanV -= 4; // torso jolts back, the brace pulls it forward again
+      if (suit.mode === 'hover') stance = STANCE_T;
       navigator.vibrate?.(20);
     }
     if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1);
@@ -588,6 +595,12 @@ function frame(now: number) {
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
+  // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
+  if (suit.mode !== 'hover' || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
+  stance = Math.max(0, stance - real);
+  brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
+  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace, 12, real / m);
+  suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)
 
   // Arms point along their exhaust (body frame); flames scale with thrust.
   const inv = suit.q.clone().invert();
@@ -634,7 +647,9 @@ function frame(now: number) {
     const t = hardPose > 0 ? (li === 0 ? [0.05, 0, 1.6] : [-1.35, 0, 1.4])
       : suit.mode === 'flip' ? [-1.5, 0, 2.1] // tuck
       : suit.slam ? [li === 0 ? 0.1 : -0.3, 0, 0.25] // feet first, ready to take the hit
-      : suit.vClimb ? [0, 0, 0] : legT;
+      : suit.vClimb ? [0, 0, 0]
+      : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j]); // brace: feet apart, knees bent
+    t[0] -= lean; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
