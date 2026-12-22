@@ -494,7 +494,9 @@ function frame(now: number) {
   // Hover: the body turns first, the camera swings after it (trails the body's facing). Cruise follows velocity.
   const cruise = suit.mode === 'cruise';
   const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
-  const bodyYaw = cruise || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
+  // Tumble, slam and the hard-landing stun: the camera ignores the body's spin (keeps the travel heading) and eases in.
+  const settling = suit.mode === 'flip' || suit.slam || suit.stun > 0;
+  const bodyYaw = cruise || settling || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
   dragS += ((lookId !== -1 && !cruise ? 1 : 0) - dragS) * Math.min(1, real * 6);
   const dYaw = paused ? 0 : Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 6));
   camYaw += dYaw;
@@ -522,7 +524,7 @@ function frame(now: number) {
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15, 0)) // hover: eye level up close
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
-  const k = 40;
+  const k = settling ? 8 : 40; // settling: soft follow into the hover framing
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);
   camera.position.copy(suit.pos).add(camOff);
