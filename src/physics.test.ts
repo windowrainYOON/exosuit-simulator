@@ -523,7 +523,7 @@ describe('ground (walking)', () => {
   });
   it('walking off a roof edge switches to hover and holds height', () => {
     const s = new Suit();
-    s.obstacles = [{ x: 0, z: 0, hw: 5, h: 20 }];
+    s.obstacles = [{ x: 0, z: 0, hx: 5, hz: 5, h: 20 }];
     s.pos.set(0, 20 + cfg.comHeight, 0);
     run(s, {}, 0.3);
     expect(s.mode).toBe('ground');
@@ -636,7 +636,7 @@ describe('robustness', () => {
 });
 
 describe('building collision', () => {
-  const B = { x: 0, z: 30, hw: 10, h: 40 }; // footprint z 20..40, x -10..10
+  const B = { x: 0, z: 30, hx: 10, hz: 10, h: 40 }; // footprint z 20..40, x -10..10
   it('roof: descending onto it lands on the roof', () => {
     const s = new Suit(); s.obstacles = [B]; s.pos.set(0, 45, 30);
     run(s, { lx: 0.6, rx: -0.6 }, 4);

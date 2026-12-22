@@ -58,7 +58,7 @@ export class Suit {
   hardLanded = false; // true for the step a hard landing happens
   crashed = false; // true for the step the suit hits a building wall hard
   wallBraking = false; // braking for a wall ahead
-  obstacles: { x: number; z: number; hw: number; h: number }[] = []; // buildings: square footprint (half width), height
+  obstacles: { x: number; z: number; hx: number; hz: number; h: number }[] = []; // buildings: box footprint (half sizes x / z), height
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
   braked = false; // true for the step an emergency stop happens
@@ -501,7 +501,7 @@ export class Suit {
     };
     for (const b of this.obstacles) {
       if (this.pos.y - drop >= b.h) continue; // above the roof
-      const e = b.hw + R, [x0, x1] = slab(this.pos.x, b.x, e, vx), [z0, z1] = slab(this.pos.z, b.z, e, vz);
+      const [x0, x1] = slab(this.pos.x, b.x, b.hx + R, vx), [z0, z1] = slab(this.pos.z, b.z, b.hz + R, vz);
       const t = Math.max(x0, z0);
       if (t < 0 || t > Math.min(x1, z1) || t > cfg.wallLook || (best && t >= best.t)) continue;
       best = { t, n: x0 > z0 ? new Vector3(-Math.sign(vx), 0, 0) : new Vector3(0, 0, -Math.sign(vz)) };
@@ -514,7 +514,7 @@ export class Suit {
     const R = 0.4, drop = cfg.comHeight * Math.max(this.up().y, 0); // body radius; CoM to feet height
     let floor = 0;
     for (const b of this.obstacles) {
-      const dx = this.pos.x - b.x, dz = this.pos.z - b.z, ex = b.hw + R - Math.abs(dx), ez = b.hw + R - Math.abs(dz);
+      const dx = this.pos.x - b.x, dz = this.pos.z - b.z, ex = b.hx + R - Math.abs(dx), ez = b.hz + R - Math.abs(dz);
       if (ex <= 0 || ez <= 0 || this.pos.y - drop >= b.h + 0.02) continue; // standing on the roof still counts
       if (prevY - drop >= b.h - 0.5) { floor = Math.max(floor, b.h); continue; } // came from above: roof
       const n = ex < ez ? new Vector3(Math.sign(dx), 0, 0) : new Vector3(0, 0, Math.sign(dz));

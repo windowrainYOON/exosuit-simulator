@@ -26,25 +26,65 @@ scene.add(sun);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x5d6b55 }));
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground, new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545));
-const buildings: { x: number; z: number; hw: number; h: number }[] = [];
-{
-  const n = mobile ? 300 : 600;
-  const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x8a8f96 }), n);
-  const mtx = new THREE.Matrix4(), col = new THREE.Color();
+type Building = { x: number; z: number; hx: number; hz: number; h: number };
+const buildings: Building[] = [];
+// Map: procedural blocks, or ?map=manhattan (OpenStreetMap buildings as boxes, see scripts/osm2bin.py; M toggles).
+const mapName = new URLSearchParams(location.search).get('map');
+if (mapName === 'manhattan') {
+  // Int16 LE, 5 per building in 0.5 m: centre x / z, half sizes x / z, height. Frame turned to the street grid, origin Sheep Meadow.
+  const d = new Int16Array(await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan.bin`)).arrayBuffer());
+  for (let i = 0; i < d.length; i += 5) buildings.push({ x: d[i] / 2, z: d[i + 1] / 2, hx: d[i + 2] / 2, hz: d[i + 3] / 2, h: d[i + 4] / 2 });
+  ground.scale.setScalar(8); // 32 km
+  const credit = document.createElement('div');
+  credit.textContent = '© OpenStreetMap contributors';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.6;pointer-events:none;z-index:5';
+  document.body.append(credit);
+} else {
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < n; i++) {
+  for (let i = 0, n = mobile ? 300 : 600; i < n; i++) {
     // Clusters around a few centers so there is something to fly past.
     const c = i % 12, a = c * 0.52, r = 300 + (c % 3) * 400;
     const x = Math.cos(a) * r + (rnd() - 0.5) * 300, z = Math.sin(a) * r + (rnd() - 0.5) * 300;
     const w = 10 + rnd() * 25, h = 15 + rnd() ** 2 * 150;
-    if (Math.hypot(x, z) < 60) { box.setMatrixAt(i, mtx.makeScale(0, 0, 0)); continue; } // keep the start clear
-    mtx.makeScale(w, h, w).setPosition(x, h / 2, z);
-    buildings.push({ x, z, hw: w / 2, h });
-    box.setMatrixAt(i, mtx);
-    box.setColorAt(i, col.setHSL(0.6, 0.05, 0.4 + rnd() * 0.3));
+    if (Math.hypot(x, z) >= 60) buildings.push({ x, z, hx: w / 2, hz: w / 2, h }); // keep the start clear
   }
-  scene.add(box);
+}
+// Spatial grid (100 m cells; a building is listed in every cell it covers) for collision, line of sight and hostiles.
+const CELL = 100, grid = new Map<number, Building[]>();
+const cellKey = (i: number, j: number) => i * 65536 + j;
+for (const b of buildings)
+  for (let i = Math.floor((b.x - b.hx) / CELL); i <= Math.floor((b.x + b.hx) / CELL); i++)
+    for (let j = Math.floor((b.z - b.hz) / CELL); j <= Math.floor((b.z + b.hz) / CELL); j++) {
+      const k = cellKey(i, j), list = grid.get(k);
+      if (list) list.push(b); else grid.set(k, [b]);
+    }
+/** Buildings in the cells within r of (x, z). */
+function nearBuildings(x: number, z: number, r: number): Building[] {
+  const out = new Set<Building>();
+  for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
+    for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) grid.get(cellKey(i, j))?.forEach((b) => out.add(b));
+  return [...out];
+}
+{
+  // One instanced mesh per 1 km tile, so tiles off screen or past the far plane are culled.
+  const tiles = new Map<number, Building[]>();
+  for (const b of buildings) {
+    const k = cellKey(Math.floor(b.x / 1000), Math.floor(b.z / 1000));
+    const t = tiles.get(k);
+    if (t) t.push(b); else tiles.set(k, [b]);
+  }
+  const geo = new THREE.BoxGeometry(1, 1, 1), mat = new THREE.MeshLambertMaterial({ color: 0x8a8f96 });
+  const mtx = new THREE.Matrix4(), col = new THREE.Color();
+  for (const t of tiles.values()) {
+    const box = new THREE.InstancedMesh(geo, mat, t.length);
+    t.forEach((b, i) => {
+      box.setMatrixAt(i, mtx.makeScale(b.hx * 2, b.h, b.hz * 2).setPosition(b.x, b.h / 2, b.z));
+      box.setColorAt(i, col.setHSL(0.6, 0.05, 0.4 + (((b.x * 7.3 + b.z * 3.1) % 1) + 1) % 1 * 0.3));
+    });
+    box.computeBoundingSphere();
+    scene.add(box);
+  }
 }
 
 // Suit: primitives, origin at the CoM (shoulders), feet at -comHeight.
@@ -122,7 +162,6 @@ scene.add(dbgGroup);
 
 // --- State & tools ---
 const suit = new Suit();
-suit.obstacles = buildings;
 
 // Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
 // for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the lock closest to the aim (repulsor under
@@ -131,7 +170,7 @@ const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
 const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
 // Inside a building footprint (plus margin m), below its roof + m.
-const inBuilding = (x: number, z: number, y: number, m: number) => buildings.some((b) => Math.abs(x - b.x) < b.hw + m && Math.abs(z - b.z) < b.hw + m && y < b.h + m);
+const inBuilding = (x: number, z: number, y: number, m: number) => nearBuildings(x, z, m).some((b) => Math.abs(x - b.x) < b.hx + m && Math.abs(z - b.z) < b.hz + m && y < b.h + m);
 const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
   do {
     const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 1200;
@@ -426,6 +465,7 @@ const actions: Record<string, () => void> = {
   KeyG: toggleGui,
   KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
   KeyH: () => document.body.classList.toggle('nohud'),
+  KeyM: () => { const u = new URL(location.href); if (mapName) u.searchParams.delete('map'); else u.searchParams.set('map', 'manhattan'); location.href = u.href; },
   KeyC: () => (fpv = !fpv),
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
@@ -625,13 +665,24 @@ function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3,
 /** Lock-on (aim point = HUD waterline) and radar, drawn over the HUD canvas. */
 let realDt = 0;
 const hidden = new Map<number, number>(); // locked hostile -> seconds out of sight
+/** Buildings in the grid cells the segment a-b passes (sampled every 1/8 cell). */
+function buildingsAlong(a: THREE.Vector3, b: THREE.Vector3): Set<Building> {
+  const out = new Set<Building>(), n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / (CELL / 8)));
+  let last = NaN;
+  for (let s = 0; s <= n; s++) {
+    const x = a.x + ((b.x - a.x) * s) / n, z = a.z + ((b.z - a.z) * s) / n, k = cellKey(Math.floor(x / CELL), Math.floor(z / CELL));
+    if (k !== last) grid.get(k)?.forEach((q) => out.add(q));
+    last = k;
+  }
+  return out;
+}
 /** Line of sight: the segment a-b misses the ground and every building box. */
 function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
   if (a.y < 0 || b.y < 0) return false;
   const d = b.clone().sub(a);
-  for (const k of buildings) {
+  for (const k of buildingsAlong(a, b)) {
     let t0 = 0, t1 = 1;
-    for (const [p, v, lo, hi] of [[a.x, d.x, k.x - k.hw, k.x + k.hw], [a.y, d.y, 0, k.h], [a.z, d.z, k.z - k.hw, k.z + k.hw]]) {
+    for (const [p, v, lo, hi] of [[a.x, d.x, k.x - k.hx, k.x + k.hx], [a.y, d.y, 0, k.h], [a.z, d.z, k.z - k.hz, k.z + k.hz]]) {
       if (Math.abs(v) < 1e-9) { if (p < lo || p > hi) { t0 = 2; break; } continue; }
       const u = (lo - p) / v, w = (hi - p) / v;
       t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w));
@@ -740,6 +791,7 @@ function frame(now: number) {
     if (suit.mode !== 'hover' && suit.mode !== 'ground') dragYaw = 0;
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
     if (turn) { dragYaw -= turn; suit.heading += turn; suit.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Y, turn)); }
+    suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
@@ -908,8 +960,11 @@ function frame(now: number) {
       : toT.clone().multiplyScalar(-0.55).addScaledVector(side, 0.7).addScaledVector(Y, 0.35), atkS); // ~0.96 m, head clear of the aim
   }
   const k = settling ? 8 : 40; // settling: soft follow into the hover framing
-  camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
-  camOff.addScaledVector(camVel, real);
+  for (let t = real; t > 1e-6; t -= 1 / 60) { // sub-stepped so a slow frame cannot throw the spring off
+    const h = Math.min(t, 1 / 60);
+    camVel.addScaledVector(want.clone().sub(camOff), k * h).addScaledVector(camVel, -2 * Math.sqrt(k) * h);
+    camOff.addScaledVector(camVel, h);
+  }
   camera.position.copy(suit.pos).add(camOff);
   const att = attitude();
   landShake = Math.max(0, landShake - real);
