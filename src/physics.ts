@@ -68,7 +68,8 @@ export class Suit {
   altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
   running = false; // ground: stick past runStick
   groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
-  vClimb = false; // cruise: full pull near vertical, body aligned straight up, gravity compensated; latched
+  vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
+  climbT = 0; // s spent climbing past 70 deg upright without a full pull (vertical climb entry)
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
   pullG = 0; // cruise pull g after the onset limit
   gcas = false; // cruise ground avoidance pulling out (inputs ignored, wings level)
@@ -207,6 +208,7 @@ export class Suit {
       this.throttle = 0;
       this.pullG = 0;
       this.vClimb = false;
+      this.climbT = 0;
       this.gcas = this.gcasFail = false;
     } else {
       this.vsCmd = 0;
@@ -214,7 +216,14 @@ export class Suit {
       const V = this.vel.length();
       const vd = this.vel.clone().divideScalar(V);
       const gamma = Math.asin(clamp(vd.y, -1, 1));
-      if (Math.hypot(vd.x, vd.z) > 0.05) this.heading = Math.atan2(vd.x, vd.z); // undefined straight up: keep it
+      if (Math.hypot(vd.x, vd.z) > 0.05) { // undefined straight up: keep it
+        const h = Math.atan2(vd.x, vd.z);
+        // Passing the vertical in a loop flips the heading by 180 deg: the body is now inverted, so carry that in the bank.
+        if (Math.abs(gamma) > 60 * DEG && Math.abs(wrapPi(h - this.heading)) > Math.PI / 2) {
+          this.bank = wrapPi(this.bank + Math.PI); this.rollAcc = wrapPi(this.rollAcc + Math.PI);
+        }
+        this.heading = h;
+      }
       // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under gcasMaxG: take over and
       // pull out to level flight. At or over gcasMaxG: no save, the dive ends in a hard (or superhero) landing.
       const pullOut = () => (V * V * (1 - Math.cos(gamma))) / (Math.max(this.pos.y - cfg.gcasFloor, 0.1) * g) + Math.cos(gamma);
@@ -244,9 +253,12 @@ export class Suit {
       else this.rollAcc = 0;
       this.bank = wrapPi(this.bank + this.rollAcc);
       if (this.gcas) this.bank = this.rollAcc = 0; // wings level for the pull-out
-      // Vertical climb: entered with a full pull, wings level; latched until a push.
-      if (!this.vClimb && p >= cfg.vClimbStick && gamma > 70 * DEG && Math.abs(prevBank) < 15 * DEG) {
+      // Vertical climb: upright past 70 deg for 1 s without a full pull (a full pull loops); latched until a push.
+      const upright = Math.abs(this.bank) < 15 * DEG;
+      this.climbT = !this.vClimb && upright && gamma > 70 * DEG && p < cfg.vClimbStick ? this.climbT + dt : 0;
+      if (this.climbT >= 1) {
         this.vClimb = true;
+        this.climbT = 0;
         this.anchorL = inp.ly; this.anchorR = inp.ry;
       } else if (this.vClimb && p < -0.05) this.vClimb = false;
       const aoa = Math.min(cfg.aoaPerG * Math.max(this.pullG, 0), 15) * DEG; // body leads the path: visible nose-up
@@ -257,16 +269,17 @@ export class Suit {
 
       // Aircraft pitch: hands down = nose up. Body moves opposite to the input.
       // Pitch is a body-axis g command (pull = lift along the back), so roll + pull = tight turn.
-      // Released: hold level flight. Wings-level pull stops at ±cruisePitchMaxDeg (no loops).
-      // Full pull, wings level, may go on past the normal limit to straight up; a partial pull stops there.
-      const maxGamma = DEG * ((p >= cfg.vClimbStick && Math.abs(this.bank) < 15 * DEG) || this.vClimb ? 88 : cfg.cruisePitchMaxDeg);
+      // Released: hold level flight. A partial pull stops at ±cruisePitchMaxDeg.
+      // Full pull, wings level (or inverted over the top): no limit, the suit loops.
+      const loop = !this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG);
+      const maxGamma = DEG * (this.vClimb ? 88 : cfg.cruisePitchMaxDeg);
       let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
       // Ease the pull out over the last 10 deg before the path limit instead of cutting it.
-      pull *= clamp((maxGamma - (pull > 0 ? gamma : -gamma)) / (10 * DEG), 0, 1);
+      if (!loop) pull *= clamp((maxGamma - (pull > 0 ? gamma : -gamma)) / (10 * DEG), 0, 1);
       if (pull > 0) pull *= Math.min(1, (V / cfg.cornerSpeed) ** 2); // less g at low speed, like real lift
       // g builds at gOnset (no snap into the turn); easing off is immediate so the path limit is not overshot.
       this.pullG = Math.abs(pull) > Math.abs(this.pullG) ? this.pullG + clamp(pull - this.pullG, -cfg.gOnset * dt, cfg.gOnset * dt) : pull;
-      const hold = this.vClimb && Math.abs(p) < 0.1 ? cfg.climbGain * V * (88 * DEG - gamma) : p === 0 ? cfg.climbGain * V * -gamma : 0;
+      const hold = this.vClimb && Math.abs(p) < 0.1 ? cfg.climbGain * V * (88 * DEG - gamma) : p === 0 && !(upright && gamma > 70 * DEG) ? cfg.climbGain * V * -gamma : 0; // steep release holds the path (vertical climb entry)
       const aLift = clamp((g * Math.cos(gamma) * Math.cos(this.bank)) / Math.max(Math.cos(this.bank) ** 2, 0.0625) + this.pullG * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
         * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
       // Lift is perpendicular to velocity: it turns the flight path but adds or removes no speed.

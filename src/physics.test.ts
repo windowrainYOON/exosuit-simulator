@@ -363,21 +363,33 @@ describe('vertical climb and superhero landing', () => {
     s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
     return s;
   };
-  it('full pull held goes straight up, body aligned, speed held', () => {
-    const s = run(cruiseAt(70), { ly: -1, ry: -1 }, 4);
-    expect(s.mode).toBe('cruise');
+  // Full pull until the path is past 75 deg, then ease to a half pull: past 70 deg for 1 s = vertical climb.
+  const steep = (s: Suit) => { for (let i = 0; i < 300 && s.vel.y / s.vel.length() < Math.sin(75 * Math.PI / 180); i++) s.step({ ...ZERO_INPUT, ly: -1, ry: -1 }); return s; };
+  it('full pull held loops: over the top inverted, back around upright', () => {
+    const s = cruiseAt(60);
+    let over = false;
+    for (let i = 0; i < 60 * 4; i++) { s.step({ ...ZERO_INPUT, ly: -1, ry: -1 }); if (s.vel.z < -20 && s.up().y < 0.3 && Math.cos(s.bank) < 0) over = true; }
+    expect(over).toBe(true); // flew back the other way, inverted
+    expect(s.vClimb).toBe(false);
+    expect(s.vel.z).toBeGreaterThan(0); // around again
+    expect(Math.cos(s.bank)).toBeGreaterThan(0);
+  });
+  it('climbing past 70 deg for 1 s without a full pull goes straight up, body aligned, speed held', () => {
+    const s = steep(cruiseAt(70));
+    run(s, { ly: -0.5, ry: -0.5 }, 0.8);
+    expect(s.vClimb).toBe(false); // not yet 1 s
+    run(s, { ly: -0.5, ry: -0.5 }, 0.4);
     expect(s.vClimb).toBe(true);
+    run(s, { ly: -0.5, ry: -0.5 }, 3);
     expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
     expect(s.up().y).toBeGreaterThan(0.97); // head straight up
     expect(s.vel.length()).toBeGreaterThan(20);
   });
   it('vertical climb latches: held stick reads as neutral, climb goes on, release keeps it, push leaves', () => {
-    const s = run(cruiseAt(70), { ly: -1, ry: -1 }, 2.5);
+    const s = steep(cruiseAt(70));
+    run(s, ZERO_INPUT, 1.2); // released steep: the path holds, then the vertical climb starts
     expect(s.vClimb).toBe(true);
-    run(s, { ly: -1, ry: -1 }, 1.5); // still held at the entry position = neutral
-    expect(s.vClimb).toBe(true);
-    expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
-    run(s, ZERO_INPUT, 1); // released: anchor clears, still neutral
+    run(s, ZERO_INPUT, 1);
     expect(s.vClimb).toBe(true);
     expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
     run(s, { ly: 0.5, ry: 0.5 }, 1); // push: noses over, leaves the vertical climb

@@ -77,7 +77,7 @@ export const cfg = {
   wallBrakeG: 15, // max wall-brake deceleration in g; whatever is left at contact is a crash (stop, stun)
   walkSpeed: 2.5, // m/s on the ground at the run threshold (scales with stick throw below it)
   runSpeed: 9, // m/s on the ground with the stick past runStick
-  runStick: 0.8, // ground: stick throw that switches walk to run
+  runStick: 0.95, // ground: stick throw that switches walk to run (near full throw)
   lookRate: 2.5, // rad/s ground turn with the right stick
   launchStick: 0.7, // ground: both sticks pushed out past this charge a launch
   launchTime: 1, // s of charge before the suit springs off the ground

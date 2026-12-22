@@ -138,11 +138,11 @@ for (let i = 0; i < 24; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
 // Geometries below are rewritten every frame, so their bounding spheres go stale: never frustum-cull them.
 const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
-scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
+scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false, fog: false })));
 const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
-const lockMax = () => (suit.mode === 'cruise' ? 1000 : 300); // m: longer reach at speed
+const lockMax = () => (suit.mode === 'cruise' ? 2000 : 300); // m: longer reach at speed (missile range)
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, white points; flashes on hit.
@@ -214,6 +214,7 @@ function fireChest() {
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
 let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 0; // runS: 0 walk .. 1 run
+const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
 const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
@@ -630,8 +631,8 @@ function drawTargets() {
   };
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
-  // Radar: heading-up (camera), 1 km range, top right.
-  const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 1200;
+  // Radar: heading-up (camera), 2.2 km range, top right.
+  const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 2200;
   const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
   c.strokeStyle = 'rgba(120,255,160,0.9)';
   c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
@@ -686,8 +687,14 @@ function frame(now: number) {
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
-  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace + 0.15 * chestPose + 0.35 * runS, 12, real / m); // running: torso forward ~20 deg
+  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace + 0.15 * chestPose, 12, real / m);
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)
+  // Running: torso leans ~20 deg toward the travel direction (strafing leans sideways).
+  const vLoc = suit.vel.clone().applyQuaternion(suit.q.clone().invert()).setY(0);
+  runDir.lerp(suit.running && vLoc.lengthSq() > 0.25 ? vLoc.normalize() : new THREE.Vector3(0, 0, 1), Math.min(1, real * 6));
+  if (runDir.lengthSq() > 1e-4) runAxis.set(runDir.z, 0, -runDir.x).normalize(); // Y x travel: tips the head toward it
+  const runLean = 0.35 * runS;
+  suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(runAxis, runLean));
 
   // Arms point along their exhaust (body frame); flames scale with thrust.
   const inv = suit.q.clone().invert();
@@ -746,7 +753,7 @@ function frame(now: number) {
       : suit.vClimb ? [0, 0, 0]
       : suit.mode === 'ground' && chestPose === 0 && brace < 0.05 ? [-walkAmp * Math.sin(walkPh + li * Math.PI), 0, 0.15 + walkAmp * (0.9 + 1.1 * runS) * Math.max(0, Math.sin(walkPh + li * Math.PI + Math.PI / 2))]
       : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
-    t[0] -= lean; // thighs stay under the body as the torso leans
+    t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
@@ -770,7 +777,15 @@ function frame(now: number) {
   const settling = suit.mode === 'flip' || suit.slam || suit.stun > 0;
   const bodyYaw = cruise || settling || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
   dragS += ((lookId !== -1 && !cruise ? 1 : 0) - dragS) * Math.min(1, real * 6);
-  const dYaw = paused ? 0 : Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 6));
+  // Steep cruise climb past 70 deg, the vertical climb, and a loop until the nose points down again:
+  // sit low and off to the side like a wingman instead of trailing under the feet.
+  const vyN = suit.vel.y / Math.max(speed, 1), inverted = Math.cos(suit.bank) < 0;
+  const climbWant = cruise && (suit.vClimb || (!inverted && vyN > Math.sin(70 * Math.PI / 180)) || (inverted && vyN > 0 && suit.pullG > 1)) ? 1 : 0;
+  if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
+  // Cruise: the camera yaw holds through the wingman phase and while inverted (the heading flips 180 deg over the top),
+  // then swings back smoothly. Ground: locked to the body (look and turn move together).
+  const yawK = cruise ? (climbS > 0.02 || inverted ? 0 : Math.min(1, real * 4)) : suit.mode === 'ground' && lookId === -1 ? 1 : Math.min(1, real * 6);
+  const dYaw = paused ? 0 : Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * yawK;
   camYaw += dYaw;
   if (!cruise) { camOff.applyAxisAngle(Y, dYaw); camVel.applyAxisAngle(Y, dYaw); } // hover: orbit with camYaw, no chord cut past the suit
   const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
@@ -789,10 +804,7 @@ function frame(now: number) {
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
-  // Steep cruise climb: instead of trailing under the feet, sit low and off to the side like a wingman.
-  const climbWant = cruise ? THREE.MathUtils.clamp((suit.vel.y / Math.max(speed, 1) - 0.25) / 0.45, 0, 1) : 0;
-  if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
-  const wing = new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
+  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15, 0)) // hover: eye level up close
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
