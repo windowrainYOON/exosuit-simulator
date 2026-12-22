@@ -22,10 +22,11 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(100, 200, 50);
 scene.add(sun);
 
-// World: 4 km ground, grid, instanced box buildings (no collision).
+// World: 4 km ground, grid, instanced box buildings (collide: roofs are floors, walls scrape or crash).
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x5d6b55 }));
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground, new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545));
+const buildings: { x: number; z: number; hw: number; h: number }[] = [];
 {
   const n = mobile ? 300 : 600;
   const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x8a8f96 }), n);
@@ -37,8 +38,9 @@ scene.add(ground, new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545));
     const c = i % 12, a = c * 0.52, r = 300 + (c % 3) * 400;
     const x = Math.cos(a) * r + (rnd() - 0.5) * 300, z = Math.sin(a) * r + (rnd() - 0.5) * 300;
     const w = 10 + rnd() * 25, h = 15 + rnd() ** 2 * 150;
-    if (Math.hypot(x, z) < 60) continue;
+    if (Math.hypot(x, z) < 60) { box.setMatrixAt(i, mtx.makeScale(0, 0, 0)); continue; } // keep the start clear
     mtx.makeScale(w, h, w).setPosition(x, h / 2, z);
+    buildings.push({ x, z, hw: w / 2, h });
     box.setMatrixAt(i, mtx);
     box.setColorAt(i, col.setHSL(0.6, 0.05, 0.4 + rnd() * 0.3));
   }
@@ -120,6 +122,7 @@ scene.add(dbgGroup);
 
 // --- State & tools ---
 const suit = new Suit();
+suit.obstacles = buildings;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let hardPose = 0, softDip = 0, climbS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
@@ -162,12 +165,12 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
 }
 setupTouch(document.getElementById('ui')!);
 // Hover center drag: sideways turns the suit (the camera follows after), up/down tilts the view only.
-let lookPitch = 0, lookId = -1, lookX = 0, lookY = 0;
+let lookPitch = 0, lookId = -1, lookX = 0, lookY = 0, dragYaw = 0; // dragYaw: turn still to apply
 const lookEl = document.querySelector<HTMLElement>('.look')!;
 lookEl.addEventListener('pointerdown', (e) => { if (lookId !== -1) return; lookId = e.pointerId; lookEl.setPointerCapture(lookId); lookX = e.clientX; lookY = e.clientY; });
 lookEl.addEventListener('pointermove', (e) => {
   if (e.pointerId !== lookId) return;
-  if (suit.mode === 'hover') suit.heading -= (e.clientX - lookX) * 0.005;
+  if (suit.mode === 'hover') dragYaw -= (e.clientX - lookX) * 0.01; // ~630 px swipe = full turn
   lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005, -1.2, 1.2);
   lookX = e.clientX; lookY = e.clientY;
 });
@@ -353,12 +356,17 @@ function frame(now: number) {
   const inp = readInput(real);
   if (!paused) {
     acc += real * (slow ? 0.25 : 1);
+    // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
+    if (suit.mode !== 'hover') dragYaw = 0;
+    const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
+    if (turn) { dragYaw -= turn; suit.heading += turn; suit.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Y, turn)); }
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3;
+      if (suit.crashed) { landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
       if (suit.softLanded) softDip = 0.45;
       if (suit.braked) brakeFlash = 1;
     }
@@ -430,7 +438,7 @@ function frame(now: number) {
   const cruise = suit.mode === 'cruise';
   const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
   const bodyYaw = cruise || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
-  if (!paused) camYaw += Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 3));
+  if (!paused) camYaw += Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * (cruise ? 1 : Math.min(1, real * 6));
   const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   // Drama: cruise goes wide-angle for speed; hard maneuvers (high g, fast rotation) narrow the FOV
   // and pull back (dolly zoom) to flatten depth; hover sits closer.

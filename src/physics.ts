@@ -53,6 +53,8 @@ export class Suit {
   rollAcc = 0; // cruise roll from differential y, integrated while held
   gLoad = 1; // felt load factor (non-gravity force / mg)
   hardLanded = false; // true for the step a hard landing happens
+  crashed = false; // true for the step the suit hits a building wall hard
+  obstacles: { x: number; z: number; hw: number; h: number }[] = []; // buildings: square footprint (half width), height
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
   braked = false; // true for the step an emergency stop happens
@@ -98,6 +100,7 @@ export class Suit {
   step(inp: Input, dt = DT) {
     const m = cfg.mass, g = cfg.g;
     this.hardLanded = false;
+    this.crashed = false;
     this.softLanded = false;
     this.braked = false;
     this.t += dt;
@@ -279,8 +282,9 @@ export class Suit {
     if (wl > 1e-9) this.q.premultiply(new Quaternion().setFromAxisAngle(this.w.clone().divideScalar(wl), wl * dt)).normalize();
 
     this.vel.addScaledVector(force, dt / m);
+    const py = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
-    this.ground();
+    this.ground(py);
   }
 
   private startFlip() {
@@ -309,14 +313,32 @@ export class Suit {
     this.gLoad = v0.sub(this.vel).length() / dt / cfg.g;
     this.thrust = 0;
     this.FL.set(0, 0, 0); this.FR.set(0, 0, 0); this.JL.set(0, 0, 0); this.JR.set(0, 0, 0); this.Ffeet.set(0, 0, 0);
+    const py = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
     if (s >= 1) { this.mode = 'hover'; this.slam = true; this.vsCmd = 0; }
-    this.ground();
+    this.ground(py);
   }
 
-  private ground() {
-    // Ground: feet may not go below y = 0. Landing zeroes velocity.
-    const feetY = this.pos.y - cfg.comHeight * this.up().y;
+  private ground(prevY: number) {
+    // Buildings: a roof the suit came down onto is the floor; a wall pushes it out (scrape or crash).
+    const R = 0.4, drop = cfg.comHeight * Math.max(this.up().y, 0); // body radius; CoM to feet height
+    let floor = 0;
+    for (const b of this.obstacles) {
+      const dx = this.pos.x - b.x, dz = this.pos.z - b.z, ex = b.hw + R - Math.abs(dx), ez = b.hw + R - Math.abs(dz);
+      if (ex <= 0 || ez <= 0 || this.pos.y - drop >= b.h) continue;
+      if (prevY - drop >= b.h - 0.5) { floor = Math.max(floor, b.h); continue; } // came from above: roof
+      const n = ex < ez ? new Vector3(Math.sign(dx), 0, 0) : new Vector3(0, 0, Math.sign(dz));
+      this.pos.addScaledVector(n, Math.min(ex, ez)); // push out of the wall
+      const vn = this.vel.dot(n);
+      if (vn >= 0) continue;
+      if (-vn > cfg.crashSpeed) { // crash: bounce off, lose most speed, stunned, falls as hover
+        this.vel.addScaledVector(n, -vn).multiplyScalar(0.3).addScaledVector(n, -vn * 0.3);
+        this.crashed = true; this.stun = cfg.hardLandTime; this.mode = 'hover';
+        this.gcas = this.gcasFail = this.vClimb = false;
+      } else this.vel.addScaledVector(n, -vn).multiplyScalar(0.97); // scrape: slide along, a little friction
+    }
+    // Ground (or roof): feet may not go below the floor. Landing zeroes velocity.
+    const feetY = this.pos.y - floor - cfg.comHeight * this.up().y;
     const wasGround = this.onGround;
     this.onGround = feetY < 0.01;
     if (this.onGround && !wasGround && this.vel.y < -0.3 && this.vel.y >= -cfg.hardLandSpeed) this.softLanded = true;

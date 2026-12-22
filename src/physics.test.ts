@@ -460,3 +460,31 @@ describe('robustness', () => {
     }
   });
 });
+
+describe('building collision', () => {
+  const B = { x: 0, z: 30, hw: 10, h: 40 }; // footprint z 20..40, x -10..10
+  it('roof: descending onto it lands on the roof', () => {
+    const s = new Suit(); s.obstacles = [B]; s.pos.set(0, 45, 30);
+    run(s, { lt: 0.6 }, 4);
+    expect(s.onGround).toBe(true);
+    expect(s.pos.y).toBeGreaterThan(40);
+  });
+  it('slow into a wall: scrapes along it, no crash', () => {
+    const s = new Suit(); s.obstacles = [B]; s.pos.set(0, 10, 15); s.vel.set(2, 0, 4);
+    let crashed = false;
+    for (let i = 0; i < 120; i++) { s.step(ZERO_INPUT); crashed ||= s.crashed; }
+    expect(crashed).toBe(false);
+    expect(s.pos.z).toBeLessThan(20); // stayed outside the wall
+  });
+  it('fast cruise into a wall: crash, bounce back, stunned hover', () => {
+    const s = new Suit(); s.obstacles = [B]; s.mode = 'cruise'; s.pos.set(0, 20, 0); s.vel.set(0, 0, 60);
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    let crashed = false;
+    for (let i = 0; i < 60 && !crashed; i++) { s.step(ZERO_INPUT); crashed ||= s.crashed; }
+    expect(crashed).toBe(true);
+    expect(s.mode).toBe('hover');
+    expect(s.vel.z).toBeLessThan(0); // bounced back
+    expect(s.pos.z).toBeLessThan(20);
+    expect(s.stun).toBeGreaterThan(0);
+  });
+});

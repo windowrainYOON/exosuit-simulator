@@ -69,6 +69,7 @@ export const cfg = {
 
   // Landing
   hardLandSpeed: 3, // m/s vertical
+  crashSpeed: 8, // m/s into a building wall: slower scrapes along it, faster is a crash (bounce, stun, drop to hover)
   hardLandTime: 0.8, // s of frozen input
   groundSkid: 0.6, // speed kept when cruise grazes the ground
 };
