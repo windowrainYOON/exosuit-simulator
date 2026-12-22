@@ -25,16 +25,36 @@ scene.add(sun);
 // World: 4 km ground, grid, instanced box buildings (collide: roofs are floors, walls scrape or crash).
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x5d6b55 }));
 ground.rotation.x = -Math.PI / 2;
-scene.add(ground, new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545));
+const gridLines = new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545);
+scene.add(ground, gridLines);
 type Building = { x: number; z: number; hx: number; hz: number; h: number };
 const buildings: Building[] = [];
-// Map: procedural blocks, or ?map=manhattan (OpenStreetMap buildings as boxes, see scripts/osm2bin.py; M toggles).
-const mapName = new URLSearchParams(location.search).get('map');
+// Map: Manhattan (OpenStreetMap buildings as boxes, roads / parks / water on the ground texture; scripts/osm2bin.py, osm2ground.py),
+// or ?map=blocks (procedural). M toggles.
+const mapName = new URLSearchParams(location.search).get('map') === 'blocks' ? 'blocks' : 'manhattan';
+/** Road graph for ground targets (Manhattan only): node x / z, neighbours. */
+const road = { x: [] as number[], z: [] as number[], adj: [] as number[][] };
 if (mapName === 'manhattan') {
   // Int16 LE, 5 per building in 0.5 m: centre x / z, half sizes x / z, height. Frame turned to the street grid, origin Sheep Meadow.
   const d = new Int16Array(await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan.bin`)).arrayBuffer());
   for (let i = 0; i < d.length; i += 5) buildings.push({ x: d[i] / 2, z: d[i + 1] / 2, hx: d[i + 2] / 2, hz: d[i + 3] / 2, h: d[i + 4] / 2 });
-  ground.scale.setScalar(8); // 32 km
+  ground.scale.setScalar(8); // 32 km of plain land past the texture
+  ground.position.y = -0.3;
+  (ground.material as THREE.MeshLambertMaterial).color.set(0x6c7068);
+  gridLines.visible = false;
+  // Ground texture: x -5..5 km, z -15..11 km; image top row = -z (uptown).
+  const tex = await new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}maps/manhattan-ground.png`);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const land = new THREE.Mesh(new THREE.PlaneGeometry(10000, 26000), new THREE.MeshLambertMaterial({ map: tex }));
+  land.rotation.x = -Math.PI / 2;
+  land.position.set(0, 0, -2000);
+  scene.add(land);
+  // Road graph: Uint32 node count, Int16 x / z per node (0.5 m), Uint32 node pairs per edge.
+  const rb = await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan-roads.bin`)).arrayBuffer();
+  const n = new Uint32Array(rb, 0, 1)[0], nd = new Int16Array(rb, 4, n * 2), ed = new Uint32Array(rb, 4 + n * 4);
+  for (let i = 0; i < n; i++) { road.x.push(nd[i * 2] / 2); road.z.push(nd[i * 2 + 1] / 2); road.adj.push([]); }
+  for (let i = 0; i < ed.length; i += 2) { road.adj[ed[i]].push(ed[i + 1]); road.adj[ed[i + 1]].push(ed[i]); }
   const credit = document.createElement('div');
   credit.textContent = '© OpenStreetMap contributors';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.6;pointer-events:none;z-index:5';
@@ -179,24 +199,68 @@ const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
   return v;
 };
 for (let i = 0; i < 36; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 12)); respawnAt.push(0); } // 12 ahead of the start
-// Hostiles wander at ~50 km/h on curving paths: the turn rate drifts at random; a building ahead (or the map edge) forces a hard turn.
-const ENEMY_SPEED = 14, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
+// Ground targets (Manhattan): drive the road graph at ~40 km/h, node to node, turning at random at junctions.
+const GROUND_N = road.x.length ? 12 : 0, GROUND_SPEED = 11, AIR_N = enemies.length;
+const gFrom: number[] = [], gTo: number[] = [], gT: number[] = []; // per ground target: edge nodes, metres along it
+const isGround = (i: number) => i >= AIR_N;
+/** A random road node 200-1200 m from (cx, cz); the target heads to one of its neighbours. */
+function placeGround(k: number, cx: number, cz: number) {
+  let a = 0;
+  for (let t = 0; t < 400; t++) {
+    a = Math.floor(ernd() * road.x.length);
+    const d = Math.hypot(road.x[a] - cx, road.z[a] - cz);
+    if (d > 200 && d < 1200 && road.adj[a].length) break;
+  }
+  gFrom[k] = a; gTo[k] = road.adj[a][Math.floor(ernd() * road.adj[a].length)] ?? a; gT[k] = 0;
+}
+for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
+/** Respawn hostile i near the suit. */
+function respawnEnemy(i: number) {
+  if (isGround(i)) { placeGround(i - AIR_N, suit.pos.x, suit.pos.z); enemies[i].set(road.x[gFrom[i - AIR_N]], 1, road.z[gFrom[i - AIR_N]]); }
+  else placeEnemy(enemies[i], false, suit.pos.x, suit.pos.z);
+}
+// Air hostiles wander at ~100 km/h on curving paths: the turn rate drifts at random; a building ahead forces a hard turn; past
+// 1.5 km from the suit they turn back toward it, past 3 km they reappear near it (so most stay around the player).
+const ENEMY_SPEED = 28, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
 function moveEnemies(dt: number) {
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
+    if (isGround(i)) {
+      const k = i - AIR_N;
+      let a = gFrom[k], b = gTo[k];
+      gT[k] += GROUND_SPEED * dt;
+      let len = Math.hypot(road.x[b] - road.x[a], road.z[b] - road.z[a]);
+      while (gT[k] >= len) { // next edge: not back, unless a dead end; far from the suit, the neighbour closest to it
+        gT[k] -= len;
+        const next = road.adj[b].filter((c) => c !== a), opts = next.length ? next : road.adj[b];
+        const far = Math.hypot(road.x[b] - suit.pos.x, road.z[b] - suit.pos.z) > 1500;
+        const c = far ? opts.reduce((p, q) => (Math.hypot(road.x[q] - suit.pos.x, road.z[q] - suit.pos.z) < Math.hypot(road.x[p] - suit.pos.x, road.z[p] - suit.pos.z) ? q : p))
+          : opts[Math.floor(Math.random() * opts.length)];
+        a = gFrom[k] = b; b = gTo[k] = c;
+        len = Math.hypot(road.x[b] - road.x[a], road.z[b] - road.z[a]) || 1;
+      }
+      const f = gT[k] / len;
+      e.set(road.x[a] + (road.x[b] - road.x[a]) * f, 1, road.z[a] + (road.z[b] - road.z[a]) * f);
+      if (Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z) > 3000) respawnEnemy(i);
+      return;
+    }
+    const ox = e.x - suit.pos.x, oz = e.z - suit.pos.z, od = Math.hypot(ox, oz);
+    if (od > 3000) { respawnEnemy(i); return; }
     eTurn[i] = THREE.MathUtils.clamp(eTurn[i] + (Math.random() - 0.5) * 1.5 * dt, -0.35, 0.35);
     const a = eHead[i], fx = Math.sin(a), fz = Math.cos(a);
-    if (inBuilding(e.x + fx * 30, e.z + fz * 30, e.y, 8) || inBuilding(e.x + fx * 12, e.z + fz * 12, e.y, 8)) eTurn[i] = Math.sign(eTurn[i] || 1) * 1.2;
-    else if (Math.max(Math.abs(e.x), Math.abs(e.z)) > 1900) eTurn[i] = Math.sign(fz * -e.x - fx * -e.z || 1) * 0.6; // back toward the center
+    if (inBuilding(e.x + fx * 40, e.z + fz * 40, e.y, 8) || inBuilding(e.x + fx * 15, e.z + fz * 15, e.y, 8)) eTurn[i] = Math.sign(eTurn[i] || 1) * 1.6;
+    else if (od > 1500) eTurn[i] = Math.sign(fz * -ox - fx * -oz || 1) * 0.6; // back toward the suit
     eHead[i] += eTurn[i] * dt;
     const nx = e.x + Math.sin(eHead[i]) * ENEMY_SPEED * dt, nz = e.z + Math.cos(eHead[i]) * ENEMY_SPEED * dt;
     if (!inBuilding(nx, nz, e.y, 2)) e.set(nx, e.y, nz); // never into a wall: turn in place instead
   });
 }
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
+// Air hostiles yellow, ground targets orange.
+enemyGeo.setAttribute('color', new THREE.Float32BufferAttribute(enemies.flatMap((_, i) => (isGround(i) ? [1, 0.45, 0.1] : [1, 0.87, 0.2])), 3));
 // Geometries below are rewritten every frame, so their bounding spheres go stale: never frustum-cull them.
 const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
-scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false, fog: false })));
+scene.add(points(enemyGeo, new THREE.PointsMaterial({ vertexColors: true, size: 7, sizeAttenuation: false, fog: false })));
 const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
@@ -422,7 +486,7 @@ function updateMissiles(dt: number) {
     if (f.age > 0.4) { scene.remove(f.m); f.m.geometry.dispose(); flashes.splice(j, 1); }
   }
   const now = performance.now();
-  enemies.forEach((e, i) => { if (respawnAt[i] && now > respawnAt[i]) { placeEnemy(e, false, suit.pos.x, suit.pos.z); respawnAt[i] = 0; } });
+  enemies.forEach((_, i) => { if (respawnAt[i] && now > respawnAt[i]) { respawnEnemy(i); respawnAt[i] = 0; } });
   moveEnemies(dt);
   enemyGeo.setFromPoints(enemies);
 }
@@ -465,7 +529,7 @@ const actions: Record<string, () => void> = {
   KeyG: toggleGui,
   KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
   KeyH: () => document.body.classList.toggle('nohud'),
-  KeyM: () => { const u = new URL(location.href); if (mapName) u.searchParams.delete('map'); else u.searchParams.set('map', 'manhattan'); location.href = u.href; },
+  KeyM: () => { const u = new URL(location.href); if (mapName === 'blocks') u.searchParams.delete('map'); else u.searchParams.set('map', 'blocks'); location.href = u.href; },
   KeyC: () => (fpv = !fpv),
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
