@@ -179,12 +179,14 @@ scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vert
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line; age: number }[] = [];
-// Repulsor shot: the arm rises to point at the target (AIM_T s), fires, holds a moment, then springs back.
+// Repulsor shot: the arm rises to point at the target and charges (AIM_T s: a glow grows in the palm), fires,
+// holds a moment, then springs back.
 // Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
 let stance = 0, brace = 0, lean = 0, leanV = 0;
-const AIM_T = 0.25, AIM_HOLD = 0.2, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
+const AIM_T = 0.55, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
+const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
   const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
@@ -245,6 +247,15 @@ function updateMissiles(dt: number) {
     }
     if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1);
   }
+  // Palm glow while charging: grows over the last CHARGE_T s before the shot.
+  charges.forEach((g, k) => {
+    const a = aims.filter((x) => x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
+    g.visible = !!a && alive(a.i);
+    if (!a || !g.visible) return;
+    const sh = shoulder(a.side);
+    g.position.copy(sh).addScaledVector(a.at.clone().sub(sh).normalize(), 0.62);
+    g.scale.setScalar(0.02 + 0.09 * THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1));
+  });
   for (let j = beams.length - 1; j >= 0; j--) {
     const b = beams[j]; b.age += dt;
     (b.l.material as THREE.LineBasicMaterial).opacity = 1 - b.age / 0.15;
