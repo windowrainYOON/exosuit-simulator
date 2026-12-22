@@ -358,7 +358,7 @@ function updateMissiles(dt: number) {
 }
 let ltWas = false, rtWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
-let hardPose = 0, softDip = 0, climbS = 0; // landing pose timers, smoothed wingman-camera blend
+let hardPose = 0, softDip = 0, climbS = 0, vcS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let camYaw = 0; // hover camera direction, trails the body's facing
@@ -802,6 +802,8 @@ function frame(now: number) {
   const vyN = suit.vel.y / Math.max(speed, 1), inverted = Math.cos(suit.bank) < 0;
   const climbWant = cruise && (suit.vClimb || (!inverted && vyN > Math.sin(70 * Math.PI / 180)) || (inverted && vyN > 0 && suit.pullG > 1)) ? 1 : 0;
   if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
+  if (!paused) vcS += ((suit.vClimb ? 1 : 0) - vcS) * Math.min(1, real * 1.5);
+  if (!paused && suit.vClimb) camYaw += 0.3 * real; // vertical climb: the camera slowly circles the rising suit
   // Cruise: the camera yaw holds through the wingman phase and while inverted (the heading flips 180 deg over the top),
   // then swings back smoothly. Ground: locked to the body (look and turn move together).
   const yawK = cruise ? (climbS > 0.02 || inverted ? 0 : Math.min(1, real * 4)) : suit.mode === 'ground' && lookId === -1 ? 1 : Math.min(1, real * 6);
@@ -824,7 +826,8 @@ function frame(now: number) {
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
-  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
+  // Vertical climb (vcS): further below, looking up at the suit against the sky, and further out.
+  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7 - 0.3 * vcS).addScaledVector(Y, -0.3 - 0.9 * vcS).normalize().multiplyScalar(1 + 0.4 * vcS);
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15, 0)) // hover: eye level up close
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
@@ -885,7 +888,7 @@ function frame(now: number) {
       ? `BANK ${Math.round(att.roll * 57.3)}° PITCH ${Math.round(att.pitch * 57.3)}°`
       : `TILT ${tilt}°`;
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);
