@@ -162,6 +162,11 @@ export class Suit {
         this.vClimb = this.looping = this.gcas = this.gcasFail = false;
         this.climbT = this.rollAcc = this.inv = 0;
       }
+    } else if (this.mode === 'hover' && armThrottle(xL, xR) <= -cfg.cutStick && !this.launchLatch && !this.slam && this.stun <= 0 && this.pos.y > 5) {
+      this.mode = 'fall'; // hover too: arms pulled hard in cut the thrust (not in the last 5 m, so a fast descent still lands)
+      this.fallLatch = true;
+      this.altHold = null;
+      this.rollAcc = 0;
     } else if (this.mode === 'fall' && armThrottle(xL, xR) >= cfg.relightStick) { // arms spread out: thrust back
       this.mode = this.vel.length() >= cfg.cruiseExitSpeed ? 'cruise' : 'hover';
       this.pitchLatch = true;

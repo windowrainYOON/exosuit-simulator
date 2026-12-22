@@ -78,7 +78,7 @@ describe('hover assists', () => {
     expect(run(up, { lx: -1, rx: 1 }, 2).vel.y).toBeGreaterThan(v1 + 3); // the kick starts it fast, the ramp keeps going to vsMax
     const dn = new Suit();
     dn.pos.y = 300;
-    expect(run(dn, { lx: 1, rx: -1 }, 2).vel.y).toBeLessThan(-5);
+    expect(run(dn, { lx: 0.7, rx: -0.7 }, 2).vel.y).toBeLessThan(-5); // under cutStick: descend, not free fall
   });
 
   it('climb kicks off hard, harder with more throw; descent has no kick', () => {
@@ -86,7 +86,7 @@ describe('hover assists', () => {
     expect(vAfter({ lx: -1, rx: 1 })).toBeGreaterThan(5); // push off: > 5 m/s in 0.3 s
     expect(vAfter({ lx: -1, rx: 1 })).toBeGreaterThan(vAfter({ lx: -0.5, rx: 0.5 }) + 1);
     const dn = new Suit(); dn.pos.y = 300;
-    expect(run(dn, { lx: 1, rx: -1 }, 0.3).vel.y).toBeGreaterThan(-2);
+    expect(run(dn, { lx: 0.7, rx: -0.7 }, 0.3).vel.y).toBeGreaterThan(-2);
   });
   it('climb release stops fast and hovers', () => {
     const s = run(new Suit(), { lx: -1, rx: 1 }, 3);
@@ -569,6 +569,14 @@ describe('free fall (thrust cut)', () => {
     expect(Math.abs(s.bank - b0)).toBeGreaterThan(0.5);
     run(s, { lx: -1, rx: 1 }, 0.1); // arms out: thrust back
     expect(s.mode).toBe('cruise');
+  });
+  it('hover: arms pulled hard in cut the thrust too (not near the ground)', () => {
+    const s = new Suit(); s.pos.y = 100;
+    run(s, { lx: 1, rx: -1 }, 0.1);
+    expect(s.mode).toBe('fall');
+    const low = new Suit(); low.pos.y = 3;
+    run(low, { lx: 1, rx: -1 }, 0.1);
+    expect(low.mode).not.toBe('fall');
   });
   it('falling to the ground: the landing tumble starts higher the faster the fall, then a hard landing', () => {
     const start = (vy: number, y: number) => {
