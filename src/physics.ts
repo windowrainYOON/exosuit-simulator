@@ -62,6 +62,8 @@ export class Suit {
   vClimb = false; // cruise: full pull near vertical, body aligned straight up, gravity compensated; latched
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
   pullG = 0; // cruise pull g after the onset limit
+  gcas = false; // cruise ground avoidance pulling out (inputs ignored, wings level)
+  gcasFail = false; // pull-out needs >= liftMaxG: this dive ends in a hard / superhero landing
   slam = false; // after the flip: feet-first drop into the ground, input ignored
   flipT = 0;
   flipQ0 = new Quaternion();
@@ -87,6 +89,7 @@ export class Suit {
     this.vClimb = false;
     this.anchorL = this.anchorR = 0;
     this.pullG = 0;
+    this.gcas = this.gcasFail = false;
     this.slam = false;
   }
 
@@ -100,8 +103,8 @@ export class Suit {
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     if (this.slam) inp = ZERO_INPUT;
-    // Steep dive close to the ground: superhero landing (tumble, then feet-first slam).
-    if (this.mode === 'cruise' && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) this.startFlip();
+    // Steep dive ground avoidance cannot save: superhero landing (tumble, then feet-first slam).
+    if (this.mode === 'cruise' && this.gcasFail && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) this.startFlip();
     if (this.mode === 'flip') { this.flipStep(dt); return; }
     // Vertical climb entry re-centers the sticks: the held position reads as neutral until the stick comes back.
     if (Math.abs(inp.ly) < 0.1) this.anchorL = 0;
@@ -173,6 +176,7 @@ export class Suit {
       this.throttle = 0;
       this.pullG = 0;
       this.vClimb = false;
+      this.gcas = this.gcasFail = false;
     } else {
       this.vsCmd = 0;
       // Cruise: body along velocity, belly down, lift from the back, bank-to-turn.
@@ -180,7 +184,16 @@ export class Suit {
       const vd = this.vel.clone().divideScalar(V);
       const gamma = Math.asin(clamp(vd.y, -1, 1));
       if (Math.hypot(vd.x, vd.z) > 0.05) this.heading = Math.atan2(vd.x, vd.z); // undefined straight up: keep it
-      const prevBank = this.bank;
+      // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under liftMaxG: take over and
+      // pull out to level flight. At or over it: no save, the dive ends in a hard (or superhero) landing.
+      const pullOut = () => (V * V * (1 - Math.cos(gamma))) / (Math.max(this.pos.y - cfg.gcasFloor, 0.1) * g) + Math.cos(gamma);
+      if (this.vel.y >= 0) this.gcasFail = false;
+      if (!this.gcas && !this.gcasFail && this.vel.y < -1 && this.pos.y / -this.vel.y < cfg.gcasLookahead) {
+        if (pullOut() < cfg.liftMaxG) this.gcas = true; else this.gcasFail = true;
+      }
+      if (this.gcas && gamma >= 0) this.gcas = false; // level: hand back, pitch held level until the sticks are neutral
+      if (this.gcas) this.pitchLatch = true;
+      const prevBank = this.gcas ? 0 : this.bank;
       // Bank: trim curve, so a big stick throw rolls much harder than a small one.
       this.bank = shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG;
       // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
@@ -192,6 +205,7 @@ export class Suit {
       else if (p > 0.05) { if (Math.abs(sx) < 0.05) this.rollAcc = prevBank; } // keep the bank already rolled in
       else this.rollAcc = 0;
       this.bank = wrapPi(this.bank + this.rollAcc);
+      if (this.gcas) this.bank = this.rollAcc = 0; // wings level for the pull-out
       // Vertical climb: entered with a full pull, wings level; latched until a push.
       if (!this.vClimb && p >= cfg.vClimbStick && gamma > 70 * DEG && Math.abs(prevBank) < 15 * DEG) {
         this.vClimb = true;
@@ -230,6 +244,7 @@ export class Suit {
         const lv = g * Math.cos(gamma);
         if (h.lengthSq() > 1e-6 && aLift > lv) lift.lerp(upP.multiplyScalar(lv).addScaledVector(h.normalize(), Math.sqrt(aLift * aLift - lv * lv)), w);
       }
+      if (this.gcas) lift.copy(Y).addScaledVector(vd, -vd.y).normalize().multiplyScalar(Math.min(pullOut(), cfg.liftMaxG) * g);
       force.addScaledVector(lift, m);
       // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
       this.throttle = armThrottle(xL, xR);

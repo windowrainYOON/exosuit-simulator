@@ -370,9 +370,27 @@ describe('vertical climb and superhero landing', () => {
     const s = run(cruiseAt(70), { ly: -0.7, ry: -0.7 }, 4);
     expect(s.vel.y / s.vel.length()).toBeLessThan(Math.sin(65 * Math.PI / 180));
   });
-  it('steep dive near the ground: tumble, upright drop, hard landing, no skid', () => {
+  it('dive the ground avoidance can save with < 8 g: auto pull-out to level flight, no landing', () => {
     const s = cruiseAt(60, 80);
     s.vel.set(0, -42, 42);
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI * 0.75);
+    let saved = false, hard = false, minY = 99, maxG = 0;
+    for (let i = 0; i < 360; i++) {
+      s.step({ ...ZERO_INPUT, ly: 0.5, ry: 0.5 }); // still pushing: avoidance overrides, then holds level
+      saved ||= s.gcas; hard ||= s.hardLanded; minY = Math.min(minY, s.pos.y);
+      if (s.gcas) maxG = Math.max(maxG, s.gLoad);
+    }
+    expect(saved).toBe(true);
+    expect(hard).toBe(false);
+    expect(s.mode).toBe('cruise');
+    expect(minY).toBeGreaterThan(1);
+    expect(maxG).toBeLessThan(8.6);
+    expect(Math.abs(s.vel.y)).toBeLessThan(1); // level
+  });
+  it('steep fast dive that needs >= 8 g: no save, tumble, upright drop, hard landing, no skid', () => {
+    const s = cruiseAt(60, 80);
+    s.vel.set(0, -66, 24); // ~70 m/s, 70 deg down
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + 70 * Math.PI / 180);
     let flipped = false, hard = false, upAtEnd = 0;
     for (let i = 0; i < 600 && !hard; i++) {
       const was = s.mode;
