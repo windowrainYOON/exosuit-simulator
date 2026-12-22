@@ -71,18 +71,18 @@ describe('hover assists', () => {
     expect(Math.abs(s.pos.y - 10)).toBeLessThan(0.1);
   });
 
-  it('R2 climbs, L2 descends, and holding keeps accelerating', () => {
-    const up = run(new Suit(), { rt: 1 }, 1);
+  it('arms spread out climb, pulled in descend, and holding keeps accelerating', () => {
+    const up = run(new Suit(), { lx: -1, rx: 1 }, 1);
     const v1 = up.vel.y;
     expect(v1).toBeGreaterThan(2);
-    expect(run(up, { rt: 1 }, 2).vel.y).toBeGreaterThan(v1 + 5);
+    expect(run(up, { lx: -1, rx: 1 }, 2).vel.y).toBeGreaterThan(v1 + 5);
     const dn = new Suit();
     dn.pos.y = 300;
-    expect(run(dn, { lt: 1 }, 2).vel.y).toBeLessThan(-5);
+    expect(run(dn, { lx: 1, rx: -1 }, 2).vel.y).toBeLessThan(-5);
   });
 
-  it('trigger release stops fast and hovers', () => {
-    const s = run(new Suit(), { rt: 1 }, 3);
+  it('climb release stops fast and hovers', () => {
+    const s = run(new Suit(), { lx: -1, rx: 1 }, 3);
     expect(s.vel.y).toBeGreaterThan(8);
     run(s, {}, 1.5);
     expect(Math.abs(s.vel.y)).toBeLessThan(0.5);
@@ -447,7 +447,7 @@ describe('landing events', () => {
   it('slow touchdown flags a soft landing once, fast one a hard landing', () => {
     const s = new Suit(); s.pos.y = 1.6; s.vel.y = -2;
     let soft = 0, hard = 0;
-    for (let i = 0; i < 120; i++) { s.step({ ...ZERO_INPUT, lt: 0.6 }); soft += +s.softLanded; hard += +s.hardLanded; }
+    for (let i = 0; i < 120; i++) { s.step({ ...ZERO_INPUT, lx: 0.6, rx: -0.6 }); soft += +s.softLanded; hard += +s.hardLanded; }
     expect([soft, hard]).toEqual([1, 0]);
     const f = new Suit(); f.pos.y = 1.6; f.vel.y = -8;
     soft = hard = 0;
@@ -481,7 +481,7 @@ describe('building collision', () => {
   const B = { x: 0, z: 30, hw: 10, h: 40 }; // footprint z 20..40, x -10..10
   it('roof: descending onto it lands on the roof', () => {
     const s = new Suit(); s.obstacles = [B]; s.pos.set(0, 45, 30);
-    run(s, { lt: 0.6 }, 4);
+    run(s, { lx: 0.6, rx: -0.6 }, 4);
     expect(s.onGround).toBe(true);
     expect(s.pos.y).toBeGreaterThan(40);
   });

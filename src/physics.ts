@@ -166,8 +166,8 @@ export class Suit {
       force.add(this.FL).add(this.FR);
 
       // Feet thrust along body up, compensated for tilt, plus vertical speed hold.
-      // Held trigger keeps accelerating the climb/descent; release stops fast and hovers.
-      const trig = inp.rt - inp.lt;
+      // Arms spread out = climb, pulled in = descend (the triggers fire); held keeps accelerating, release stops fast.
+      const trig = armThrottle(xL, xR);
       if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
       this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
       const ay = (trig === 0 ? cfg.vsStopGain : cfg.vsGain) * (this.vsCmd - this.vel.y);
