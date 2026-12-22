@@ -42,7 +42,7 @@ export class Suit {
   q = new Quaternion();
   w = new Vector3(); // angular velocity, world frame
   heading = 0; // rad about +Y; forward = (sin, 0, cos)
-  mode: 'hover' | 'cruise' | 'flip' = 'hover'; // flip = scripted superhero-landing tumble
+  mode: 'hover' | 'cruise' | 'flip' | 'ground' = 'hover'; // flip = scripted superhero-landing tumble; ground = walking
   stun = 0; // hard-landing freeze timer
   // Telemetry, world frame, newtons.
   JL = new Vector3(); JR = new Vector3();
@@ -62,6 +62,12 @@ export class Suit {
   throttle = 0; // cruise arm throttle, -1..1
   pitchLatch = false; // cruise pitch ignored until sticks return to neutral
   vsCmd = 0; // hover vertical speed command, ramps while a trigger is held
+  launchT = 0; // ground: seconds the take-off charge has been held
+  launched = false; // true for the step the suit springs off the ground
+  launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
+  altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
+  running = false; // ground: stick past runStick
+  groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
   vClimb = false; // cruise: full pull near vertical, body aligned straight up, gravity compensated; latched
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
   pullG = 0; // cruise pull g after the onset limit
@@ -94,6 +100,9 @@ export class Suit {
     this.pullG = 0;
     this.gcas = this.gcasFail = false;
     this.slam = false;
+    this.launchT = 0;
+    this.launchLatch = false;
+    this.altHold = null;
   }
 
   up() { return Y.clone().applyQuaternion(this.q); }
@@ -104,6 +113,7 @@ export class Suit {
     this.crashed = false;
     this.softLanded = false;
     this.braked = false;
+    this.launched = false;
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     if (this.slam) inp = ZERO_INPUT;
@@ -115,6 +125,9 @@ export class Suit {
     if (Math.abs(inp.ry) < 0.1) this.anchorR = 0;
     if (this.anchorL || this.anchorR) inp = { ...inp, ly: inp.ly - this.anchorL, ry: inp.ry - this.anchorR };
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
+    // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
+    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; }
+    if (this.mode === 'ground') { this.groundStep(inp, dt); return; }
     const sx = clamp(xL + xR, -1, 1); // + = lean left
     const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
     const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
@@ -167,10 +180,17 @@ export class Suit {
 
       // Feet thrust along body up, compensated for tilt, plus vertical speed hold.
       // Arms spread out = climb, pulled in = descend (the triggers fire); held keeps accelerating, release stops fast.
-      const trig = armThrottle(xL, xR);
-      if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
-      if (trig > 0) this.vsCmd = Math.max(this.vsCmd, cfg.climbKick * trig); // climb start: kick in by the throw, no slow build-up
-      this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
+      let trig = armThrottle(xL, xR);
+      if (this.launchLatch) { if (Math.abs(trig) < 0.1) this.launchLatch = false; trig = 0; } // arms still out from the launch
+      if (trig !== 0) this.altHold = null;
+      if (this.altHold !== null) { // launch: settle at the hold altitude
+        this.vsCmd = clamp(2 * (this.altHold - this.pos.y), -6, cfg.launchSpeed);
+        if (Math.abs(this.altHold - this.pos.y) < 0.3) this.altHold = null;
+      } else {
+        if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
+        if (trig > 0) this.vsCmd = Math.max(this.vsCmd, cfg.climbKick * trig); // climb start: kick in by the throw, no slow build-up
+        this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
+      }
       const ay = (trig === 0 ? cfg.vsStopGain : trig > 0 ? cfg.vsGain * (1 + 2 * trig) : cfg.vsGain) * (this.vsCmd - this.vel.y); // climb: harder push, more with more throw
       // Past minCos the thrust fades with u.y, so a body lying flat (just after an emergency stop) is not shoved forward.
       const uy = u.y >= cfg.minCos ? u.y : cfg.minCos ** 2 / Math.max(u.y, 1e-6);
@@ -338,6 +358,41 @@ export class Suit {
     this.ground(py);
   }
 
+  /** Walking: left stick moves (forward / strafe in the heading frame), right stick x turns, both sticks
+   * pushed out charge a launch that springs the suit up to hover launchAlt above the take-off point. */
+  private groundStep(inp: Input, dt: number) {
+    if (Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) < 0.15) this.groundLatch = false;
+    const { lx: xL, ly: yL, rx: xR } = this.groundLatch ? ZERO_INPUT : inp; // sticks still held from the descent
+    const charging = xL < -cfg.launchStick && xR > cfg.launchStick;
+    this.launchT = charging ? this.launchT + dt : 0;
+    if (this.launchT >= cfg.launchTime) {
+      this.launchT = 0;
+      this.mode = 'hover';
+      this.vsCmd = 0;
+      this.vel.y = cfg.launchSpeed;
+      this.altHold = this.pos.y + cfg.launchAlt;
+      this.launchLatch = this.launched = true;
+    } else {
+      const mx = charging ? 0 : xL, my = charging ? 0 : yL, mag = Math.min(Math.hypot(mx, my), 1);
+      if (!charging) this.heading -= cfg.lookRate * xR * dt; // right stick right = turn right
+      this.running = mag >= cfg.runStick;
+      const speed = mag < 0.1 ? 0 : this.running ? cfg.runSpeed : (cfg.walkSpeed * mag) / cfg.runStick;
+      // Stick up = forward (+Z at heading 0), stick right = right (-X).
+      const want = speed ? new Vector3(-mx, 0, my).normalize().multiplyScalar(speed).applyAxisAngle(Y, this.heading) : new Vector3();
+      const k = Math.min(1, dt * 10);
+      this.vel.set(this.vel.x + (want.x - this.vel.x) * k, 0, this.vel.z + (want.z - this.vel.z) * k);
+    }
+    this.q.setFromAxisAngle(Y, this.heading);
+    this.w.set(0, 0, 0);
+    this.thrust = 0;
+    this.gLoad = 1;
+    this.FL.set(0, 0, 0); this.FR.set(0, 0, 0); this.JL.set(0, 0, 0); this.JR.set(0, 0, 0); this.Ffeet.set(0, 0, 0);
+    const py = this.pos.y;
+    this.pos.addScaledVector(this.vel, dt);
+    this.ground(py);
+    if (this.mode === 'ground' && !this.onGround) { this.mode = 'hover'; this.vsCmd = 0; } // walked off a roof: hover there
+  }
+
   /** First building wall the horizontal velocity runs into within wallLook s: time and outward normal. */
   private wallAhead(): { t: number; n: Vector3 } | null {
     const R = 0.4, drop = cfg.comHeight * Math.max(this.up().y, 0), vx = this.vel.x, vz = this.vel.z;
@@ -363,7 +418,7 @@ export class Suit {
     let floor = 0;
     for (const b of this.obstacles) {
       const dx = this.pos.x - b.x, dz = this.pos.z - b.z, ex = b.hw + R - Math.abs(dx), ez = b.hw + R - Math.abs(dz);
-      if (ex <= 0 || ez <= 0 || this.pos.y - drop >= b.h) continue;
+      if (ex <= 0 || ez <= 0 || this.pos.y - drop >= b.h + 0.02) continue; // standing on the roof still counts
       if (prevY - drop >= b.h - 0.5) { floor = Math.max(floor, b.h); continue; } // came from above: roof
       const n = ex < ez ? new Vector3(Math.sign(dx), 0, 0) : new Vector3(0, 0, Math.sign(dz));
       this.pos.addScaledVector(n, Math.min(ex, ez)); // push out of the wall

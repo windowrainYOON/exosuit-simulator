@@ -463,6 +463,54 @@ describe('landing events', () => {
   });
 });
 
+describe('ground (walking)', () => {
+  const landed = () => { const s = new Suit(); s.pos.y = cfg.comHeight; run(s, {}, 0.3); return s; };
+  it('a hover suit settled on the ground walks', () => {
+    expect(landed().mode).toBe('ground');
+  });
+  it('sticks held through touchdown do nothing until they return to neutral', () => {
+    const s = new Suit(); s.pos.y = cfg.comHeight;
+    run(s, { lx: 0.6, rx: -0.6 }, 1); // pulled in = descend, still held on the ground
+    expect(s.mode).toBe('ground');
+    expect(Math.hypot(s.vel.x, s.vel.z)).toBeLessThan(0.1);
+    expect(Math.abs(s.heading)).toBeLessThan(0.01);
+    expect(run(s, { lx: 0.6 }, 1).vel.x).toBeGreaterThan(-0.1); // still latched: lx was never released
+    run(s, {}, 0.1);
+    expect(run(s, { lx: 0.6 }, 1).vel.x).toBeLessThan(-1); // released once: walks
+  });
+  it('left stick up walks forward (+Z), full throw runs; right stick right turns right', () => {
+    const w = run(landed(), { ly: 0.5 }, 1);
+    expect(w.vel.z).toBeGreaterThan(1);
+    expect(w.vel.z).toBeLessThan(cfg.walkSpeed + 0.1);
+    expect(run(landed(), { ly: 1 }, 1).vel.z).toBeGreaterThan(cfg.runSpeed - 0.5);
+    expect(run(landed(), { lx: 1 }, 1).vel.x).toBeLessThan(-cfg.runSpeed + 0.5); // stick right = -X
+    expect(run(landed(), { rx: 0.5 }, 0.5).heading).toBeLessThan(-0.3);
+  });
+  it('both sticks out for launchTime springs off and settles about launchAlt up', () => {
+    const s = landed(), y0 = s.pos.y;
+    run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.9);
+    expect(s.mode).toBe('ground');
+    run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.2);
+    expect(s.mode).toBe('hover');
+    run(s, { lx: -1, rx: 1 }, 1); // arms still out: latched, no extra climb
+    run(s, {}, 3);
+    expect(s.pos.y - y0).toBeGreaterThan(cfg.launchAlt - 1.5);
+    expect(s.pos.y - y0).toBeLessThan(cfg.launchAlt + 1.5);
+    expect(Math.abs(s.vel.y)).toBeLessThan(0.5);
+  });
+  it('walking off a roof edge switches to hover and holds height', () => {
+    const s = new Suit();
+    s.obstacles = [{ x: 0, z: 0, hw: 5, h: 20 }];
+    s.pos.set(0, 20 + cfg.comHeight, 0);
+    run(s, {}, 0.3);
+    expect(s.mode).toBe('ground');
+    run(s, { ly: 1 }, 1.5);
+    expect(s.mode).toBe('hover');
+    run(s, {}, 2);
+    expect(s.pos.y).toBeGreaterThan(20);
+  });
+});
+
 describe('robustness', () => {
   it('hard landing freezes input', () => {
     const s = new Suit();

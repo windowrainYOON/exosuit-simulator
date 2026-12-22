@@ -208,13 +208,13 @@ function fireChest() {
   landShake = Math.max(landShake, 0.3);
   navigator.vibrate?.([40, 30, 60]);
 }
-// Repulsor shot: the arm rises to point at the target (0.25 s), then charges CHARGE_T s (a glow grows in the palm), fires,
+// Repulsor shot: the arm snaps up to point at the target (0.15 s), then charges CHARGE_T s (a glow grows in the palm), fires,
 // holds a moment, then springs back.
 // Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
-let stance = 0, brace = 0, lean = 0, leanV = 0;
-const AIM_T = 1.05, AIM_HOLD = 0.2, CHARGE_T = 0.8, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
+let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0;
+const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
@@ -280,7 +280,7 @@ function updateMissiles(dt: number) {
       suit.vel.addScaledVector(enemies[a.i].clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
       kill(a.i);
       leanV -= 4; // torso jolts back, the brace pulls it forward again
-      if (suit.mode === 'hover') stance = STANCE_T;
+      if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
       navigator.vibrate?.(20);
     }
     if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1);
@@ -300,14 +300,14 @@ function updateMissiles(dt: number) {
     if (b.age > life) { scene.remove(b.l); b.l.geometry.dispose(); beams.splice(j, 1); }
   }
   // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
-  if (held[1] && held[-1] && suit.mode === 'hover') {
+  if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) {
     if (chestT === 0) { // aim first: pick the lock closest to the aim and turn the body to face it
       const i = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
       chestAt = i !== undefined ? enemies[i].clone() : null;
       if (chestAt) dragYaw = THREE.MathUtils.euclideanModulo(Math.atan2(chestAt.x - suit.pos.x, chestAt.z - suit.pos.z) - suit.heading + Math.PI, 2 * Math.PI) - Math.PI;
     }
     chestT += dt;
-  } else chestT = 0, chestFired = false; // hover only
+  } else chestT = 0, chestFired = false; // hover / ground only
   if (chestT >= CHEST_T && !chestFired) { chestFired = true; fireChest(); }
   chestGlow.visible = chestT > 0 && !chestFired;
   chestGlow.position.copy(CHEST).applyQuaternion(suit.q).add(suit.pos);
@@ -384,7 +384,7 @@ const lookEl = document.querySelector<HTMLElement>('.look')!;
 lookEl.addEventListener('pointerdown', (e) => { if (lookId !== -1) return; lookId = e.pointerId; lookEl.setPointerCapture(lookId); lookX = e.clientX; lookY = e.clientY; });
 lookEl.addEventListener('pointermove', (e) => {
   if (e.pointerId !== lookId) return;
-  if (suit.mode === 'hover') dragYaw -= (e.clientX - lookX) * 0.01; // ~630 px swipe = full turn
+  if (suit.mode === 'hover' || suit.mode === 'ground') dragYaw -= (e.clientX - lookX) * 0.01; // ~630 px swipe = full turn
   lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005, -1.2, 1.2);
   lookX = e.clientX; lookY = e.clientY;
 });
@@ -593,6 +593,15 @@ function drawTargets() {
     return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
   });
   aimDist = scr.map((s) => (s.on ? s.aim : 1e9));
+  if (suit.launchT > 0) { // ground take-off charge: a ring around the aim point fills over launchTime
+    const f = Math.min(suit.launchT / cfg.launchTime, 1), r = Math.max(22, H * 0.05);
+    c.lineWidth = 4;
+    c.strokeStyle = 'rgba(120,255,160,0.25)';
+    c.beginPath(); c.arc(ax, ay, r, 0, 2 * Math.PI); c.stroke();
+    c.strokeStyle = '#7fff9f';
+    c.beginPath(); c.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + f * 2 * Math.PI); c.stroke();
+    c.lineWidth = 1;
+  }
   const dt = paused ? 0 : realDt;
   // A lock holds until the hostile is out of sight (off screen or hidden) for more than a second.
   for (const i of locked) {
@@ -654,12 +663,13 @@ function frame(now: number) {
   if (!paused) {
     acc += real * (slow ? 0.25 : 1);
     // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
-    if (suit.mode !== 'hover') dragYaw = 0;
+    if (suit.mode !== 'hover' && suit.mode !== 'ground') dragYaw = 0;
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
     if (turn) { dragYaw -= turn; suit.heading += turn; suit.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Y, turn)); }
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
+      if (suit.launched) { landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60); } // sprung off the ground
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3;
@@ -673,7 +683,7 @@ function frame(now: number) {
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
-  if (suit.mode !== 'hover' || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
+  if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
   for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, 0.2 * brace + 0.15 * chestPose, 12, real / m);
@@ -703,9 +713,11 @@ function frame(now: number) {
     if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
     const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop();
     if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
+    else if (suit.mode === 'ground') dir.set(0, -1, -(i === 0 ? 1 : -1) * walkAmp * 0.6 * Math.sin(walkPh)).normalize(); // arms swing against the legs
     const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25)).normalize(); // relaxed elbow bends slightly forward
+    const aw = aim ? 30 : armW; // aiming: the arm snaps up fast
     for (let k = 0; k < n; k++) {
-      for (const [p, v, t, w] of [[a.dir, a.v, dir, armW], [a.fore, a.fv, foreT, armW * 0.6]] as const) {
+      for (const [p, v, t, w] of [[a.dir, a.v, dir, aw], [a.fore, a.fv, foreT, aw * 0.6]] as const) {
         v.addScaledVector(t.clone().sub(p), w * w * h).addScaledVector(v, -2 * 0.6 * w * h);
         p.addScaledVector(v, h).normalize();
       }
@@ -714,6 +726,10 @@ function frame(now: number) {
     a.elbow.quaternion.setFromUnitVectors(DOWN, a.fore.clone().applyQuaternion(a.pivot.quaternion.clone().invert()));
     a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
   });
+  // Walking: stride phase advances with ground speed; amplitude grows to a run.
+  const gSpeed = suit.mode === 'ground' ? Math.hypot(suit.vel.x, suit.vel.z) : 0;
+  walkPh += gSpeed * real * 2.4;
+  walkAmp += (Math.min(gSpeed / cfg.runSpeed, 1) * 0.75 - walkAmp) * Math.min(1, real * 8);
   // Legs: knees a little bent in hover, straight in cruise, crouch on a hard landing,
   // and they lag behind body rotation (swing opposite to the angular velocity).
   const wb = suit.w.clone().applyQuaternion(inv), hoverPose = suit.mode === 'hover';
@@ -727,6 +743,7 @@ function frame(now: number) {
       : suit.mode === 'flip' ? [-1.5, 0, 2.1] // tuck
       : suit.slam ? [li === 0 ? 0.1 : -0.3, 0, 0.25] // feet first, ready to take the hit
       : suit.vClimb ? [0, 0, 0]
+      : suit.mode === 'ground' && chestPose === 0 && brace < 0.05 ? [-walkAmp * Math.sin(walkPh + li * Math.PI), 0, 0.15 + walkAmp * 0.9 * Math.max(0, Math.sin(walkPh + li * Math.PI + Math.PI / 2))]
       : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
     t[0] -= lean; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
@@ -801,7 +818,9 @@ function frame(now: number) {
     camera.lookAt(camera.position.clone().add(att.nose));
   }
   // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
-  if (lookId === -1 && (cruise || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
+  // Ground: the right stick y tilts the view (held). Otherwise the tilt holds while hovering hands-off.
+  if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
+  else if (lookId === -1 && (cruise || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
   camera.fov = fovS;
   camera.updateProjectionMatrix();
