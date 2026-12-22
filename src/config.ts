@@ -54,7 +54,8 @@ export const cfg = {
   pushMaxG: 3, // max negative g (hands up)
   liftMaxG: 8, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
-  vClimbStick: 0.9, // pull past this keeps going to a straight-up vertical climb
+  vClimbStick: 0.85, // full pull past this loops (latched until the pull eases under 0.5)
+  vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
   rollDeadzone: 0.25, // differential y below this does not roll (thumb mismatch while pulling)
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing

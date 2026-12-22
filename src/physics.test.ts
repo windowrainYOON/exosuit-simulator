@@ -363,7 +363,7 @@ describe('vertical climb and superhero landing', () => {
     s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
     return s;
   };
-  // Full pull until the path is past 75 deg, then ease to a half pull: past 70 deg for 1 s = vertical climb.
+  // Full pull until the path is past 75 deg, then ease the pull under half: past 60 deg for 1 s = vertical climb.
   const steep = (s: Suit) => { for (let i = 0; i < 300 && s.vel.y / s.vel.length() < Math.sin(75 * Math.PI / 180); i++) s.step({ ...ZERO_INPUT, ly: -1, ry: -1 }); return s; };
   it('full pull held loops: over the top inverted, back around upright', () => {
     const s = cruiseAt(60);
@@ -374,13 +374,13 @@ describe('vertical climb and superhero landing', () => {
     expect(s.vel.z).toBeGreaterThan(0); // around again
     expect(Math.cos(s.bank)).toBeGreaterThan(0);
   });
-  it('climbing past 70 deg for 1 s without a full pull goes straight up, body aligned, speed held', () => {
+  it('climbing past 60 deg for 1 s when not looping (pull eased under half) goes straight up, body aligned, speed held', () => {
     const s = steep(cruiseAt(70));
-    run(s, { ly: -0.5, ry: -0.5 }, 0.8);
+    run(s, { ly: -0.4, ry: -0.4 }, 0.8);
     expect(s.vClimb).toBe(false); // not yet 1 s
-    run(s, { ly: -0.5, ry: -0.5 }, 0.4);
+    run(s, { ly: -0.4, ry: -0.4 }, 0.4);
     expect(s.vClimb).toBe(true);
-    run(s, { ly: -0.5, ry: -0.5 }, 3);
+    run(s, { ly: -0.4, ry: -0.4 }, 3);
     expect(s.vel.y / s.vel.length()).toBeGreaterThan(Math.sin(80 * Math.PI / 180));
     expect(s.up().y).toBeGreaterThan(0.97); // head straight up
     expect(s.vel.length()).toBeGreaterThan(20);
@@ -401,9 +401,21 @@ describe('vertical climb and superhero landing', () => {
     expect(s.vClimb).toBe(false);
     expect(Math.abs(s.vel.y / s.vel.length())).toBeLessThan(Math.sin(30 * Math.PI / 180));
   });
-  it('partial pull still stops at the normal climb limit', () => {
-    const s = run(cruiseAt(70), { ly: -0.7, ry: -0.7 }, 4);
-    expect(s.vel.y / s.vel.length()).toBeLessThan(Math.sin(65 * Math.PI / 180));
+  it('loop holds through uneven thumbs and passes the vertical without spinning', () => {
+    const s = cruiseAt(60);
+    let maxW = 0, over = false;
+    for (let i = 0; i < 60 * 3; i++) {
+      s.step({ ...ZERO_INPUT, ly: -1, ry: -0.75, lx: 0.04 }); // thumbs not even, a hair of sideways
+      const vy = s.vel.y / s.vel.length();
+      if (vy > 0.9) maxW = Math.max(maxW, s.w.length());
+      if (s.vel.z < -20) over = true;
+    }
+    expect(over).toBe(true);
+    expect(maxW).toBeLessThan(4); // rad/s: no spin near vertical
+  });
+  it('partial pull at the climb limit for 1 s goes vertical', () => {
+    const s = run(cruiseAt(70), { ly: -0.7, ry: -0.7 }, 3);
+    expect(s.vClimb).toBe(true);
   });
   it('dive the ground avoidance can save under 4 g: auto pull-out to level flight, then controls come back', () => {
     const s = cruiseAt(40, 25);

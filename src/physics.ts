@@ -1,7 +1,7 @@
 // Pure flight physics. No scene objects: three.js math only.
 // Frame: +Y up, +Z forward, -X right, +X left.
 // Stick y > 0 = pushed up. J = exhaust direction, F = -J = reaction force.
-import { Euler, Quaternion, Vector3 } from 'three';
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { cfg, DT } from './config';
 
 export interface Input {
@@ -51,6 +51,7 @@ export class Suit {
   thrust = 0;
   bank = 0; // cruise bank, rad, + = right
   rollAcc = 0; // cruise roll from differential y, integrated while held
+  inv = 0; // cruise: 0 or PI, inverted over the top of a loop (cleared when the sticks are released)
   gLoad = 1; // felt load factor (non-gravity force / mg)
   hardLanded = false; // true for the step a hard landing happens
   crashed = false; // true for the step the suit hits a building wall hard
@@ -69,7 +70,9 @@ export class Suit {
   running = false; // ground: stick past runStick
   groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
   vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
-  climbT = 0; // s spent climbing past 70 deg upright without a full pull (vertical climb entry)
+  climbT = 0; // s spent climbing past vClimbDeg upright, not looping (vertical climb entry)
+  looping = false; // cruise: full pull latched until the pull eases under half
+  ref = new Vector3(); // cruise: wings-level back direction, perpendicular to the velocity (carried along near vertical)
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
   pullG = 0; // cruise pull g after the onset limit
   gcas = false; // cruise ground avoidance pulling out (inputs ignored, wings level)
@@ -209,6 +212,9 @@ export class Suit {
       this.pullG = 0;
       this.vClimb = false;
       this.climbT = 0;
+      this.looping = false;
+      this.ref.set(0, 0, 0);
+      this.inv = 0;
       this.gcas = this.gcasFail = false;
     } else {
       this.vsCmd = 0;
@@ -216,13 +222,19 @@ export class Suit {
       const V = this.vel.length();
       const vd = this.vel.clone().divideScalar(V);
       const gamma = Math.asin(clamp(vd.y, -1, 1));
-      if (Math.hypot(vd.x, vd.z) > 0.05) { // undefined straight up: keep it
-        const h = Math.atan2(vd.x, vd.z);
-        // Passing the vertical in a loop flips the heading by 180 deg: the body is now inverted, so carry that in the bank.
-        if (Math.abs(gamma) > 60 * DEG && Math.abs(wrapPi(h - this.heading)) > Math.PI / 2) {
-          this.bank = wrapPi(this.bank + Math.PI); this.rollAcc = wrapPi(this.rollAcc + Math.PI);
-        }
-        this.heading = h;
+      if (Math.hypot(vd.x, vd.z) > 0.05) this.heading = Math.atan2(vd.x, vd.z); // undefined straight up: keep it
+      // Attitude reference: the wings-level back direction. Heading/pitch angles are singular straight up (the
+      // heading spins as the horizontal speed goes to 0), so the reference is carried along with the velocity
+      // and only eased toward "world up, perpendicular to the path" away from vertical.
+      const cosG = Math.cos(gamma);
+      if (this.ref.lengthSq() < 0.5) this.ref.set(0, 0, -1).applyQuaternion(this.q); // entry: the body's back
+      this.ref.addScaledVector(vd, -this.ref.dot(vd)).normalize();
+      const upP = Y.clone().addScaledVector(vd, -vd.y);
+      if (cosG > 0.1) {
+        upP.normalize();
+        // Over the top of a loop the carried reference points down: the suit is inverted, so carry that in the bank.
+        if (this.ref.dot(upP) < 0) { this.ref.negate(); this.bank = wrapPi(this.bank + Math.PI); this.rollAcc = wrapPi(this.rollAcc + Math.PI); this.inv = wrapPi(this.inv + Math.PI); }
+        this.ref.lerp(upP, clamp((cosG - 0.1) / 0.3, 0, 1)).normalize();
       }
       // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under gcasMaxG: take over and
       // pull out to level flight. At or over gcasMaxG: no save, the dive ends in a hard (or superhero) landing.
@@ -238,7 +250,9 @@ export class Suit {
       // Bank: trim curve, so a big stick throw rolls much harder than a small one.
       // Accelerating (arms spread out): heavier stick, so uneven thumbs do not throw a big roll.
       heavy = 1 - cfg.throttleHeavy * Math.max(armThrottle(xL, xR), 0);
-      this.bank = shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy;
+      // Sum-x dead zone: a stray hair of sideways must not count as a bank (held below, it would accumulate).
+      const sxOn = Math.abs(sx) >= 0.05;
+      this.bank = sxOn ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
       // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
@@ -249,37 +263,42 @@ export class Suit {
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
       const side = vd.clone().cross(Y);
       if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
-      else if (p > 0.05) { if (Math.abs(sx) < 0.05) this.rollAcc = prevBank; } // keep the bank already rolled in
-      else this.rollAcc = 0;
+      // Pulling: the sum-x stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
+      else if (p > 0.05) this.rollAcc = sxOn ? this.inv : prevBank;
+      else this.rollAcc = this.inv = 0; // all released: roll back upright (over the top: half roll out)
       this.bank = wrapPi(this.bank + this.rollAcc);
-      if (this.gcas) this.bank = this.rollAcc = 0; // wings level for the pull-out
+      if (this.gcas) this.bank = this.rollAcc = this.inv = 0; // wings level for the pull-out
       // Vertical climb: upright past 70 deg for 1 s without a full pull (a full pull loops); latched until a push.
       const upright = Math.abs(this.bank) < 15 * DEG;
-      this.climbT = !this.vClimb && upright && gamma > 70 * DEG && p < cfg.vClimbStick ? this.climbT + dt : 0;
+      // Full pull, wings level (or inverted over the top) = loop, latched until the pull eases under half.
+      if (!this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG)) this.looping = true;
+      if (p < 0.5 || this.vClimb) this.looping = false;
+      this.climbT = !this.vClimb && !this.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? this.climbT + dt : 0; // the eased pull settles just under the path limit
       if (this.climbT >= 1) {
         this.vClimb = true;
         this.climbT = 0;
         this.anchorL = inp.ly; this.anchorR = inp.ry;
       } else if (this.vClimb && p < -0.05) this.vClimb = false;
       const aoa = Math.min(cfg.aoaPerG * Math.max(this.pullG, 0), 15) * DEG; // body leads the path: visible nose-up
-      target = new Quaternion().setFromAxisAngle(Y, this.heading)
-        .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 - gamma))
-        .multiply(new Quaternion().setFromAxisAngle(Y, this.bank)) // + about local Y = right wing down
+      // Body axes: head (+Y) along the path, back (-Z) = the reference rolled by the bank (+ = right wing down).
+      const left0 = vd.clone().cross(this.ref.clone().negate()); // body +X with wings level
+      const backV = this.ref.clone().multiplyScalar(Math.cos(this.bank)).addScaledVector(left0, -Math.sin(this.bank));
+      const zB = backV.negate(), xB = vd.clone().cross(zB);
+      target = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(xB, vd, zB))
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -aoa)); // head toward the back = nose up
 
       // Aircraft pitch: hands down = nose up. Body moves opposite to the input.
       // Pitch is a body-axis g command (pull = lift along the back), so roll + pull = tight turn.
       // Released: hold level flight. A partial pull stops at ±cruisePitchMaxDeg.
       // Full pull, wings level (or inverted over the top): no limit, the suit loops.
-      const loop = !this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG);
       const maxGamma = DEG * (this.vClimb ? 88 : cfg.cruisePitchMaxDeg);
       let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
       // Ease the pull out over the last 10 deg before the path limit instead of cutting it.
-      if (!loop) pull *= clamp((maxGamma - (pull > 0 ? gamma : -gamma)) / (10 * DEG), 0, 1);
+      if (!this.looping) pull *= clamp((maxGamma - (pull > 0 ? gamma : -gamma)) / (10 * DEG), 0, 1);
       if (pull > 0) pull *= Math.min(1, (V / cfg.cornerSpeed) ** 2); // less g at low speed, like real lift
       // g builds at gOnset (no snap into the turn); easing off is immediate so the path limit is not overshot.
       this.pullG = Math.abs(pull) > Math.abs(this.pullG) ? this.pullG + clamp(pull - this.pullG, -cfg.gOnset * dt, cfg.gOnset * dt) : pull;
-      const hold = this.vClimb && Math.abs(p) < 0.1 ? cfg.climbGain * V * (88 * DEG - gamma) : p === 0 && !(upright && gamma > 70 * DEG) ? cfg.climbGain * V * -gamma : 0; // steep release holds the path (vertical climb entry)
+      const hold = this.vClimb && Math.abs(p) < 0.1 ? cfg.climbGain * V * (88 * DEG - gamma) : p === 0 && !(upright && gamma > (cfg.vClimbDeg - 3) * DEG) ? cfg.climbGain * V * -gamma : 0; // steep release holds the path (vertical climb entry)
       const aLift = clamp((g * Math.cos(gamma) * Math.cos(this.bank)) / Math.max(Math.cos(this.bank) ** 2, 0.0625) + this.pullG * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
         * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
       // Lift is perpendicular to velocity: it turns the flight path but adds or removes no speed.

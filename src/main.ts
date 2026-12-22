@@ -130,11 +130,30 @@ suit.obstacles = buildings;
 const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
 const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
-const placeEnemy = (v: THREE.Vector3, near: boolean) => {
-  const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 1200;
-  return v.set(Math.sin(a) * r, 15 + ernd() * 140, Math.cos(a) * r);
+// Inside a building footprint (plus margin m), below its roof + m.
+const inBuilding = (x: number, z: number, y: number, m: number) => buildings.some((b) => Math.abs(x - b.x) < b.hw + m && Math.abs(z - b.z) < b.hw + m && y < b.h + m);
+const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
+  do {
+    const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 1200;
+    v.set(cx + Math.sin(a) * r, 15 + ernd() * 140, cz + Math.cos(a) * r);
+  } while (inBuilding(v.x, v.z, v.y, 5));
+  return v;
 };
-for (let i = 0; i < 24; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 8)); respawnAt.push(0); } // 8 ahead of the start
+for (let i = 0; i < 36; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 12)); respawnAt.push(0); } // 12 ahead of the start
+// Hostiles wander at ~50 km/h on curving paths: the turn rate drifts at random; a building ahead (or the map edge) forces a hard turn.
+const ENEMY_SPEED = 14, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
+function moveEnemies(dt: number) {
+  enemies.forEach((e, i) => {
+    if (!alive(i)) return;
+    eTurn[i] = THREE.MathUtils.clamp(eTurn[i] + (Math.random() - 0.5) * 1.5 * dt, -0.35, 0.35);
+    const a = eHead[i], fx = Math.sin(a), fz = Math.cos(a);
+    if (inBuilding(e.x + fx * 30, e.z + fz * 30, e.y, 8) || inBuilding(e.x + fx * 12, e.z + fz * 12, e.y, 8)) eTurn[i] = Math.sign(eTurn[i] || 1) * 1.2;
+    else if (Math.max(Math.abs(e.x), Math.abs(e.z)) > 1900) eTurn[i] = Math.sign(fz * -e.x - fx * -e.z || 1) * 0.6; // back toward the center
+    eHead[i] += eTurn[i] * dt;
+    const nx = e.x + Math.sin(eHead[i]) * ENEMY_SPEED * dt, nz = e.z + Math.cos(eHead[i]) * ENEMY_SPEED * dt;
+    if (!inBuilding(nx, nz, e.y, 2)) e.set(nx, e.y, nz); // never into a wall: turn in place instead
+  });
+}
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
 // Geometries below are rewritten every frame, so their bounding spheres go stale: never frustum-cull them.
 const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
@@ -333,7 +352,8 @@ function updateMissiles(dt: number) {
     if (f.age > 0.4) { scene.remove(f.m); f.m.geometry.dispose(); flashes.splice(j, 1); }
   }
   const now = performance.now();
-  enemies.forEach((e, i) => { if (respawnAt[i] && now > respawnAt[i]) { placeEnemy(e, false).add(new THREE.Vector3(suit.pos.x, 0, suit.pos.z)); respawnAt[i] = 0; } });
+  enemies.forEach((e, i) => { if (respawnAt[i] && now > respawnAt[i]) { placeEnemy(e, false, suit.pos.x, suit.pos.z); respawnAt[i] = 0; } });
+  moveEnemies(dt);
   enemyGeo.setFromPoints(enemies);
 }
 let ltWas = false, rtWas = false;
