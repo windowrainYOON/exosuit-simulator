@@ -124,7 +124,7 @@ scene.add(dbgGroup);
 const suit = new Suit();
 suit.obstacles = buildings;
 
-// Hostiles: yellow points. Aiming at one detects up to 4 near the aim point at 30-500 m (green boxes); detected
+// Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
 // for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the nearest lock (repulsor under
 // 200 m, homing missile beyond). A hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
 const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
@@ -140,7 +140,8 @@ const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
 const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
 scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
 const alive = (i: number) => respawnAt[i] === 0;
-const LOCK_MIN = 0, LOCK_MAX = 500, LOCK_N = 4, LOCK_TIME = 1;
+const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
+const lockMax = () => (suit.mode === 'cruise' ? 1000 : 300); // m: longer reach at speed
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, white points; flashes on hit.
@@ -505,7 +506,7 @@ function drawTargets() {
     const on = p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
     const x = ((p.x + 1) / 2) * W, y = ((1 - p.y) / 2) * H;
     const seen = on && clearLine(camera.position, e); // behind a building (or the ground) = not seen
-    return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= LOCK_MAX };
+    return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
   });
   const dt = paused ? 0 : realDt;
   // A lock holds until the hostile is out of sight (off screen or hidden) for more than a second.
@@ -536,7 +537,7 @@ function drawTargets() {
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
   // Radar: heading-up (camera), 1 km range, top right.
-  const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 1000;
+  const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 1200;
   const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
   c.strokeStyle = 'rgba(120,255,160,0.9)';
   c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
