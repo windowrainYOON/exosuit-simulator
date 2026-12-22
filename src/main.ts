@@ -179,9 +179,9 @@ scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vert
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
-// Chest reactor beam: both fire buttons held CHEST_T s. Wide beam toward the lock closest to the aim (or straight
+// Chest reactor beam (hover only): both fire buttons held CHEST_T s. Wide beam toward the lock closest to the aim (or straight
 // ahead), destroys every hostile within CHEST_R m of it out to CHEST_LEN m, and kicks the suit back CHEST_RECOIL m/s.
-const CHEST_T = 2, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
+const CHEST_T = 1, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
 const held: Record<number, boolean> = { 1: false, [-1]: false };
 let chestT = 0, chestFired = false, chestPose = 0;
 const chestGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xbffaff }));
@@ -227,14 +227,17 @@ function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
   if (i === undefined) return;
-  // Hand / shoulder on that side: body +X is the left.
-  const hand = new THREE.Vector3(0.35 * side, -0.3, 0.2).applyQuaternion(suit.q).add(suit.pos);
-  if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() }); // repulsor: point first, then fire
-  else { // missile off that shoulder, kicked outward, then it turns in
-    const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
-    missiles.push({ p: hand.add(new THREE.Vector3(0, 0.4, 0)), v: suit.vel.clone().add(out), t: i, age: 0 });
-  }
+  // Cruise: every press starts a repulsor charge; letting go early turns it into a missile (short press = missile,
+  // long press = beam). Hover: under BEAM_RANGE a held charge, beyond it a missile at once.
+  if (suit.mode === 'cruise' || enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
+  else launchMissile(i, side);
   navigator.vibrate?.(30);
+}
+/** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
+function launchMissile(i: number, side: 1 | -1) {
+  const p = new THREE.Vector3(0.35 * side, 0.1, 0.2).applyQuaternion(suit.q).add(suit.pos);
+  const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
+  missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0 });
 }
 function updateMissiles(dt: number) {
   for (let j = missiles.length - 1; j >= 0; j--) {
@@ -262,7 +265,11 @@ function updateMissiles(dt: number) {
   for (let j = aims.length - 1; j >= 0; j--) {
     const a = aims[j], was = a.t;
     // The charge needs its button held; both buttons held means a chest charge instead.
-    if (a.t < AIM_T && (!held[a.side] || (held[1] && held[-1]))) { aims.splice(j, 1); continue; }
+    const hover = suit.mode === 'hover';
+    if (a.t < AIM_T && (!held[a.side] || (hover && held[1] && held[-1]))) {
+      if (!hover && !held[a.side] && alive(a.i)) launchMissile(a.i, a.side); // cruise short press = missile
+      aims.splice(j, 1); continue;
+    }
     a.t += dt;
     if (was < AIM_T && a.t >= AIM_T && alive(a.i)) { // fire from the pointing hand: short cyan beam, instant hit
       const from = shoulder(a.side).addScaledVector(enemies[a.i].clone().sub(shoulder(a.side)).normalize(), 0.65);
@@ -291,7 +298,7 @@ function updateMissiles(dt: number) {
     if (b.age > life) { scene.remove(b.l); b.l.geometry.dispose(); beams.splice(j, 1); }
   }
   // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
-  if (held[1] && held[-1]) chestT += dt; else chestT = 0, chestFired = false;
+  if (held[1] && held[-1] && suit.mode === 'hover') chestT += dt; else chestT = 0, chestFired = false; // hover only
   if (chestT >= CHEST_T && !chestFired) { chestFired = true; fireChest(); }
   chestGlow.visible = chestT > 0 && !chestFired;
   chestGlow.position.copy(CHEST).applyQuaternion(suit.q).add(suit.pos);
