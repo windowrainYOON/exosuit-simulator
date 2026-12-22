@@ -198,11 +198,11 @@ describe('cruise', () => {
     const s = cruising();
     let inverted = false;
     for (let i = 0; i < 60; i++) {
-      s.step({ ...ZERO_INPUT, ...TUCK, ly: -1, ry: 1 });
+      s.step({ ...ZERO_INPUT, ly: -1, ry: 1 }); // arms not spread: full roll rate (spread = heavier stick)
       if (new Vector3(0, 0, -1).applyQuaternion(s.q).y < 0) inverted = true;
     }
     expect(inverted).toBe(true);
-    run(s, TUCK, 1.5);
+    run(s, ZERO_INPUT, 1.5);
     expect(Math.abs(roll(s))).toBeLessThan(0.1);
   });
 
@@ -319,6 +319,15 @@ describe('feel fixes', () => {
     const b = run(cruiseAt(60), { ly: -1, ry: 1 }, 0.5); // same roll without the jink
     cfg.jinkAccel = old;
     expect(b.pos.x - a.pos.x).toBeGreaterThan(1.5); // jink pushed it further right (-X)
+  });
+  it('arms spread to accelerate: uneven thumbs roll much less than the same bank input cruising', () => {
+    const bankAfter = (inp: Partial<Input>) => {
+      const s = run(cruiseAt(60), inp, 0.5), b = new Vector3(0, 0, -1).applyQuaternion(s.q);
+      return Math.acos(Math.min(1, b.y)); // body tilt from belly-down level
+    };
+    const accel = bankAfter({ lx: -1, rx: 0.6 }); // throttle 0.6, sum x -0.4
+    const cruise = bankAfter({ lx: -0.4, rx: 0 }); // same sum x, no throttle
+    expect(accel).toBeLessThan(cruise * 0.7);
   });
   it('thumb mismatch while pulling does not roll', () => {
     const s = cruiseAt(70); s.pos.y = 300;

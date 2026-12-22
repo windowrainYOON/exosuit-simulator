@@ -139,6 +139,7 @@ export class Suit {
 
     const hover = this.mode === 'hover';
     const boost = agility(inp, hover ? cfg.hoverAgility : cfg.agility);
+    let heavy = 1; // cruise: < 1 while the arms are spread to accelerate (duller roll)
     const force = new Vector3(0, -m * g, 0);
     let target: Quaternion;
 
@@ -200,13 +201,15 @@ export class Suit {
       if (this.gcas) this.pitchLatch = true;
       const prevBank = this.gcas ? 0 : this.bank;
       // Bank: trim curve, so a big stick throw rolls much harder than a small one.
-      this.bank = shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG;
+      // Accelerating (arms spread out): heavier stick, so uneven thumbs do not throw a big roll.
+      heavy = 1 - cfg.throttleHeavy * Math.max(armThrottle(xL, xR), 0);
+      this.bank = shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy;
       // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
       const p = this.pitchLatch ? 0 : -sy;
       const diff = (yR - yL) / 2, dz = cfg.rollDeadzone;
-      const rollThrow = Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0; // + = right
+      const rollThrow = (Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0) * heavy; // + = right
       if (rollThrow) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
       const side = vd.clone().cross(Y);
@@ -280,7 +283,7 @@ export class Suit {
     if (e.w < 0) e.set(-e.x, -e.y, -e.z, -e.w);
     const s = Math.sqrt(Math.max(0, 1 - e.w * e.w));
     const err = s < 1e-6 ? new Vector3() : new Vector3(e.x, e.y, e.z).multiplyScalar((2 * Math.acos(clamp(e.w, -1, 1))) / s);
-    const wn = (hover ? cfg.hoverWn : cfg.attWn) * boost;
+    const wn = (hover ? cfg.hoverWn : cfg.attWn) * (1 + (boost - 1) * heavy) * (0.5 + 0.5 * heavy);
     // Implicit PD step: stays stable at high wn*dt (explicit Euler blew up near wn = 30).
     this.w.addScaledVector(err, wn * wn * dt).divideScalar(1 + 2 * wn * dt + wn * wn * dt * dt);
     const wl = this.w.length();
