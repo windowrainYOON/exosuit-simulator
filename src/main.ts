@@ -209,8 +209,11 @@ function feel(now: number, ratio: number, speed: number) {
 const Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 const hud = document.getElementById('hud')!;
-const adi = document.getElementById('adi') as HTMLCanvasElement, adiCtx = adi.getContext('2d')!;
-adi.width = adi.height = 120 * Math.min(devicePixelRatio, 2);
+const hudc = document.getElementById('hudc') as HTMLCanvasElement, hctx = hudc.getContext('2d')!;
+const hudDpr = Math.min(devicePixelRatio, 2);
+const sizeHud = () => { hudc.width = innerWidth * hudDpr; hudc.height = innerHeight * hudDpr; };
+sizeHud();
+addEventListener('resize', sizeHud);
 
 /** Pilot frame: hover = facing +Z with head up; cruise = head first (+Y) with the back (-Z) up. */
 function attitude() {
@@ -226,32 +229,74 @@ function attitude() {
   };
 }
 
-// Artificial horizon: sky/ground disk turned by -roll and shifted by pitch, fixed suit marker.
-function drawAdi(pitch: number, roll: number) {
-  const c = adiCtx, W = adi.width, r = W / 2, k = r / 35; // px per degree: about +-35 deg visible
-  c.setTransform(1, 0, 0, 1, 0, 0);
-  c.clearRect(0, 0, W, W);
+// Line-art HUD (fighter style, see docs/): open center, thin strokes only, no fills.
+// Horizon + pitch ladder turn with roll; speed left, altitude right, heading tape and bank arc low.
+function drawHud(pitch: number, roll: number, hdg: number, left: string[], right: string[]) {
+  const c = hctx, W = innerWidth, H = innerHeight;
+  c.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
+  c.clearRect(0, 0, W, H);
+  const fs = Math.max(12, Math.round(H / 32)), k = H / 80; // px per degree of pitch
+  c.strokeStyle = c.fillStyle = 'rgba(120,255,160,0.9)';
+  c.lineWidth = 1.5;
+  c.font = `${fs}px ui-monospace, Menlo, monospace`;
+  c.textBaseline = 'middle';
+  const cx = W / 2, cy = H * 0.45;
+  const line = (x1: number, y1: number, x2: number, y2: number) => { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
+
+  // Pitch ladder, clipped to a band so the sides stay clear.
   c.save();
-  c.beginPath(); c.arc(r, r, r - 1, 0, 2 * Math.PI); c.clip();
-  c.translate(r, r); c.rotate(-roll); c.translate(0, (pitch * 57.3) * k);
-  c.fillStyle = 'rgba(70,140,210,0.55)'; c.fillRect(-2 * W, -4 * W, 4 * W, 4 * W);
-  c.fillStyle = 'rgba(120,85,50,0.55)'; c.fillRect(-2 * W, 0, 4 * W, 4 * W);
-  c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = W / 60;
-  c.beginPath(); c.moveTo(-2 * W, 0); c.lineTo(2 * W, 0); c.stroke();
-  c.lineWidth = W / 120;
-  c.fillStyle = 'rgba(255,255,255,0.9)'; c.font = `${W / 12}px ui-monospace, monospace`; c.textBaseline = 'middle';
-  for (let d = -90; d <= 90; d += 10) if (d) {
-    const y = -d * k, w = d % 30 ? r * 0.2 : r * 0.4;
-    c.beginPath(); c.moveTo(-w, y); c.lineTo(w, y); c.stroke();
-    if (!(d % 30)) c.fillText(String(d), w + 4, y);
+  c.beginPath(); c.rect(cx - W * 0.22, cy - H * 0.3, W * 0.44, H * 0.6); c.clip();
+  c.translate(cx, cy); c.rotate(-roll); c.translate(0, pitch * 57.3 * k);
+  const gap = W * 0.05;
+  line(-W * 0.2, 0, -gap, 0); line(gap, 0, W * 0.2, 0); // horizon with an open center
+  c.textAlign = 'left';
+  for (let d = -80; d <= 80; d += 10) if (d) {
+    const y = -d * k, w = W * 0.07, tick = d > 0 ? fs * 0.5 : -fs * 0.5;
+    c.setLineDash(d < 0 ? [6, 5] : []); // below the horizon: dashed
+    line(-gap - w, y, -gap, y); line(gap, y, gap + w, y);
+    c.setLineDash([]);
+    line(-gap - w, y, -gap - w, y + tick); line(gap + w, y, gap + w, y + tick);
+    c.fillText(String(Math.abs(d)), gap + w + 4, y);
   }
   c.restore();
-  c.strokeStyle = 'rgba(255,210,60,1)'; c.lineWidth = W / 40; // fixed suit marker
-  c.beginPath(); c.moveTo(r * 0.45, r); c.lineTo(r * 0.85, r); c.moveTo(r * 1.15, r); c.lineTo(r * 1.55, r); c.stroke();
-  c.beginPath(); c.arc(r, r, W / 50, 0, 2 * Math.PI); c.stroke();
-  c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = W / 80;
-  c.beginPath(); c.arc(r, r, r - 1, 0, 2 * Math.PI); c.stroke();
+
+  // Fixed suit marker at the center: small circle with wings.
+  c.beginPath(); c.arc(cx, cy, fs * 0.35, 0, 2 * Math.PI); c.stroke();
+  line(cx - fs * 1.6, cy, cx - fs * 0.35, cy); line(cx + fs * 0.35, cy, cx + fs * 1.6, cy); line(cx, cy - fs * 0.35, cx, cy - fs);
+
+  // Speed (left) and altitude (right) boxes, extra readouts under them.
+  const box = (x: number, txt: string, alignRight: boolean) => {
+    const tw = c.measureText(txt).width + fs, bh = fs * 1.6, bx = alignRight ? x - tw : x;
+    c.strokeRect(bx, cy - bh / 2, tw, bh);
+    c.textAlign = 'center'; c.fillText(txt, bx + tw / 2, cy);
+  };
+  const lx = W * 0.1, rx = W * 0.9;
+  box(lx, left[0], false); box(rx, right[0], true);
+  c.textAlign = 'left'; left.slice(1).forEach((t, i) => c.fillText(t, lx, cy + fs * (2 + i * 1.3)));
+  c.textAlign = 'right'; right.slice(1).forEach((t, i) => c.fillText(t, rx, cy + fs * (2 + i * 1.3)));
+
+  // Heading tape: ticks every 10 deg over +-40, current heading boxed.
+  const ty = H - fs * 4.2, px = W * 0.12 / 40;
+  c.textAlign = 'center';
+  for (let d = Math.ceil((hdg - 40) / 10) * 10; d <= hdg + 40; d += 10) {
+    const x = cx + (d - hdg) * px * 1.5;
+    line(x, ty - fs * 1.4, x, ty - fs * 0.8);
+    if (Math.abs(d - hdg) > 6) c.fillText(String(((d % 360) + 360) % 360 / 10 | 0).padStart(2, '0'), x, ty);
+  }
+  const hb = String(Math.round(hdg) % 360).padStart(3, '0');
+  c.strokeRect(cx - fs * 1.4, ty - fs * 0.75, fs * 2.8, fs * 1.5); c.fillText(hb, cx, ty);
+
+  // Bank arc under the tape (smile shape, ticks hang outward), pointer moves with the roll.
+  const ar = fs * 4, ccy = ty + fs * 2.2 - ar; // circle center above the arc
+  const at = (a: number, r: number) => [cx + Math.cos(a) * r, ccy + Math.sin(a) * r] as const;
+  for (const b of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+    const a = Math.PI / 2 + (b * Math.PI) / 180, l = b % 30 ? fs * 0.4 : fs * 0.7;
+    line(...at(a, ar), ...at(a, ar + l));
+  }
+  const ra = Math.PI / 2 - THREE.MathUtils.clamp(roll, -Math.PI / 3, Math.PI / 3), d = 0.12; // pinned at the scale end past 60 deg
+  c.beginPath(); c.moveTo(...at(ra, ar - fs * 0.15)); c.lineTo(...at(ra - d, ar - fs * 0.9)); c.lineTo(...at(ra + d, ar - fs * 0.9)); c.closePath(); c.stroke();
 }
+
 let last = performance.now(), hudT = 0, frames = 0, fps = 0;
 
 function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3, scale: number) {
@@ -282,9 +327,14 @@ function frame(now: number) {
 
   // Arms point along their exhaust (body frame); flames scale with thrust.
   const inv = suit.q.clone().invert();
+  // Arms move less than the sticks: small inputs barely twitch (power curve), hard maneuvers (camera
+  // drama `man`) swing them wide. Cruise arms pulled inward stop at attention instead of crossing the torso.
+  const armGain = 0.35 + 0.65 * man, armCurve = (v: number) => Math.sign(v) * Math.abs(v) ** 1.5 * armGain;
   [suit.JL, suit.JR].forEach((J, i) => {
     const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
-    const dir = jb.clone().multiplyScalar(2.5).add(DOWN).normalize();
+    const pose = jb.clone().setX(armCurve(jb.x)).setZ(armCurve(jb.z));
+    if (suit.mode === 'cruise') pose.x = i === 0 ? Math.max(pose.x, 0) : Math.min(pose.x, 0); // left arm sits at +X
+    const dir = pose.multiplyScalar(2.5).add(DOWN).normalize();
     arms[i].pivot.quaternion.setFromUnitVectors(DOWN, dir);
     arms[i].f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
   });
@@ -350,7 +400,9 @@ function frame(now: number) {
     setArrow(dbg.vel, suit.pos, suit.vel, 0.2);
   }
 
-  drawAdi(att.pitch, att.roll);
+  drawHud(att.pitch, att.roll, att.hdg,
+    [(speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
+    [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`]);
   feel(now, ratio, speed);
   renderer.render(scene, camera);
 
@@ -361,10 +413,10 @@ function frame(now: number) {
     hudT = now;
     const tilt = Math.round(Math.acos(Math.min(1, suit.up().y)) * 57.3);
     const ang = cruise
-      ? `BANK ${Math.round(att.roll * 57.3)}° | PITCH ${Math.round(att.pitch * 57.3)}° | HDG ${Math.round(att.hdg)}`
-      : `TILT ${tilt}° | HDG ${Math.round(att.hdg)}`;
+      ? `BANK ${Math.round(att.roll * 57.3)}° PITCH ${Math.round(att.pitch * 57.3)}°`
+      : `TILT ${tilt}°`;
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${fpv ? ' FPV' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | ${ang} | T ${ratio.toFixed(2)}g | G ${suit.gLoad.toFixed(1)} | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);

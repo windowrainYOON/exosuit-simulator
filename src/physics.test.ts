@@ -109,7 +109,7 @@ describe('hover assists', () => {
 });
 
 describe('cruise', () => {
-  const TUCK = { lx: 1, rx: -1 }; // arms in = accelerate
+  const TUCK = { lx: -1, rx: 1 }; // arms spread out = accelerate
   const cruising = () => {
     const s = new Suit();
     s.pos.y = 200;
@@ -161,18 +161,18 @@ describe('cruise', () => {
   });
 
   it('arm throttle: opposite x only; one-hand x is pure roll', () => {
-    expect(armThrottle(1, -1)).toBe(1);
-    expect(armThrottle(-0.5, 0.8)).toBe(-0.5);
+    expect(armThrottle(-1, 1)).toBe(1); // out = accelerate
+    expect(armThrottle(0.5, -0.8)).toBe(-0.5); // in = brake
     expect(armThrottle(0, 1)).toBe(0);
     expect(armThrottle(0.5, 0.5)).toBe(0);
   });
 
-  it('released arms slow to idle cruise (~25 m/s); spread brakes harder', () => {
+  it('released arms slow to idle cruise (~25 m/s); arms in brake harder', () => {
     const rel = run(cruising(), {}, 20);
     expect(rel.mode).toBe('cruise');
     expect(rel.vel.length()).toBeGreaterThan(18);
     expect(rel.vel.length()).toBeLessThan(32);
-    const spread = run(cruising(), { lx: -1, rx: 1 }, 3);
+    const spread = run(cruising(), { lx: 1, rx: -1 }, 3);
     expect(spread.vel.length()).toBeLessThan(run(cruising(), {}, 3).vel.length());
   });
 
@@ -219,7 +219,7 @@ describe('cruise', () => {
   });
 
   it('full roll reaches 70 deg bank within 0.5 s', () => {
-    const s = run(cruising(), { ...TUCK, rx: 1 }, 0.5);
+    const s = run(cruising(), { lx: 1, rx: 1 }, 0.5);
     const back = new Vector3(0, 0, -1).applyQuaternion(s.q); // lift axis tilts toward the turn
     expect(Math.acos(back.y) * 180 / Math.PI).toBeGreaterThan(70);
   });
@@ -285,7 +285,7 @@ describe('feel fixes', () => {
     expect(run(cruiseAt(20), { rx: 1, ly: -1, ry: -1 }, 2).vel.length()).toBeLessThan(26);
   });
   it('emergency stop and airbrake stay under the decel cap', () => {
-    for (const [s, inp] of [[cruiseAt(90), { ly: 1, ry: 1 }], [cruiseAt(90), { lx: -1, rx: 1 }]] as const) {
+    for (const [s, inp] of [[cruiseAt(90), { ly: 1, ry: 1 }], [cruiseAt(90), { lx: 1, rx: -1 }]] as const) {
       let v0 = s.vel.length(), peak = 0;
       const brake = 'ly' in inp; // emergency stop is a snap: one frame up, then released
       for (let i = 0; i < 120; i++) { s.step(brake && i > 0 ? ZERO_INPUT : { ...ZERO_INPUT, ...inp }); const v = s.vel.length(); peak = Math.max(peak, (v0 - v) / DT); v0 = v; }

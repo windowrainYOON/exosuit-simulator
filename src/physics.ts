@@ -31,9 +31,9 @@ export function agility(inp: Input, max = cfg.agility): number {
   return 1 + (max - 1) * clamp((a - cfg.trim) / (1 - cfg.trim), 0, 1);
 }
 
-/** Arm tuck (+) / spread (-): only when the sticks point in opposite x directions. */
+/** Arms spread out (+, accelerate) / pulled in (-, brake): only when the sticks point in opposite x directions. */
 export function armThrottle(xL: number, xR: number): number {
-  return xL * xR < 0 ? Math.sign(xL) * Math.min(Math.abs(xL), Math.abs(xR)) : 0;
+  return xL * xR < 0 ? Math.sign(xR) * Math.min(Math.abs(xL), Math.abs(xR)) : 0;
 }
 
 export class Suit {
@@ -182,7 +182,7 @@ export class Suit {
       back.addScaledVector(vd, -back.dot(vd));
       if (back.lengthSq() > 1e-6) back.normalize();
       force.addScaledVector(back, m * aLift);
-      // Arms tucked = accelerate, released = idle (slows to ~25 m/s), spread = airbrake.
+      // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
       this.throttle = armThrottle(xL, xR);
       this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(this.throttle, 0));
       const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-this.throttle, 0));
