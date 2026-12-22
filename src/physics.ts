@@ -53,6 +53,8 @@ export class Suit {
   rollAcc = 0; // cruise roll from differential y, integrated while held
   gLoad = 1; // felt load factor (non-gravity force / mg)
   hardLanded = false; // true for the step a hard landing happens
+  softLanded = false; // true for the step a gentle touchdown happens
+  onGround = false;
   braked = false; // true for the step an emergency stop happens
   throttle = 0; // cruise arm throttle, -1..1
   pitchLatch = false; // cruise pitch ignored until sticks return to neutral
@@ -81,6 +83,7 @@ export class Suit {
   step(inp: Input, dt = DT) {
     const m = cfg.mass, g = cfg.g;
     this.hardLanded = false;
+    this.softLanded = false;
     this.braked = false;
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
@@ -217,6 +220,9 @@ export class Suit {
 
     // Ground: feet may not go below y = 0. Landing zeroes velocity.
     const feetY = this.pos.y - cfg.comHeight * this.up().y;
+    const wasGround = this.onGround;
+    this.onGround = feetY < 0.01;
+    if (this.onGround && !wasGround && this.vel.y < -0.3 && this.vel.y >= -cfg.hardLandSpeed) this.softLanded = true;
     if (feetY < 0) {
       this.pos.y -= feetY;
       if (this.vel.y < -cfg.hardLandSpeed) { this.stun = cfg.hardLandTime; this.hardLanded = true; }

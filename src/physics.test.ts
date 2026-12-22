@@ -317,6 +317,19 @@ describe('feel fixes', () => {
   });
 });
 
+describe('landing events', () => {
+  it('slow touchdown flags a soft landing once, fast one a hard landing', () => {
+    const s = new Suit(); s.pos.y = 1.6; s.vel.y = -2;
+    let soft = 0, hard = 0;
+    for (let i = 0; i < 120; i++) { s.step({ ...ZERO_INPUT, lt: 0.6 }); soft += +s.softLanded; hard += +s.hardLanded; }
+    expect([soft, hard]).toEqual([1, 0]);
+    const f = new Suit(); f.pos.y = 1.6; f.vel.y = -8;
+    soft = hard = 0;
+    for (let i = 0; i < 30; i++) { f.step(ZERO_INPUT); soft += +f.softLanded; hard += +f.hardLanded; }
+    expect([soft, hard]).toEqual([0, 1]);
+  });
+});
+
 describe('robustness', () => {
   it('hard landing freezes input', () => {
     const s = new Suit();

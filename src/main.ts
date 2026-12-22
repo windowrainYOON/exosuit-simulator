@@ -121,6 +121,7 @@ scene.add(dbgGroup);
 // --- State & tools ---
 const suit = new Suit();
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
+let hardPose = 0, softDip = 0, climbS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let lastMode = suit.mode;
@@ -342,7 +343,8 @@ function frame(now: number) {
     for (let n = 0; acc >= DT && n < 8; n++) {
       suit.step(inp);
       acc -= DT;
-      if (suit.hardLanded) landShake = 0.4;
+      if (suit.hardLanded) landShake = 0.4, hardPose = 1.3;
+      if (suit.softLanded) softDip = 0.45;
       if (suit.braked) brakeFlash = 1;
     }
   }
@@ -362,7 +364,10 @@ function frame(now: number) {
     const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
     const pose = jb.clone().setX(armCurve(jb.x)).setZ(armCurve(jb.z));
     if (suit.mode === 'cruise') pose.x = i === 0 ? Math.max(pose.x, 0) : Math.min(pose.x, 0); // left arm sits at +X
-    const dir = pose.multiplyScalar(2.5).add(DOWN).normalize();
+    let dir = pose.multiplyScalar(2.5).add(DOWN).normalize();
+    // Hard landing: right hand plants on the ground ahead, left arm swings back for balance.
+    if (hardPose > 0) dir = (i === 1 ? new THREE.Vector3(-0.35, -1, 0.7) : new THREE.Vector3(0.7, -0.5, -0.6)).normalize();
+    else if (softDip > 0) dir.x += i === 0 ? 0.25 : -0.25, dir.normalize(); // arms open a little to balance
     const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25)).normalize(); // relaxed elbow bends slightly forward
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, armW], [a.fore, a.fv, foreT, armW * 0.6]] as const) {
@@ -377,14 +382,20 @@ function frame(now: number) {
   // Legs: knees a little bent in hover, straight in cruise, crouch on a hard landing,
   // and they lag behind body rotation (swing opposite to the angular velocity).
   const wb = suit.w.clone().applyQuaternion(inv), hoverPose = suit.mode === 'hover';
-  const kneeT = landShake > 0 ? 1.1 : hoverPose ? 0.3 : 0.05;
+  hardPose = Math.max(0, hardPose - real);
+  softDip = Math.max(0, softDip - real);
+  const kneeT = softDip > 0 ? 0.3 + 1.2 * Math.sin((Math.PI * softDip) / 0.45) : hoverPose ? 0.3 : 0.05; // soft: quick knee dip
   const legT = [-kneeT / 2 + THREE.MathUtils.clamp(-wb.x * 0.12, -0.5, 0.5), THREE.MathUtils.clamp(-wb.z * 0.12, -0.4, 0.4), kneeT];
-  for (const l of legs) {
-    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], legT[j], 9, h);
+  for (const [li, l] of legs.entries()) {
+    // Hard landing: kneel on the left knee (thigh down, shin back), right foot planted forward.
+    const t = hardPose > 0 ? (li === 0 ? [0.05, 0, 1.6] : [-1.35, 0, 1.4]) : legT;
+    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 ? 14 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
     l.f.scale.set(1, 0.3 + Math.min(ratio, 4) * 0.4, 1);
   }
+  // On the ground, bent knees lower the body so the feet stay planted (visual only).
+  if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1);
 
   // Trail from the feet.
   trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);
@@ -405,14 +416,19 @@ function frame(now: number) {
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
-  const fwd = back.clone().negate(), rightV = new THREE.Vector3().crossVectors(fwd, Y).normalize();
+  const rightV = new THREE.Vector3(-Math.cos(suit.heading), 0, Math.sin(suit.heading)); // from heading: stays valid in steep climbs
   const turnRate = Math.atan2(Math.sin(suit.heading - lastHeading), Math.cos(suit.heading - lastHeading)) / Math.max(real, 1e-3);
   lastHeading = suit.heading;
   const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
   // Hover: tight behind the suit, about 3 m at rest out to 7 m at speed (clamped 2-7 m). Cruise: 7 m scaled by the dolly zoom.
   const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((3 + 4 * Math.min(speed / 20, 1)) * dolly, 2, 7);
-  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.5 + dist * 0.18, 0));
+  // Steep cruise climb: instead of trailing under the feet, sit low and off to the side like a wingman.
+  const climbWant = cruise ? THREE.MathUtils.clamp((suit.vel.y / Math.max(speed, 1) - 0.25) / 0.45, 0, 1) : 0;
+  if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
+  const wing = new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
+  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.5 + dist * 0.18, 0))
+    .lerp(wing.multiplyScalar(dist), climbS);
   const k = 40;
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);
