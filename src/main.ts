@@ -125,7 +125,7 @@ const suit = new Suit();
 suit.obstacles = buildings;
 
 // Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
-// for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the nearest lock (repulsor under
+// for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the lock closest to the aim (repulsor under
 // 300 m, homing missile beyond). A hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
 const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
@@ -141,6 +141,7 @@ const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assi
 scene.add(points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
 const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
+let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
 const lockMax = () => (suit.mode === 'cruise' ? 1000 : 300); // m: longer reach at speed
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
@@ -188,10 +189,10 @@ function kill(i: number) {
   respawnAt[i] = performance.now() + 5000; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
-/** One shot per click at the nearest lock no missile is already chasing. side: +1 = left (LT), -1 = right (RT). */
+/** One shot per click at the lock closest to the aim point that no missile is already chasing. side: +1 = left (LT), -1 = right (RT). */
 function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
-  const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => enemies[a].distanceTo(suit.pos) - enemies[b].distanceTo(suit.pos))[0];
+  const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
   if (i === undefined) return;
   // Hand / shoulder on that side: body +X is the left.
   const hand = new THREE.Vector3(0.35 * side, -0.3, 0.2).applyQuaternion(suit.q).add(suit.pos);
@@ -508,6 +509,7 @@ function drawTargets() {
     const seen = on && clearLine(camera.position, e); // behind a building (or the ground) = not seen
     return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
   });
+  aimDist = scr.map((s) => (s.on ? s.aim : 1e9));
   const dt = paused ? 0 : realDt;
   // A lock holds until the hostile is out of sight (off screen or hidden) for more than a second.
   for (const i of locked) {
