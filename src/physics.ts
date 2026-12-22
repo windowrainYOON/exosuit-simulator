@@ -13,6 +13,7 @@ export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 };
 const DEG = Math.PI / 180;
 const Y = new Vector3(0, 1, 0);
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** Stick deflection -> tilt degrees (signed). Log curve inside trim, steep outside. */
 export function shape(a: number, i = cfg.innerMaxDeg, o = cfg.outerMaxDeg): number {
@@ -49,6 +50,8 @@ export class Suit {
   Ffeet = new Vector3();
   thrust = 0;
   bank = 0; // cruise bank, rad, + = right
+  rollAcc = 0; // cruise roll from differential y, integrated while held
+  gLoad = 1; // felt load factor (non-gravity force / mg)
   hardLanded = false; // true for the step a hard landing happens
   braked = false; // true for the step an emergency stop happens
   throttle = 0; // cruise arm throttle, -1..1
@@ -70,6 +73,7 @@ export class Suit {
     this.throttle = 0;
     this.pitchLatch = false;
     this.vsCmd = 0;
+    this.rollAcc = 0;
   }
 
   up() { return Y.clone().applyQuaternion(this.q); }
@@ -137,6 +141,7 @@ export class Suit {
       this.thrust = clamp((m * (g + ay)) / Math.max(u.y, cfg.minCos), 0, 6 * m * g);
       force.addScaledVector(this.vel, -cfg.dragHover * m * this.vel.length());
       this.bank = 0;
+      this.rollAcc = 0;
       this.throttle = 0;
     } else {
       this.vsCmd = 0;
@@ -146,7 +151,12 @@ export class Suit {
       const gamma = Math.asin(clamp(vd.y, -1, 1));
       this.heading = Math.atan2(vd.x, vd.z);
       // Bank: trim curve, so a big stick throw rolls much harder than a small one.
-      this.bank = shape(clamp(-sx + (yR - yL) / 2, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG;
+      this.bank = shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG;
+      // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
+      // Sticks back to neutral: target snaps to level and the SAS rolls back.
+      const diff = (yR - yL) / 2;
+      this.rollAcc = Math.abs(diff) > 0.05 ? wrapPi(this.rollAcc + cfg.rollRateMax * boost * shape(diff, 0.25, 1) * dt) : 0;
+      this.bank = wrapPi(this.bank + this.rollAcc);
       target = new Quaternion().setFromAxisAngle(Y, this.heading)
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 - gamma))
         .multiply(new Quaternion().setFromAxisAngle(Y, this.bank)); // + about local Y = right wing down
@@ -160,7 +170,7 @@ export class Suit {
       let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
       if ((pull > 0 && gamma > maxGamma) || (pull < 0 && gamma < -maxGamma)) pull = 0;
       const hold = p === 0 ? cfg.climbGain * V * -gamma : 0;
-      const aLift = clamp((g * Math.cos(gamma)) / Math.max(Math.cos(this.bank), 0.3) + pull * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
+      const aLift = clamp((g * Math.cos(gamma) * Math.cos(this.bank)) / Math.max(Math.cos(this.bank) ** 2, 0.3) + pull * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
         * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
       const back = new Vector3(0, 0, -1).applyQuaternion(this.q);
       force.addScaledVector(back, m * aLift);
@@ -176,6 +186,7 @@ export class Suit {
 
     this.Ffeet.copy(u).multiplyScalar(this.thrust);
     force.add(this.Ffeet);
+    this.gLoad = force.clone().addScaledVector(Y, m * g).length() / (m * g);
     this.JL.copy(this.FL).negate();
     this.JR.copy(this.FR).negate();
 
@@ -185,7 +196,8 @@ export class Suit {
     const s = Math.sqrt(Math.max(0, 1 - e.w * e.w));
     const err = s < 1e-6 ? new Vector3() : new Vector3(e.x, e.y, e.z).multiplyScalar((2 * Math.acos(clamp(e.w, -1, 1))) / s);
     const wn = cfg.attWn * boost;
-    this.w.addScaledVector(err, wn * wn * dt).addScaledVector(this.w, -2 * wn * dt);
+    // Implicit PD step: stays stable at high wn*dt (explicit Euler blew up near wn = 30).
+    this.w.addScaledVector(err, wn * wn * dt).divideScalar(1 + 2 * wn * dt + wn * wn * dt * dt);
     const wl = this.w.length();
     if (wl > 1e-9) this.q.premultiply(new Quaternion().setFromAxisAngle(this.w.clone().divideScalar(wl), wl * dt)).normalize();
 

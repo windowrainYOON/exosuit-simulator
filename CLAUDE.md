@@ -12,8 +12,8 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 - Left down + right up: yaw right (heading decreases).
 - `F_x = +k_x(xL + xR)`, `F_z = -k_z(yL + yR)`, yaw rate `∝ (yL - yR)`.
 - Hover uses an attitude command (PD/SAS on quaternion error), target tilt clamped to ±82°. Cruise (auto when > 15 m/s and > 60° lean, exit < 8 m/s or emergency stop) flies bank-to-turn.
-- Cruise controls (body moves opposite to input): both hands down = pull (body-axis g command, up to +7g; roll + pull = tight turn), up = push (to -3g); released = level flight hold; wings-level pull stops at ±60° flight path; pitch latched at entry until sticks return to neutral. Bank uses the trim curve up to 90°. Both hands snapped up fast = emergency stop to hover. Opposite x (`armThrottle`): arms tucked in = accelerate, spread out = airbrake, released = idle (~25 m/s). Sum x = roll, differential y = bank-to-turn.
-- Agility: past the trim boundary the SAS frequency and yaw rate scale up to `cfg.agility` (2.2).
+- Cruise controls (body moves opposite to input): both hands down = pull (body-axis g command, up to +9g; roll + pull = tight turn), up = push (to -3g); released = level flight hold; wings-level pull stops at ±60° flight path; pitch latched at entry until sticks return to neutral. Bank uses the trim curve up to 90°. Both hands snapped from neutral to ≥0.95 within 0.1 s = emergency stop to hover. Opposite x (`armThrottle`): arms tucked in = accelerate, spread out = airbrake, released = idle (~25 m/s). Sum x = bank angle. Differential y (left down, right up = right) = continuous roll, rate grows with throw; sticks back to neutral = roll back to level. Turn = roll + pull.
+- Agility: past the trim boundary the SAS frequency and yaw rate scale up to `cfg.agility` (2.6). PD is integrated implicitly so high gains stay stable.
 - Quaternion integration only, fixed timestep `DT = 1/60`.
 - Every sign rule above has a row in `src/physics.test.ts`. Change a sign only together with its test.
 

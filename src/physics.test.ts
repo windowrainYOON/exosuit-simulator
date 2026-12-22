@@ -140,6 +140,10 @@ describe('cruise', () => {
     expect(s.mode).toBe('hover');
   });
 
+  it('fast hard nose-down (0.9) does not stop; only near-full both hands do', () => {
+    expect(run(cruising(), { ...TUCK, ly: 0.9, ry: 0.9 }, 0.05).mode).toBe('cruise');
+  });
+
   it('one hand snapped up does not stop', () => {
     const s = run(cruising(), { ...TUCK, ry: 1 }, 0.05);
     expect(s.mode).toBe('cruise');
@@ -161,10 +165,35 @@ describe('cruise', () => {
     expect(spread.vel.length()).toBeLessThan(run(cruising(), {}, 3).vel.length());
   });
 
-  it('differential (left down, right up) banks right and turns right', () => {
-    const s = run(cruising(), { ...TUCK, ly: -0.5, ry: 0.5 }, 3);
-    expect(s.bank).toBeGreaterThan(0);
-    expect(s.vel.x).toBeLessThan(0);
+  const roll = (s: Suit) => { // + = right wing down
+    const fwd = s.vel.clone().normalize(), left = new Vector3().crossVectors(new Vector3(0, 1, 0), fwd).normalize();
+    const b = new Vector3(0, 0, -1).applyQuaternion(s.q);
+    return Math.atan2(-b.dot(left), b.y);
+  };
+
+  it('differential y (left down, right up) rolls right; bigger throw rolls faster', () => {
+    const small = run(cruising(), { ...TUCK, ly: -0.3, ry: 0.3 }, 0.3);
+    const big = run(cruising(), { ...TUCK, ly: -1, ry: 1 }, 0.3);
+    expect(roll(small)).toBeGreaterThan(0);
+    expect(roll(big)).toBeGreaterThan(roll(small) * 2);
+  });
+
+  it('held differential rolls past inverted; sticks back to neutral recovers level', () => {
+    const s = cruising();
+    let inverted = false;
+    for (let i = 0; i < 60; i++) {
+      s.step({ ...ZERO_INPUT, ...TUCK, ly: -1, ry: 1 });
+      if (new Vector3(0, 0, -1).applyQuaternion(s.q).y < 0) inverted = true;
+    }
+    expect(inverted).toBe(true);
+    run(s, TUCK, 1.5);
+    expect(Math.abs(roll(s))).toBeLessThan(0.1);
+  });
+
+  it('reports G load: ~1 in level cruise, higher in a pull', () => {
+    const s = run(cruising(), TUCK, 1);
+    expect(s.gLoad).toBeGreaterThan(0.5);
+    expect(run(s, { ...TUCK, ly: -1, ry: -1 }, 0.3).gLoad).toBeGreaterThan(5);
   });
 
   it('right stick right banks left and turns left', () => {

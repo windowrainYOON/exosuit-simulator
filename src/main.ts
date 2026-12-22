@@ -266,7 +266,12 @@ function frame(now: number) {
   const shake = Math.max(0, (speed - 40) / 50) * 0.05 + landShake * 0.5;
   camera.position.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0).multiplyScalar(shake));
   // Cruise: follow half of the bank so the horizon does not spin.
-  camera.up.copy(cruise ? new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q).lerp(Y, 0.5).normalize() : Y);
+  if (cruise) {
+    // Tilt the horizon up to 45 deg with the bank (sin keeps it continuous through full rolls).
+    const fwd = suit.vel.clone().normalize(), left = new THREE.Vector3().crossVectors(Y, fwd).normalize();
+    const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q), t = (Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y)));
+    camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
+  } else camera.up.copy(Y);
   camera.lookAt(suit.pos.clone().addScaledVector(back, -2));
   camera.fov = 60 + Math.min(speed, 90) * 0.12;
   camera.updateProjectionMatrix();
@@ -291,7 +296,7 @@ function frame(now: number) {
     hudT = now;
     const tilt = Math.round(Math.acos(Math.min(1, suit.up().y)) * 57.3);
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | TILT ${tilt}° | T ${ratio.toFixed(2)}g | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''} | ${(speed * 3.6).toFixed(0)} km/h | ALT ${suit.pos.y.toFixed(1)} | VS ${suit.vel.y.toFixed(1)} | TILT ${tilt}° | T ${ratio.toFixed(2)}g | G ${suit.gLoad.toFixed(1)} | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);

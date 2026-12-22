@@ -12,13 +12,13 @@ export const cfg = {
   backwardScale: 0.7, // backward tilt/thrust is 30% weaker
 
   // Attitude SAS (PD on quaternion error)
-  attWn: 9, // rad/s natural frequency, critically damped
-  agility: 2.2, // response multiplier at full stick (ramps from the trim boundary)
+  attWn: 11, // rad/s natural frequency, critically damped
+  agility: 2.6, // response multiplier at full stick (ramps from the trim boundary)
   yawRateMax: 2.5, // rad/s at full differential stick
 
   // Hover
   handAccel: 2, // m/s^2 per hand at full stick (reaction force)
-  vsRamp: 4, // m/s^2: held trigger keeps raising the climb/descent speed
+  vsRamp: 7, // m/s^2: held trigger keeps raising the climb/descent speed
   vsMax: 20, // m/s climb/descent cap
   vsGain: 3, // 1/s vertical speed loop while a trigger is held
   vsStopGain: 5, // 1/s on release: fast stop back to hover
@@ -33,21 +33,22 @@ export const cfg = {
   cruiseExitSpeed: 8,
 
   // Cruise
-  cruiseIdleAccel: 2, // m/s^2 feet thrust, arms released; settles ~25 m/s
-  cruiseMaxAccel: 23, // extra with arms fully tucked; top ~90 m/s
-  dragCruise: 0.0031, // 1/m; top speed ~90 m/s
-  airbrake: 3, // drag multiplier at full brake
+  cruiseIdleAccel: 2.9, // m/s^2 feet thrust, arms released; settles ~25 m/s
+  cruiseMaxAccel: 35, // extra with arms fully tucked; top ~90 m/s
+  dragCruise: 0.0046, // 1/m; top speed ~90 m/s
+  airbrake: 6, // drag multiplier at full brake
   maxBankDeg: 90, // bank at full stick (knife-edge for roll-pull turns)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
+  rollRateMax: 4.5, // rad/s continuous roll at full differential y
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
-  pullMaxG: 7, // extra g at full pull
+  pullMaxG: 9, // extra g at full pull
   pushMaxG: 3, // max negative g (hands up)
-  liftMaxG: 9, // total lift cap
+  liftMaxG: 12, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   climbGain: 2,
-  brakeStick: 0.85, // emergency stop: hands-up input above this...
-  brakeFrom: 0.3, // ...coming from below this...
-  brakeWindow: 0.15, // ...within this many seconds
+  brakeStick: 0.95, // emergency stop: both hands up past this...
+  brakeFrom: 0, // ...coming from neutral or below...
+  brakeWindow: 0.1, // ...within this many seconds
 
   // Landing
   hardLandSpeed: 3, // m/s vertical
