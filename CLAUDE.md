@@ -24,7 +24,7 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 - `src/config.ts`: all tunables (edited live by the G panel).
 - `src/physics.ts`: pure physics, three.js math only, no scene objects.
 - `src/input.ts`: gamepad / keyboard / touch; last active source wins.
-- `src/main.ts`: render, chase / first-person camera (C), HUD + attitude indicator, audio, haptics, test tools (R P T G V C H).
+- `src/main.ts`: render, chase camera (cruise wide-angle, dolly zoom on hard maneuvers, lead framing toward turns) / first-person (C), HUD + attitude indicator, audio, haptics, test tools (R P T G V C H).
 
 ## Commands
 - `npm run dev` (LAN, for phones), `npm test`, `npm run build`.

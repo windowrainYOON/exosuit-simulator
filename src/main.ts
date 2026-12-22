@@ -102,6 +102,7 @@ let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlas
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let lastMode = suit.mode;
+let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama state
 
 function resetAll() {
   suit.reset();
@@ -300,7 +301,20 @@ function frame(now: number) {
   // Hover follows heading, cruise follows velocity.
   const cruise = suit.mode === 'cruise';
   const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(suit.heading), 0, -Math.cos(suit.heading));
-  const want = back.clone().multiplyScalar(cruise ? 6 : 8).add(new THREE.Vector3(0, cruise ? 1.5 : 3, 0));
+  // Drama: cruise goes wide-angle for speed; hard maneuvers (high g, fast rotation) narrow the FOV
+  // and pull back (dolly zoom) to flatten depth; hover sits closer.
+  const manWant = THREE.MathUtils.clamp((suit.gLoad - 1.5) / 5 + suit.w.length() / 4, 0, 1);
+  if (!paused) man += (manWant - man) * Math.min(1, real * 4);
+  const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : 55 + Math.min(speed, 20) * 0.3;
+  fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
+  const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
+  // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
+  const fwd = back.clone().negate(), rightV = new THREE.Vector3().crossVectors(fwd, Y).normalize();
+  const turnRate = Math.atan2(Math.sin(suit.heading - lastHeading), Math.cos(suit.heading - lastHeading)) / Math.max(real, 1e-3);
+  lastHeading = suit.heading;
+  const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
+  if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
+  const want = back.clone().multiplyScalar((cruise ? 7 : 5) * dolly).add(new THREE.Vector3(0, (cruise ? 1.5 : 1.6) * dolly, 0));
   const k = 40;
   camVel.addScaledVector(want.sub(camOff), k * real).addScaledVector(camVel, -2 * Math.sqrt(k) * real);
   camOff.addScaledVector(camVel, real);
@@ -317,13 +331,13 @@ function frame(now: number) {
     const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q), t = (Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y)));
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  camera.lookAt(suit.pos.clone().addScaledVector(back, -2));
+  camera.lookAt(suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2)));
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
     camera.lookAt(camera.position.clone().add(att.nose));
   }
-  camera.fov = 60 + Math.min(speed, 90) * 0.12;
+  camera.fov = fovS;
   camera.updateProjectionMatrix();
 
   if (dbgGroup.visible) {
