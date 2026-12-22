@@ -126,7 +126,7 @@ suit.obstacles = buildings;
 
 // Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
 // for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the nearest lock (repulsor under
-// 200 m, homing missile beyond). A hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
+// 300 m, homing missile beyond). A hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
 const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
 const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
@@ -176,7 +176,7 @@ const puff = (() => { // soft round sprite so near puffs are not big squares
 })();
 scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
-const BEAM_RANGE = 200; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
+const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line; age: number }[] = [];
 // Repulsor shot: the arm rises to point at the target (AIM_T s), fires, holds a moment, then springs back.
 const AIM_T = 0.25, AIM_HOLD = 0.2, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
