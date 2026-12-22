@@ -168,6 +168,9 @@ lookEl.addEventListener('pointermove', (e) => {
   lookYaw -= (e.clientX - lookX) * 0.005;
   lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lookY) * 0.005, -1.2, 1.2);
   lookX = e.clientX; lookY = e.clientY;
+  // Past 45 deg the suit turns with the view (hover heading), so a long drag turns the character too.
+  const over = lookYaw - THREE.MathUtils.clamp(lookYaw, -0.8, 0.8);
+  if (over && suit.mode === 'hover') { suit.heading += over; lookYaw -= over; }
 });
 for (const t of ['pointerup', 'pointercancel']) lookEl.addEventListener(t, (e) => { if ((e as PointerEvent).pointerId === lookId) lookId = -1; });
 addEventListener('resize', () => {
@@ -440,8 +443,8 @@ function frame(now: number) {
   lastHeading = suit.heading;
   const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
-  // Hover: tight behind the suit, under 1 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
-  const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((0.9 + 6 * Math.min(speed / 20, 1)) * dolly, 0.8, 7);
+  // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
+  const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
   // Steep cruise climb: instead of trailing under the feet, sit low and off to the side like a wingman.
   const climbWant = cruise ? THREE.MathUtils.clamp((suit.vel.y / Math.max(speed, 1) - 0.25) / 0.45, 0, 1) : 0;
   if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
