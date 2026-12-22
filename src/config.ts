@@ -55,6 +55,10 @@ export const cfg = {
   liftMaxG: 8, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   vClimbStick: 0.85, // full pull past this loops (latched until the pull eases under 0.5)
+  cutStick: 0.8, // cruise: arms pulled in past this cut the thrust (free fall)
+  relightStick: 0.5, // free fall: arms spread out past this relight the thrust
+  fallVtArch: 55, // m/s terminal speed, belly-down arch
+  fallVtDive: 90, // m/s terminal speed, head-down dive
   vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
   rollDeadzone: 0.25, // differential y below this does not roll (thumb mismatch while pulling)
   gOnset: 20, // g/s: how fast the pull g can build

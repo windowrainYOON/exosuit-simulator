@@ -179,7 +179,7 @@ describe('cruise', () => {
     expect(rel.mode).toBe('cruise');
     expect(rel.vel.length()).toBeGreaterThan(18);
     expect(rel.vel.length()).toBeLessThan(32);
-    const spread = run(cruising(), { lx: 1, rx: -1 }, 3);
+    const spread = run(cruising(), { lx: 0.7, rx: -0.7 }, 3); // under cutStick: airbrake, not the thrust cut
     expect(spread.vel.length()).toBeLessThan(run(cruising(), {}, 3).vel.length());
   });
 
@@ -292,7 +292,7 @@ describe('feel fixes', () => {
     expect(run(cruiseAt(20), { rx: 1, ly: -1, ry: -1 }, 2).vel.length()).toBeLessThan(26);
   });
   it('emergency stop and airbrake stay under the decel cap', () => {
-    for (const [s, inp] of [[cruiseAt(90), { ly: 1, ry: 1 }], [cruiseAt(90), { lx: 1, rx: -1 }]] as const) {
+    for (const [s, inp] of [[cruiseAt(90), { ly: 1, ry: 1 }], [cruiseAt(90), { lx: 0.7, rx: -0.7 }]] as const) {
       let v0 = s.vel.length(), peak = 0;
       const brake = 'ly' in inp; // emergency stop is a snap: one frame up, then released
       for (let i = 0; i < 120; i++) { s.step(brake && i > 0 ? ZERO_INPUT : { ...ZERO_INPUT, ...inp }); const v = s.vel.length(); peak = Math.max(peak, (v0 - v) / DT); v0 = v; }
@@ -532,6 +532,44 @@ describe('ground (walking)', () => {
     expect(s.mode).toBe('hover');
     run(s, {}, 2);
     expect(s.pos.y).toBeGreaterThan(20);
+  });
+});
+
+describe('free fall (thrust cut)', () => {
+  const vclimb = () => {
+    const s = new Suit(); s.mode = 'cruise'; s.pos.y = 800; s.vel.set(0, 0, 50); s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    for (let i = 0; i < 300 && s.vel.y / s.vel.length() < Math.sin(75 * Math.PI / 180); i++) s.step({ ...ZERO_INPUT, ly: -1, ry: -1 });
+    run(s, ZERO_INPUT, 1.5);
+    return s;
+  };
+  it('vertical climb holds its speed hands-off; arms in slow it gradually', () => {
+    const s = vclimb();
+    expect(s.vClimb).toBe(true);
+    const v0 = s.vel.length();
+    run(s, ZERO_INPUT, 3);
+    expect(s.mode).toBe('cruise');
+    expect(s.vel.length()).toBeGreaterThan(v0 - 2);
+    run(s, { lx: 0.6, rx: -0.6 }, 1); // under cutStick
+    expect(s.mode).toBe('cruise');
+    expect(s.vel.length()).toBeLessThan(v0 - 2);
+  });
+  it('arms hard in cut the thrust: belly-down free fall at about g, stays off until the arms spread out', () => {
+    const s = vclimb();
+    run(s, { lx: 1, rx: -1 }, 0.1);
+    expect(s.mode).toBe('fall');
+    expect(s.thrust).toBe(0);
+    run(s, ZERO_INPUT, 9);
+    expect(s.mode).toBe('fall'); // through zero speed at the top: still falling, not hover
+    expect(s.vel.y).toBeLessThan(-30);
+    expect(Math.abs(new Vector3(0, 0, 1).applyQuaternion(s.q).y + 1)).toBeLessThan(0.15); // chest down (arch)
+    const vy = s.vel.y; run(s, ZERO_INPUT, 0.5);
+    expect((vy - s.vel.y) / 0.5).toBeGreaterThan(0.3 * cfg.g); // still accelerating
+    run(s, { lx: 1, rx: -1 }, 1.5); // pulled in again: head-down dive
+    expect(s.up().y).toBeLessThan(-0.8);
+    const b0 = s.bank; run(s, { ly: -1, ry: 1 }, 0.3); // differential roll still works
+    expect(Math.abs(s.bank - b0)).toBeGreaterThan(0.5);
+    run(s, { lx: -1, rx: 1 }, 0.1); // arms out: thrust back
+    expect(s.mode).toBe('cruise');
   });
 });
 

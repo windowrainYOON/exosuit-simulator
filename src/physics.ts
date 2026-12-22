@@ -42,7 +42,9 @@ export class Suit {
   q = new Quaternion();
   w = new Vector3(); // angular velocity, world frame
   heading = 0; // rad about +Y; forward = (sin, 0, cos)
-  mode: 'hover' | 'cruise' | 'flip' | 'ground' = 'hover'; // flip = scripted superhero-landing tumble; ground = walking
+  mode: 'hover' | 'cruise' | 'flip' | 'ground' | 'fall' = 'hover'; // flip = scripted superhero-landing tumble; ground = walking; fall = thrust cut
+  diveS = 0; // fall: 0 belly-down arch .. 1 head-down dive
+  fallLatch = false; // fall: the inward pull that cut the thrust is ignored until the sticks return to neutral
   stun = 0; // hard-landing freeze timer
   // Telemetry, world frame, newtons.
   JL = new Vector3(); JR = new Vector3();
@@ -151,7 +153,18 @@ export class Suit {
       if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
         this.mode = 'hover';
         if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
+      } else if (armThrottle(xL, xR) <= -cfg.cutStick) { // arms pulled hard in: thrust off, free fall
+        this.mode = 'fall';
+        this.fallLatch = true;
+        this.vClimb = this.looping = this.gcas = this.gcasFail = false;
+        this.climbT = this.rollAcc = this.inv = 0;
       }
+    } else if (this.mode === 'fall' && armThrottle(xL, xR) >= cfg.relightStick) { // arms spread out: thrust back
+      this.mode = this.vel.length() >= cfg.cruiseExitSpeed ? 'cruise' : 'hover';
+      this.pitchLatch = true;
+      this.ref.set(0, 0, 0);
+      this.rollAcc = 0;
+      this.vsCmd = 0;
     }
 
     const hover = this.mode === 'hover';
@@ -216,6 +229,23 @@ export class Suit {
       this.ref.set(0, 0, 0);
       this.inv = 0;
       this.gcas = this.gcasFail = false;
+    } else if (this.mode === 'fall') {
+      // Free fall: no thrust, no lift, only gravity and body drag (terminal speed by pose).
+      // Belly-down arch until the sticks are touched; arms pulled in = head-down dive. Rolls like cruise.
+      if (Math.max(Math.abs(xL), Math.abs(yL), Math.abs(xR), Math.abs(yR)) < 0.15) this.fallLatch = false;
+      const dive = !this.fallLatch && armThrottle(xL, xR) < -0.3 ? 1 : 0;
+      this.diveS += (dive - this.diveS) * Math.min(1, dt * 3);
+      const V = this.vel.length(), vt = cfg.fallVtArch + (cfg.fallVtDive - cfg.fallVtArch) * this.diveS;
+      force.addScaledVector(this.vel, (-m * g * V) / (vt * vt)); // drag = g at terminal speed
+      const diff = (yR - yL) / 2, dz = cfg.rollDeadzone;
+      const rollThrow = Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0;
+      this.rollAcc = rollThrow ? wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt) : 0;
+      this.bank = wrapPi((Math.abs(sx) >= 0.05 ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG : 0) + this.rollAcc);
+      target = new Quaternion().setFromAxisAngle(Y, this.heading)
+        .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + 0.45 * Math.PI * this.diveS))
+        .multiply(new Quaternion().setFromAxisAngle(Y, this.bank));
+      this.thrust = this.throttle = this.pullG = 0;
+      this.FL.set(0, 0, 0); this.FR.set(0, 0, 0);
     } else {
       this.vsCmd = 0;
       // Cruise: body along velocity, belly down, lift from the back, bank-to-turn.
@@ -228,7 +258,10 @@ export class Suit {
       // and only eased toward "world up, perpendicular to the path" away from vertical.
       const cosG = Math.cos(gamma);
       if (this.ref.lengthSq() < 0.5) this.ref.set(0, 0, -1).applyQuaternion(this.q); // entry: the body's back
-      this.ref.addScaledVector(vd, -this.ref.dot(vd)).normalize();
+      this.ref.addScaledVector(vd, -this.ref.dot(vd));
+      // Back along the path (thrust relit in a straight-down fall): use the heading as the back, like a pushed-over dive.
+      if (this.ref.lengthSq() < 1e-4) this.ref.set(Math.sin(this.heading), 0, Math.cos(this.heading)).addScaledVector(vd, -(Math.sin(this.heading) * vd.x + Math.cos(this.heading) * vd.z));
+      this.ref.normalize();
       const upP = Y.clone().addScaledVector(vd, -vd.y);
       if (cosG > 0.1) {
         upP.normalize();
@@ -319,7 +352,9 @@ export class Suit {
       // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
       this.throttle = armThrottle(xL, xR);
       this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(this.throttle, 0));
-      if (this.vClimb) this.thrust += m * g * Math.sin(gamma); // feet carry the weight: speed holds going straight up
+      // Vertical climb (and the second before it): the feet carry the weight and the drag, so the speed holds hands-off;
+      // arms in brake it slowly (airbrake), arms out still accelerate.
+      if (this.vClimb || this.climbT > 0) this.thrust += m * (g * Math.sin(gamma) + Math.min(cfg.dragCruise * V, (cfg.maxDecelG * g) / V) * V - cfg.cruiseIdleAccel);
       const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-this.throttle, 0));
       force.addScaledVector(this.vel, -m * Math.min(c * V, (cfg.maxDecelG * g) / V));
       // Arms follow the sticks (visual/telemetry only; thrust is carried by the feet term).
@@ -477,7 +512,7 @@ export class Suit {
       this.slam = false;
       if (this.vel.y < -cfg.hardLandSpeed) { this.stun = cfg.hardLandTime; this.hardLanded = true; }
       if (this.vel.y < 0) this.vel.y = 0;
-      if (this.hardLanded || this.mode === 'flip') { this.vel.set(0, 0, 0); this.mode = 'hover'; }
+      if (this.hardLanded || this.mode === 'flip' || this.mode === 'fall') { this.vel.set(0, 0, 0); this.mode = 'hover'; }
       else if (this.mode === 'cruise') { // grazing touch: skid on, slow down in hover
         this.vel.multiplyScalar(cfg.groundSkid);
         this.heading = Math.atan2(this.vel.x, this.vel.z);

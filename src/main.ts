@@ -736,6 +736,7 @@ function frame(now: number) {
     else if (suit.mode === 'flip') dir = new THREE.Vector3(i === 0 ? -0.2 : 0.2, -0.4, 1).normalize(); // tucked, hugging the knees
     else if (suit.slam) dir = new THREE.Vector3(i === 0 ? 0.9 : -0.9, 0.5, -0.3).normalize(); // arms flung up and out for the drop
     else if (suit.vClimb) dir.set(i === 0 ? 0.05 : -0.05, -1, 0).normalize(); // arms pressed to the sides, rocket straight up
+    else if (suit.mode === 'fall') dir.set(i === 0 ? 1 : -1, 0.6, -0.5).normalize().lerp(new THREE.Vector3(i === 0 ? 0.1 : -0.1, -1, -0.15).normalize(), suit.diveS).normalize(); // free fall: arms out in the arch, along the body in a dive
     // Chest beam: arms pulled back and a little out, chest pushed forward, to take the kick.
     if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
     const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop();
@@ -771,13 +772,14 @@ function frame(now: number) {
       : suit.mode === 'flip' ? [-1.5, 0, 2.1] // tuck
       : suit.slam ? [li === 0 ? 0.1 : -0.3, 0, 0.25] // feet first, ready to take the hit
       : suit.vClimb ? [0, 0, 0]
+      : suit.mode === 'fall' ? [0.3 * (1 - suit.diveS), (li === 0 ? 0.3 : -0.3) * (1 - suit.diveS), 1.1 * (1 - suit.diveS)] // arch: legs spread, knees bent; dive: straight
       : suit.mode === 'ground' && chestPose === 0 && brace < 0.05 ? [-walkAmp * Math.sin(walkPh + li * Math.PI), 0, 0.15 + walkAmp * (0.9 + 1.1 * runS) * Math.max(0, Math.sin(walkPh + li * Math.PI + Math.PI / 2))]
       : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.scale.set(1, suit.mode === 'ground' ? 0.01 : 0.3 + Math.min(ratio, 4) * 0.4, 1); // no feet flame while walking
+    l.f.scale.set(1, suit.mode === 'ground' || suit.mode === 'fall' ? 0.01 : 0.3 + Math.min(ratio, 4) * 0.4, 1); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1);
@@ -795,7 +797,7 @@ function frame(now: number) {
   const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
   // Tumble, slam and the hard-landing stun: the camera ignores the body's spin (keeps the travel heading) and eases in.
   const settling = suit.mode === 'flip' || suit.slam || suit.stun > 0;
-  const bodyYaw = cruise || settling || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
+  const bodyYaw = cruise || settling || suit.mode === 'fall' || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
   dragS += ((lookId !== -1 && !cruise ? 1 : 0) - dragS) * Math.min(1, real * 6);
   // Steep cruise climb past 70 deg, the vertical climb, and a loop until the nose points down again:
   // sit low and off to the side like a wingman instead of trailing under the feet.
@@ -828,7 +830,7 @@ function frame(now: number) {
   const dist = cruise ? 7 * dolly : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
   // Vertical climb (vcS): further below, looking up at the suit against the sky, and further out.
   const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7 - 0.3 * vcS).addScaledVector(Y, -0.3 - 0.9 * vcS).normalize().multiplyScalar(1 + 0.4 * vcS);
-  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15, 0)) // hover: eye level up close
+  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0), 0)) // hover: eye level up close; free fall: above, looking down
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
   const k = settling ? 8 : 40; // settling: soft follow into the hover framing
