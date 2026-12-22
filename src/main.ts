@@ -124,20 +124,69 @@ scene.add(dbgGroup);
 const suit = new Suit();
 suit.obstacles = buildings;
 
-// Hostiles: yellow points. Aiming at one locks up to 4 near the aim point at 100-500 m (red boxes); radar on the HUD.
-const enemies: THREE.Vector3[] = [];
-{
-  let seed = 11;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 24; i++) {
-    const near = i < 8; // a group ahead of the start, inside lock range
-    const a = near ? (rnd() - 0.5) * 2 : rnd() * Math.PI * 2, r = near ? 150 + rnd() * 300 : 300 + rnd() * 1200;
-    enemies.push(new THREE.Vector3(Math.sin(a) * r, 15 + rnd() * 140, Math.cos(a) * r));
-  }
-  scene.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(enemies), new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
-}
-const LOCK_MIN = 100, LOCK_MAX = 500, LOCK_N = 4;
+// Hostiles: yellow points. Aiming at one detects up to 4 near the aim point at 100-500 m (green boxes); detected
+// for 1 s = locked (red), kept until it leaves the view. Fire (F / R1 / RT in cruise / FIRE) sends a homing
+// missile at each lock; a hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
+const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
+let eseed = 11;
+const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
+const placeEnemy = (v: THREE.Vector3, near: boolean) => {
+  const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 1200;
+  return v.set(Math.sin(a) * r, 15 + ernd() * 140, Math.cos(a) * r);
+};
+for (let i = 0; i < 24; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 8)); respawnAt.push(0); } // 8 ahead of the start
+const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
+scene.add(new THREE.Points(enemyGeo, new THREE.PointsMaterial({ color: 0xffdd33, size: 7, sizeAttenuation: false })));
+const alive = (i: number) => respawnAt[i] === 0;
+const LOCK_MIN = 100, LOCK_MAX = 500, LOCK_N = 4, LOCK_TIME = 1;
+const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
+// Missiles: homing, white points; flashes on hit.
+const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number }[] = [];
+const missileGeo = new THREE.BufferGeometry();
+scene.add(new THREE.Points(missileGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false })));
+const flashes: { m: THREE.Mesh; age: number }[] = [];
+let lastFire = 0;
+function fire() {
+  const now = performance.now();
+  if (!locked.size || now - lastFire < 1000) return;
+  lastFire = now;
+  let k = 0;
+  for (const i of locked) { // from the shoulders, spread out, then they turn in
+    const side = new THREE.Vector3(-Math.cos(suit.heading), 0, Math.sin(suit.heading)).multiplyScalar(k++ % 2 ? 4 : -4);
+    missiles.push({ p: suit.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), v: suit.vel.clone().add(side).add(new THREE.Vector3(0, 12, 0)), t: i, age: 0 });
+  }
+  navigator.vibrate?.(30);
+}
+function updateMissiles(dt: number) {
+  for (let j = missiles.length - 1; j >= 0; j--) {
+    const m = missiles[j], e = enemies[m.t];
+    m.age += dt;
+    const to = e.clone().sub(m.p), d = to.length();
+    if (alive(m.t) && d < 4) { // hit
+      const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
+      f.position.copy(e);
+      scene.add(f); flashes.push({ m: f, age: 0 });
+      respawnAt[m.t] = performance.now() + 5000; e.set(0, -1000, 0);
+      locked.delete(m.t); detected.delete(m.t);
+      missiles.splice(j, 1); continue;
+    }
+    if (m.age > 6 || !alive(m.t)) { missiles.splice(j, 1); continue; }
+    const speed = Math.min(40 + m.age * 200, 180); // boosts to 180 m/s
+    m.v.lerp(to.multiplyScalar(speed / Math.max(d, 1e-3)), Math.min(1, dt * (m.age < 0.25 ? 1 : 6))); // steers in after launch
+    m.p.addScaledVector(m.v, dt);
+  }
+  missileGeo.setFromPoints(missiles.map((m) => m.p));
+  for (let j = flashes.length - 1; j >= 0; j--) {
+    const f = flashes[j]; f.age += dt;
+    f.m.scale.setScalar(2 + f.age * 40); (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - f.age / 0.4;
+    if (f.age > 0.4) { scene.remove(f.m); f.m.geometry.dispose(); flashes.splice(j, 1); }
+  }
+  const now = performance.now();
+  enemies.forEach((e, i) => { if (respawnAt[i] && now > respawnAt[i]) { placeEnemy(e, false).add(new THREE.Vector3(suit.pos.x, 0, suit.pos.z)); respawnAt[i] = 0; } });
+  enemyGeo.setFromPoints(enemies);
+}
+let fireWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let hardPose = 0, softDip = 0, climbS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
@@ -174,6 +223,7 @@ const actions: Record<string, () => void> = {
   KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
   KeyH: () => document.body.classList.toggle('nohud'),
   KeyC: () => (fpv = !fpv),
+  KeyF: fire,
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
@@ -366,6 +416,7 @@ function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3,
 }
 
 /** Lock-on (aim point = HUD waterline) and radar, drawn over the HUD canvas. */
+let realDt = 0;
 function drawTargets() {
   const c = hctx, W = innerWidth, H = innerHeight, ax = W / 2, ay = H * 0.45;
   camera.updateMatrixWorld();
@@ -375,21 +426,30 @@ function drawTargets() {
     const x = ((p.x + 1) / 2) * W, y = ((1 - p.y) / 2) * H;
     return { x, y, d, on, aim: Math.hypot(x - ax, y - ay), ok: on && d >= LOCK_MIN && d <= LOCK_MAX };
   });
-  for (const i of locked) if (!scr[i].ok || scr[i].aim > H * 0.4) locked.delete(i); // drop: out of range or view
-  if (scr.some((t) => t.ok && t.aim < H * 0.08)) { // aim on a hostile: lock the nearest-to-center ones
-    locked.clear();
-    scr.map((t, i) => [t, i] as const).filter(([t]) => t.ok && t.aim < H * 0.3).sort((a, b) => a[0].aim - b[0].aim)
-      .slice(0, LOCK_N).forEach(([, i]) => locked.add(i));
+  const dt = paused ? 0 : realDt;
+  for (const i of locked) if (!scr[i].on || !alive(i)) locked.delete(i); // a lock holds until it leaves the view
+  // Detection: kept while in range near the aim; new ones start only when the aim is on a hostile.
+  for (const [i, t] of detected) {
+    if (!scr[i].ok || scr[i].aim > H * 0.3 || !alive(i)) detected.delete(i);
+    else if (t + dt >= LOCK_TIME) { detected.delete(i); if (locked.size < LOCK_N) locked.add(i); }
+    else detected.set(i, t + dt);
+  }
+  if (scr.some((t, i) => alive(i) && t.ok && t.aim < H * 0.08)) {
+    scr.map((t, i) => [t, i] as const).filter(([t, i]) => alive(i) && t.ok && t.aim < H * 0.3 && !locked.has(i) && !detected.has(i))
+      .sort((a, b) => a[0].aim - b[0].aim).slice(0, Math.max(0, LOCK_N - locked.size - detected.size))
+      .forEach(([, i]) => detected.set(i, 0));
   }
   c.lineWidth = 1.5;
   c.font = `${Math.max(10, Math.round(H / 45))}px ui-monospace, Menlo, monospace`;
   c.textAlign = 'center';
-  c.strokeStyle = c.fillStyle = 'rgba(255,60,60,0.95)';
-  for (const i of locked) {
+  const box = (i: number, color: string) => {
     const t = scr[i], b = 13;
+    c.strokeStyle = c.fillStyle = color;
     c.strokeRect(t.x - b, t.y - b, b * 2, b * 2);
     c.fillText(`${Math.round(t.d)}`, t.x, t.y + b + 9);
-  }
+  };
+  for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
+  for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
   // Radar: heading-up (camera), 1 km range, top right.
   const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 1000;
   const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
@@ -401,7 +461,8 @@ function drawTargets() {
     const dx = e.x - suit.pos.x, dz = e.z - suit.pos.z;
     const fw = dx * Math.sin(ang) + dz * Math.cos(ang), rt = -dx * Math.cos(ang) + dz * Math.sin(ang);
     if (Math.hypot(fw, rt) > range) return;
-    c.fillStyle = locked.has(i) ? 'rgba(255,60,60,1)' : 'rgba(255,221,51,1)';
+    if (!alive(i)) return;
+    c.fillStyle = locked.has(i) ? 'rgba(255,60,60,1)' : detected.has(i) ? 'rgba(120,255,160,1)' : 'rgba(255,221,51,1)';
     c.fillRect(cx + (rt / range) * R - 2, cy - (fw / range) * R - 2, 4, 4);
   });
 }
@@ -411,6 +472,12 @@ function frame(now: number) {
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
   const inp = readInput(real);
+  realDt = real;
+  // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
+  const fireHeld = !!gamepad()?.buttons[5]?.pressed || (suit.mode === 'cruise' && inp.rt > 0.5);
+  if (fireHeld && !fireWas) fire();
+  fireWas = fireHeld;
+  if (!paused) updateMissiles(real * (slow ? 0.25 : 1));
   if (!paused) {
     acc += real * (slow ? 0.25 : 1);
     // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
