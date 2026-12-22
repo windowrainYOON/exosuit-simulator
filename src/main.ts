@@ -454,6 +454,23 @@ function setArrow(a: THREE.ArrowHelper, origin: THREE.Vector3, v: THREE.Vector3,
 
 /** Lock-on (aim point = HUD waterline) and radar, drawn over the HUD canvas. */
 let realDt = 0;
+const hidden = new Map<number, number>(); // locked hostile -> seconds out of sight
+/** Line of sight: the segment a-b misses the ground and every building box. */
+function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
+  if (a.y < 0 || b.y < 0) return false;
+  const d = b.clone().sub(a);
+  for (const k of buildings) {
+    let t0 = 0, t1 = 1;
+    for (const [p, v, lo, hi] of [[a.x, d.x, k.x - k.hw, k.x + k.hw], [a.y, d.y, 0, k.h], [a.z, d.z, k.z - k.hw, k.z + k.hw]]) {
+      if (Math.abs(v) < 1e-9) { if (p < lo || p > hi) { t0 = 2; break; } continue; }
+      const u = (lo - p) / v, w = (hi - p) / v;
+      t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w));
+      if (t0 > t1) break;
+    }
+    if (t0 <= t1) return false;
+  }
+  return true;
+}
 function drawTargets() {
   const c = hctx, W = innerWidth, H = innerHeight, ax = W / 2, ay = H * 0.45;
   camera.updateMatrixWorld();
@@ -461,10 +478,15 @@ function drawTargets() {
     const p = e.clone().project(camera), d = e.distanceTo(suit.pos);
     const on = p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
     const x = ((p.x + 1) / 2) * W, y = ((1 - p.y) / 2) * H;
-    return { x, y, d, on, aim: Math.hypot(x - ax, y - ay), ok: on && d >= LOCK_MIN && d <= LOCK_MAX };
+    const seen = on && clearLine(camera.position, e); // behind a building (or the ground) = not seen
+    return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= LOCK_MAX };
   });
   const dt = paused ? 0 : realDt;
-  for (const i of locked) if (!scr[i].on || !alive(i)) locked.delete(i); // a lock holds until it leaves the view
+  // A lock holds until the hostile is out of sight (off screen or hidden) for more than a second.
+  for (const i of locked) {
+    hidden.set(i, scr[i].on ? 0 : (hidden.get(i) ?? 0) + dt);
+    if (hidden.get(i)! > 1 || !alive(i)) { locked.delete(i); hidden.delete(i); }
+  }
   // Detection: kept while in range near the aim; new ones start only when the aim is on a hostile.
   for (const [i, t] of detected) {
     if (!scr[i].ok || scr[i].aim > H * 0.3 || !alive(i)) detected.delete(i);
