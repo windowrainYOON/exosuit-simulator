@@ -45,7 +45,7 @@ export const cfg = {
   airbrake: 2, // drag multiplier at full brake
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
-  rollRateMax: 11, // rad/s continuous roll at full differential y
+  rollRateMax: 7.7, // rad/s continuous roll at full differential y
   throttleHeavy: 0.7, // 0..1: arms spread to accelerate make roll/bank this much duller (big rolls while speeding up)
   jinkAccel: 15, // m/s^2 sideways push toward a differential-y roll (evasive jink)
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
@@ -60,7 +60,7 @@ export const cfg = {
   fallVtArch: 55, // m/s terminal speed, belly-down arch
   fallVtDive: 90, // m/s terminal speed, head-down dive
   vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
-  rollDeadzone: 0.25, // differential y below this does not roll (thumb mismatch while pulling)
+  rollDeadzone: 0.4, // differential y below this does not roll (thumb mismatch while pulling)
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing
   aoaPerG: 2, // deg of visible nose-up per pull g (body leads the flight path)

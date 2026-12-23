@@ -190,7 +190,7 @@ describe('cruise', () => {
   };
 
   it('cruise roll reversed: differential y (left up, right down) rolls right; bigger throw rolls faster', () => {
-    const small = run(cruising(), { ...TUCK, ly: 0.3, ry: -0.3 }, 0.3);
+    const small = run(cruising(), { ...TUCK, ly: 0.55, ry: -0.55 }, 0.3); // just past the dead zone
     const big = run(cruising(), { ...TUCK, ly: 1, ry: -1 }, 0.3);
     expect(roll(small)).toBeGreaterThan(0);
     expect(roll(big)).toBeGreaterThan(roll(small) * 2);
