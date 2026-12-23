@@ -36,6 +36,8 @@ export function armThrottle(xL: number, xR: number): number {
   return xL * xR < 0 ? Math.sign(xR) * Math.min(Math.abs(xL), Math.abs(xR)) : 0;
 }
 
+export const WATER_FLOOR = 1; // m: lowest the feet go over water
+
 export class Suit {
   pos = new Vector3(); // CoM (shoulders)
   vel = new Vector3();
@@ -61,6 +63,7 @@ export class Suit {
   obstacles: { x: number; z: number; hx: number; hz: number; h: number }[] = []; // buildings: box footprint (half sizes x / z), height
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
+  water = false; // set by the host: over water the feet stay WATER_FLOOR up and never touch down
   braked = false; // true for the step an emergency stop happens
   throttle = 0; // cruise arm throttle, -1..1
   pitchLatch = false; // cruise pitch ignored until sticks return to neutral
@@ -512,7 +515,7 @@ export class Suit {
   private ground(prevY: number) {
     // Buildings: a roof the suit came down onto is the floor; a wall pushes it out (scrape or crash).
     const R = 0.4, drop = cfg.comHeight * Math.max(this.up().y, 0); // body radius; CoM to feet height
-    let floor = 0;
+    let floor = this.water ? WATER_FLOOR : 0;
     for (const b of this.obstacles) {
       const dx = this.pos.x - b.x, dz = this.pos.z - b.z, ex = b.hx + R - Math.abs(dx), ez = b.hz + R - Math.abs(dz);
       if (ex <= 0 || ez <= 0 || this.pos.y - drop >= b.h + 0.02) continue; // standing on the roof still counts
@@ -529,6 +532,16 @@ export class Suit {
     }
     // Ground (or roof): feet may not go below the floor. Landing zeroes velocity.
     const feetY = this.pos.y - floor - cfg.comHeight * this.up().y;
+    if (this.water && floor === WATER_FLOOR) { // water: a floor the suit skims over (no landing, no walking, no hard landing)
+      this.onGround = false;
+      if (feetY < 0) {
+        this.pos.y -= feetY; this.slam = false;
+        if (this.vel.y < 0) this.vel.y = 0;
+        if (this.mode === 'flip' || this.mode === 'fall') this.mode = 'hover';
+      }
+      if (![this.pos.x, this.pos.y, this.pos.z, this.q.w].every(Number.isFinite)) this.reset();
+      return;
+    }
     const wasGround = this.onGround;
     this.onGround = feetY < 0.01;
     if (this.onGround && !wasGround && this.vel.y < -0.3 && this.vel.y >= -cfg.hardLandSpeed) this.softLanded = true;

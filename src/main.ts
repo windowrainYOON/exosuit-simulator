@@ -9,14 +9,16 @@ import './style.css';
 const mobile = matchMedia('(pointer: coarse)').matches;
 
 // --- Scene ---
-const renderer = new THREE.WebGLRenderer({ antialias: !mobile });
+// Log depth: with a 0.1 m near plane the plain depth buffer could not separate the map from the base ground 0.3 m below
+// (or overlapping building boxes) past ~700 m, so they flickered.
+const renderer = new THREE.WebGLRenderer({ antialias: !mobile, logarithmicDepthBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fb4c8);
 scene.fog = new THREE.Fog(0x9fb4c8, 200, 1800);
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 3000);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 6000); // far: sniper locks out to 5 km
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445544, 2.5));
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(100, 200, 50);
@@ -34,12 +36,15 @@ const buildings: Building[] = [];
 const mapName = new URLSearchParams(location.search).get('map') === 'blocks' ? 'blocks' : 'manhattan';
 /** Road graph for ground targets (Manhattan only): node x / z, neighbours. */
 const road = { x: [] as number[], z: [] as number[], adj: [] as number[][] };
+let waterAt = (_x: number, _z: number) => false;
 if (mapName === 'manhattan') {
   // Int16 LE, 5 per building in 0.5 m: centre x / z, half sizes x / z, height. Frame turned to the street grid, origin Sheep Meadow.
   const d = new Int16Array(await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan.bin`)).arrayBuffer());
   for (let i = 0; i < d.length; i += 5) buildings.push({ x: d[i] / 2, z: d[i + 1] / 2, hx: d[i + 2] / 2, hz: d[i + 3] / 2, h: d[i + 4] / 2 });
   ground.scale.setScalar(8); // 32 km of plain land past the texture
   ground.position.y = -0.3;
+  ground.renderOrder = -1; // drawn first without depth, so the map always covers it
+  (ground.material as THREE.MeshLambertMaterial).depthWrite = false;
   (ground.material as THREE.MeshLambertMaterial).color.set(0x6c7068);
   gridLines.visible = false;
   // Ground texture: x -5..5 km, z -15..11 km; image top row = -z (uptown).
@@ -50,6 +55,17 @@ if (mapName === 'manhattan') {
   land.rotation.x = -Math.PI / 2;
   land.position.set(0, 0, -2000);
   scene.add(land);
+  // Water mask from the same image (water is the blue (52, 84, 110); ~10 m cells): the suit skims over it.
+  const MW = 1024, MH = 2048, cv = document.createElement('canvas');
+  cv.width = MW; cv.height = MH;
+  const g = cv.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(tex.image as CanvasImageSource, 0, 0, MW, MH);
+  const px = g.getImageData(0, 0, MW, MH).data, mask = new Uint8Array(MW * MH);
+  for (let k = 0; k < mask.length; k++) mask[k] = px[k * 4 + 2] - px[k * 4] > 30 ? 1 : 0;
+  waterAt = (x, z) => {
+    const c = Math.floor(((x + 5000) / 10000) * MW), r = Math.floor(((z + 15000) / 26000) * MH);
+    return c >= 0 && c < MW && r >= 0 && r < MH && mask[r * MW + c] === 1;
+  };
   // Road graph: Uint32 node count, Int16 x / z per node (0.5 m), Uint32 node pairs per edge.
   const rb = await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan-roads.bin`)).arrayBuffer();
   const n = new Uint32Array(rb, 0, 1)[0], nd = new Int16Array(rb, 4, n * 2), ed = new Uint32Array(rb, 4 + n * 4);
@@ -86,6 +102,7 @@ function nearBuildings(x: number, z: number, r: number): Building[] {
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) grid.get(cellKey(i, j))?.forEach((b) => out.add(b));
   return [...out];
 }
+const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // tiles past the fog are hidden each frame
 {
   // One instanced mesh per 1 km tile, so tiles off screen or past the far plane are culled.
   const tiles = new Map<number, Building[]>();
@@ -99,11 +116,14 @@ function nearBuildings(x: number, z: number, r: number): Building[] {
   for (const t of tiles.values()) {
     const box = new THREE.InstancedMesh(geo, mat, t.length);
     t.forEach((b, i) => {
-      box.setMatrixAt(i, mtx.makeScale(b.hx * 2, b.h, b.hz * 2).setPosition(b.x, b.h / 2, b.z));
+      // A few cm of jitter per building so overlapping boxes have no coplanar faces to z-fight (render only).
+      const j = (((b.x * 12.9898 + b.z * 78.233) % 1) + 1) % 1;
+      box.setMatrixAt(i, mtx.makeScale(b.hx * 2 - j * 0.2, b.h + j * 0.5, b.hz * 2 - (1 - j) * 0.2).setPosition(b.x, (b.h + j * 0.5) / 2, b.z));
       box.setColorAt(i, col.setHSL(0.6, 0.05, 0.4 + (((b.x * 7.3 + b.z * 3.1) % 1) + 1) % 1 * 0.3));
     });
     box.computeBoundingSphere();
     scene.add(box);
+    tileMeshes.push({ m: box, x: (Math.floor(t[0].x / 1000) + 0.5) * 1000, z: (Math.floor(t[0].z / 1000) + 0.5) * 1000 });
   }
 }
 
@@ -111,6 +131,7 @@ function nearBuildings(x: number, z: number, r: number): Building[] {
 const metal = new THREE.MeshLambertMaterial({ color: 0x50555c });
 const glow = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
 const flameMat = new THREE.MeshBasicMaterial({ color: 0x9ff3ff, transparent: true, opacity: 0.7 });
+const rocketMat = new THREE.MeshLambertMaterial({ color: 0xd8d8d8 }), rocketTip = new THREE.MeshBasicMaterial({ color: 0xff5533 });
 const suitObj = new THREE.Group();
 const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z = 0) => {
   const m = new THREE.Mesh(geo, mat);
@@ -140,9 +161,24 @@ const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
   const f = flame();
   f.position.y = -0.31; // exhaust leaves the palm along the forearm
   elbow.add(f);
+  // Weapon bay on the outer side of the forearm: the lid swings open on a hinge along the forearm and a rack of
+  // three mini rockets slides out (sniper aim), then folds back in.
+  const sg = Math.sign(x), bay = new THREE.Group();
+  bay.position.set(sg * 0.06, -0.15, 0);
+  bay.add(part(new THREE.BoxGeometry(0.035, 0.22, 0.08), metal, 0, 0));
+  const lid = new THREE.Group();
+  lid.position.set(sg * 0.02, 0, 0.04); // hinge on the front edge
+  lid.add(part(new THREE.BoxGeometry(0.008, 0.22, 0.08), metal, 0, 0, -0.04));
+  const rack = new THREE.Group();
+  for (const z of [-0.025, 0, 0.025]) {
+    rack.add(part(new THREE.CylinderGeometry(0.011, 0.011, 0.15, 8), rocketMat, 0, 0, z));
+    rack.add(part(new THREE.ConeGeometry(0.011, 0.03, 8), rocketTip, 0, -0.09, z).rotateX(Math.PI)); // nose toward the hand
+  }
+  bay.add(lid, rack);
+  elbow.add(bay);
   pivot.add(elbow);
   suitObj.add(pivot);
-  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3() };
+  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3(), sg, lid, rack, bayS: 0 };
 });
 const legs = [0.11, -0.11].map((x) => {
   const hip = new THREE.Group();
@@ -299,6 +335,44 @@ const puff = (() => { // soft round sprite so near puffs are not big squares
 })();
 scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
+// Water spray (white puffs fading out): hover downwash within 20 m blows a ring out across the water; a low, fast cruise
+// pass leaves a wake of spray thrown out to both sides (a V behind the suit) and up.
+const SPRAY_LIFE = 1.2, spray: { p: THREE.Vector3; v: THREE.Vector3; age: number }[] = [];
+const sprayGeo = pool(3000, true), sprayNew = new THREE.Color(0xffffff);
+scene.add(points(sprayGeo, new THREE.PointsMaterial({ size: 1.7, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
+function updateSpray(dt: number) {
+  const alt = suit.pos.y - cfg.comHeight, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length();
+  if (suit.water && suit.mode === 'hover' && alt < 20) { // downwash
+    const k = 1 - alt / 20;
+    for (let q = 0; q < k * 200 * dt + Math.random(); q++) {
+      const a = Math.random() * Math.PI * 2, r = 0.5 + k * 1.5 + Math.random(), out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+      spray.push({ p: new THREE.Vector3(suit.pos.x + out.x * r, 0.2, suit.pos.z + out.z * r), v: out.multiplyScalar(5 + 12 * k * Math.random()).setY(0.5 + 2.5 * k * Math.random()), age: 0 });
+    }
+  }
+  if (suit.water && suit.mode === 'cruise' && alt < 30 && hs > 25) { // wake
+    const k = (1 - alt / 30) * Math.min(1, (hs - 25) / 40), f = hv.divideScalar(hs), side = new THREE.Vector3(f.z, 0, -f.x);
+    for (let q = 0; q < k * 500 * dt + Math.random() * k; q++) {
+      const sg = Math.random() < 0.5 ? 1 : -1, back = Math.random() * hs * dt;
+      spray.push({ p: new THREE.Vector3(suit.pos.x, 0.2, suit.pos.z).addScaledVector(f, -back),
+        v: side.clone().multiplyScalar(sg * (6 + 14 * k * Math.random())).addScaledVector(f, hs * (0.3 + 0.4 * Math.random())).setY(1 + 9 * k * Math.random()), age: 0 }); // dragged along by the pass a moment
+    }
+  }
+  for (let j = spray.length - 1; j >= 0; j--) {
+    const f = spray[j];
+    f.age += dt;
+    if (f.age > SPRAY_LIFE) { spray.splice(j, 1); continue; }
+    f.v.y -= 6 * dt; f.v.multiplyScalar(1 - 1.2 * dt);
+    f.p.addScaledVector(f.v, dt);
+    if (f.p.y < 0.2) { f.p.y = 0.2; f.v.y = 0; }
+  }
+  if (spray.length > 3000) spray.splice(0, spray.length - 3000);
+  fill(sprayGeo, spray.map((f) => f.p), spray.map((f) => sprayNew.clone().lerp(sky, f.age / SPRAY_LIFE)));
+}
+// Vapor cone: accelerating past 300 km/h, a pale shell wraps the shoulders, apex forward along the velocity.
+const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rotateX(Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+scene.add(vapor);
+let vaporS = 0;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
 // Chest reactor beam (hover only): both fire buttons held: the body turns to the target (CHEST_AIM s), charges 0.8 s, fires. Wide beam toward the lock closest to the aim (or straight
@@ -374,8 +448,24 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
 // released after the charge, the hand fires along the aim (first hostile near the line of sight, up to SNIPE_RANGE).
 // Fine aim: dragging the held FIRE button turns the aim (rate by throw); once used, the charge stretches to
 // SNIPE_LONG s (auto-fires when full) and letting go fires at once.
-const SNIPE_RANGE = 1000, SNIPE_ZOOM_FOV = 14, SNIPE_LONG = 4, SNIPE_RATE = 0.25; // rad/s at full throw
+// While aiming, that forearm's weapon bay is open. The aim held close to a hostile in sight within SNIPE_LOCK_RANGE locks it
+// (`snipeLock`, double red box); letting go then fires a mini rocket (ROCKET_SPEED, chest-beam recoil) instead of the beam.
+// Nothing locked: the rockets fold back into the bay.
+const SNIPE_RANGE = 1000, SNIPE_ZOOM_FOV = 14, SNIPE_LONG = 15, SNIPE_RATE = 0.25; // rad/s at full throw
+const SNIPE_LOCK_RANGE = 5000, ROCKET_SPEED = 5000; // m, m/s
 let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0;
+let snipeLock: number | null = null;
+const rockets: { p: THREE.Vector3; t: number; age: number }[] = [];
+/** World position of that forearm's weapon bay (side +1 = left arm). */
+const bayPos = (side: 1 | -1) => arms[side === 1 ? 0 : 1].elbow.localToWorld(new THREE.Vector3(side * 0.06, -0.15, 0));
+function fireRocket(side: 1 | -1, i: number) {
+  const p = bayPos(side);
+  rockets.push({ p, t: i, age: 0 });
+  suit.vel.addScaledVector(enemies[i].clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
+  leanV -= 6;
+  landShake = Math.max(landShake, 0.3);
+  navigator.vibrate?.([40, 30, 60]);
+}
 function fireSnipe(side: 1 | -1) {
   const o = camera.position.clone(), d = camera.getWorldDirection(new THREE.Vector3());
   let best: number | undefined, bestT = SNIPE_RANGE;
@@ -409,6 +499,19 @@ function updateMissiles(dt: number) {
     m.p.addScaledVector(m.v, dt);
     const n = Math.min(20, Math.ceil(from.distanceTo(m.p) / 1.5));
     if (m.age > 0.15) for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(m.p, q / n), age: (1 - q / n) * dt });
+  }
+  for (let j = rockets.length - 1; j >= 0; j--) { // straight to the lock at ROCKET_SPEED: smoke line and a bright streak
+    const r = rockets[j];
+    r.age += dt;
+    if (!alive(r.t) || r.age > 3) { rockets.splice(j, 1); continue; }
+    const from = r.p.clone(), to = enemies[r.t].clone().sub(r.p), d = to.length(), step = ROCKET_SPEED * dt;
+    const hit = d <= step;
+    if (hit) r.p.copy(enemies[r.t]); else r.p.addScaledVector(to, step / d);
+    const len = from.distanceTo(r.p), n = Math.min(40, Math.ceil(len / 6));
+    for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(r.p, q / n), age: (1 - q / n) * dt });
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, r.p]), new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true }));
+    scene.add(l); beams.push({ l, age: 0, life: 0.12 });
+    if (hit) { kill(r.t); rockets.splice(j, 1); }
   }
   for (let j = smoke.length - 1; j >= 0; j--) {
     const f = smoke[j]; f.age += dt; f.p.y += dt * 0.8; // drifts up a little
@@ -804,6 +907,17 @@ function drawTargets() {
   };
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
+  // Sniper lock: the aim held within 5% of the screen height of a hostile in sight, up to SNIPE_LOCK_RANGE. Kept until it is lost.
+  if (snipe) {
+    if (snipeLock !== null && (!alive(snipeLock) || !scr[snipeLock].on)) snipeLock = null;
+    if (snipeLock === null) snipeLock = scr.map((t, i) => [t, i] as const).filter(([t, i]) => alive(i) && t.on && t.d <= SNIPE_LOCK_RANGE && t.aim < H * 0.05)
+      .sort((a, b) => a[0].aim - b[0].aim)[0]?.[1] ?? null;
+  } else snipeLock = null;
+  if (snipeLock !== null) {
+    box(snipeLock, 'rgba(255,60,60,0.95)');
+    c.strokeRect(scr[snipeLock].x - 19, scr[snipeLock].y - 19, 38, 38);
+    c.fillText('RKT', scr[snipeLock].x, scr[snipeLock].y - 24);
+  }
   // Radar: heading-up (camera), 2.2 km range, top right.
   const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 2200;
   const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
@@ -837,7 +951,11 @@ function frame(now: number) {
   if (snipe && !paused) { // charge runs in real time; both buttons in hover / ground = chest beam instead
     snipe.t += real;
     if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) snipe = null;
-    else if (!held[snipe.side] || (snipe.adj && snipe.t >= SNIPE_LONG)) { if (snipe.t >= AIM_T || snipe.adj) fireSnipe(snipe.side); snipe = null; }
+    else if (!held[snipe.side] || (snipe.adj && snipe.t >= SNIPE_LONG)) {
+      if (snipeLock !== null && alive(snipeLock)) fireRocket(snipe.side, snipeLock);
+      else if (snipe.t >= AIM_T || snipe.adj) fireSnipe(snipe.side);
+      snipe = null;
+    }
     else {
       const fs = source === 'pad' ? padDpad() : fireStick[snipe.side === 1 ? 'lt' : 'rt']; // pad: D-pad fine aim
       if (Math.hypot(fs.x, fs.y) > 0.1) {
@@ -849,6 +967,7 @@ function frame(now: number) {
   if (!snipe) snipeYaw = snipePitch = 0;
   const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : 1);
   if (!paused) updateMissiles(real * ts);
+  for (const t of tileMeshes) t.m.visible = Math.hypot(t.x - camera.position.x, t.z - camera.position.z) < 2600; // past the fog
   if (!paused) {
     acc += real * ts;
     // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
@@ -856,6 +975,7 @@ function frame(now: number) {
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
     if (turn) { dragYaw -= turn; suit.heading += turn; suit.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Y, turn)); }
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
+    suit.water = waterAt(suit.pos.x, suit.pos.z);
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
@@ -870,6 +990,18 @@ function frame(now: number) {
   }
 
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
+  if (!paused) {
+    updateSpray(real * ts);
+    vaporS += ((suit.mode === 'cruise' && suit.throttle > 0.05 && speed > 300 / 3.6 ? 1 : 0) - vaporS) * Math.min(1, real * 5);
+  }
+  vapor.visible = vaporS > 0.02;
+  if (vapor.visible) {
+    const d = suit.vel.clone().divideScalar(Math.max(speed, 1));
+    vapor.position.copy(suit.pos).addScaledVector(d, 0.2);
+    vapor.lookAt(vapor.position.clone().add(d));
+    vapor.scale.setScalar(0.9 + 0.2 * Math.random());
+    (vapor.material as THREE.MeshBasicMaterial).opacity = vaporS * (0.22 + 0.12 * Math.random());
+  }
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
@@ -923,6 +1055,11 @@ function frame(now: number) {
     a.pivot.quaternion.setFromUnitVectors(DOWN, a.dir);
     a.elbow.quaternion.setFromUnitVectors(DOWN, a.fore.clone().applyQuaternion(a.pivot.quaternion.clone().invert()));
     a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
+    // Weapon bay: open while this arm aims in sniper mode, folds back in after.
+    a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
+    a.lid.rotation.y = a.sg * 1.9 * a.bayS;
+    a.rack.position.x = a.sg * 0.045 * a.bayS;
+    a.rack.visible = a.bayS > 0.05;
   });
   // Walking: stride phase advances with ground speed; amplitude grows to a run.
   const gSpeed = suit.mode === 'ground' ? Math.hypot(suit.vel.x, suit.vel.z) : 0;

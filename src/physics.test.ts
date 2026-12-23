@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { Euler, Vector3 } from 'three';
 import { cfg, DT } from './config';
-import { agility, armThrottle, type Input, shape, Suit, ZERO_INPUT } from './physics';
+import { agility, armThrottle, type Input, shape, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
 
 const run = (s: Suit, inp: Partial<Input>, sec: number) => {
   for (let i = 0; i < sec / DT; i++) s.step({ ...ZERO_INPUT, ...inp });
@@ -611,6 +611,25 @@ describe('launch into the vertical climb', () => {
     run(s, ZERO_INPUT, 3);
     expect(s.mode).toBe('hover');
     expect(Math.abs(s.vel.y)).toBeLessThan(1);
+  });
+});
+
+describe('water', () => {
+  const feet = (s: Suit) => s.pos.y - cfg.comHeight * s.up().y;
+  it('hover cannot descend within 1 m of the water and never lands on it', () => {
+    const s = new Suit(); s.water = true; s.pos.y = 8;
+    for (let i = 0; i < 300; i++) s.step({ ...ZERO_INPUT, lx: 0.7, rx: -0.7 }); // arms in: descend
+    expect(feet(s)).toBeGreaterThan(WATER_FLOOR - 0.05);
+    expect(s.onGround).toBe(false);
+    expect(s.mode).toBe('hover');
+  });
+  it('a free fall onto water stops at the floor without a hard landing', () => {
+    const s = new Suit(); s.water = true; s.pos.y = 200; s.mode = 'fall';
+    let hard = false;
+    for (let i = 0; i < 900; i++) { s.step(ZERO_INPUT); hard ||= s.hardLanded; }
+    expect(hard).toBe(false);
+    expect(feet(s)).toBeGreaterThan(WATER_FLOOR - 0.05);
+    expect(s.mode).toBe('hover');
   });
 });
 
