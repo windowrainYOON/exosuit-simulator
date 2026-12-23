@@ -656,7 +656,7 @@ let ltWas = false, rtWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
 const atkAt = new THREE.Vector3();
-let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0; // landing pose timers, smoothed wingman-camera blend
+let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0, camTilt = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let camYaw = 0; // hover camera direction, trails the body's facing
@@ -1263,7 +1263,10 @@ function frame(now: number) {
   if (cruise) {
     // Tilt the horizon up to 45 deg with the bank (sin keeps it continuous through full rolls).
     const fwd = suit.vel.clone().normalize(), left = new THREE.Vector3().crossVectors(Y, fwd).normalize();
-    const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q), t = (Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y)));
+    const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q);
+    // Barrel roll: the horizon holds (the camera does not roll with it); afterwards it eases to the bank.
+    if (!suit.rollArmed && !paused) camTilt += ((Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y))) - camTilt) * Math.min(1, real * 8);
+    const t = camTilt;
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
   const lookP = suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0));
