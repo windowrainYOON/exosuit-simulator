@@ -329,7 +329,7 @@ export class Suit {
       heavy = 1 - cfg.throttleHeavy * Math.max(armThrottle(xL, xR), 0);
       // Sum-x dead zone: a stray hair of sideways must not count as a bank (held below, it would accumulate).
       const sxOn = Math.abs(sx) >= 0.05;
-      // Only the differential roll is reversed (user choice): sum x right = left wing down (bank -, as before); differential y left up, right down = right.
+      // Only the differential roll is reversed (user choice): diagonal x right = left wing down (bank -); differential y left up, right down = right.
       // Sideways alone (both sticks together or one stick): no roll, the reaction turns the path (stick right = left turn).
       // Only a stick pushed diagonally (x and y both past diagDz) shifts the weight and banks, by that stick's x.
       const diag = (x: number, y: number) => (Math.abs(x) > cfg.diagDz && Math.abs(y) > cfg.diagDz ? x : 0);
@@ -347,12 +347,12 @@ export class Suit {
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
       const side = vd.clone().cross(Y);
       if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
-      // Pulling: the sum-x stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
+      // Pulling: a diagonal stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
       else if (p > 0.05) this.rollAcc = bxOn ? this.inv : prevBank;
       else this.rollAcc = this.inv = 0; // all released: roll back upright (over the top: half roll out)
       this.bank = wrapPi(this.bank + this.rollAcc);
       if (this.gcas) this.bank = this.rollAcc = this.inv = 0; // wings level for the pull-out
-      // Vertical climb: upright past 70 deg for 1 s without a full pull (a full pull loops); latched until a push.
+      // Vertical climb: upright past vClimbDeg for 1 s without a full pull (a full pull loops); latched until a push.
       const upright = Math.abs(this.bank) < 15 * DEG;
       // Full pull, wings level (or inverted over the top) = loop, latched until the pull eases under half.
       if (!this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG)) this.looping = true;
