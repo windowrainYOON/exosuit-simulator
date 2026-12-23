@@ -1,5 +1,6 @@
 // Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
@@ -23,6 +24,9 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x445544, 2.5));
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(100, 200, 50);
 scene.add(sun);
+// Studio reflections for the suit's metal (Lambert world materials ignore it).
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.add(camera); // camera children (speed streaks) render
 
 // World: 4 km ground, grid, instanced box buildings (collide: roofs are floors, walls scrape or crash).
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x5d6b55 }));
@@ -127,10 +131,11 @@ const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // ti
   }
 }
 
-// Suit: primitives, origin at the CoM (shoulders), feet at -comHeight.
-const metal = new THREE.MeshLambertMaterial({ color: 0x50555c });
+// Suit: original angular armor from primitives, origin at the CoM (shoulders), feet at -comHeight.
+// Gunmetal plates over a dark under-suit, teal light lines.
+const metal = new THREE.MeshStandardMaterial({ color: 0x5a626c, metalness: 0.85, roughness: 0.32 });
+const dark = new THREE.MeshStandardMaterial({ color: 0x23272d, metalness: 0.6, roughness: 0.55 });
 const glow = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
-const flameMat = new THREE.MeshBasicMaterial({ color: 0x9ff3ff, transparent: true, opacity: 0.7 });
 const rocketMat = new THREE.MeshLambertMaterial({ color: 0xd8d8d8 }), rocketTip = new THREE.MeshBasicMaterial({ color: 0xff5533 });
 const suitObj = new THREE.Group();
 const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z = 0) => {
@@ -138,14 +143,50 @@ const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numb
   m.position.set(x, y, z);
   return m;
 };
+/** Tapered prism (n sides), flattened front-to-back by d. */
+const prism = (top: number, bot: number, h: number, n: number, d = 1) => new THREE.CylinderGeometry(top, bot, h, n).scale(1, 1, d);
 suitObj.add(
-  part(new THREE.BoxGeometry(0.45, 0.65, 0.26), metal, 0, -0.3),
-  part(new THREE.SphereGeometry(0.13), metal, 0, 0.2),
-  part(new THREE.BoxGeometry(0.06, 0.04, 0.02), glow, 0, 0.22, 0.12), // visor marks the front (+Z)
-  part(new THREE.CylinderGeometry(0.06, 0.06, 0.02), glow, 0, -0.2, 0.14).rotateX(Math.PI / 2),
+  part(prism(0.25, 0.17, 0.4, 6, 0.55).rotateY(Math.PI / 6), metal, 0, -0.16), // chest plate, wide at the shoulders
+  part(prism(0.15, 0.16, 0.24, 8, 0.7), dark, 0, -0.46), // abdomen
+  part(prism(0.17, 0.13, 0.13, 6, 0.75).rotateY(Math.PI / 6), metal, 0, -0.6), // pelvis
+  part(new THREE.TorusGeometry(0.055, 0.014, 6, 16), metal, 0, -0.2, 0.135), // reactor housing
+  part(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 16).rotateX(Math.PI / 2), glow, 0, -0.2, 0.135), // chest reactor
+  part(new THREE.BoxGeometry(0.3, 0.3, 0.1), dark, 0, -0.2, -0.14), // back pack
+  ...[0.08, -0.08].map((x) => part(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 8), metal, x, -0.3, -0.2)), // back thrusters
+  ...[0.3, -0.3].map((x) => part(new THREE.SphereGeometry(0.11, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.05, 0.55, 1), metal, x, -0.04)), // shoulder plates
+  part(new THREE.CylinderGeometry(0.05, 0.06, 0.08, 8), dark, 0, 0.07),
+  ...[1, -1].map((s) => part(new THREE.BoxGeometry(0.008, 0.2, 0.01), glow, s * 0.13, -0.22, 0.12)), // chest light lines
 );
-const flame = () => {
-  const f = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1, 8).rotateX(Math.PI).translate(0, -0.5, 0), flameMat);
+// Head: its own group so it can look around (aim, turns) on a spring.
+const head = new THREE.Group();
+head.position.y = 0.12;
+head.add(
+  part(new THREE.SphereGeometry(0.12, 12, 10).scale(0.95, 1.12, 1.08), metal, 0, 0.09),
+  part(new THREE.BoxGeometry(0.17, 0.1, 0.06), dark, 0, 0.06, 0.09), // face plate
+  part(new THREE.BoxGeometry(0.13, 0.022, 0.02), glow, 0, 0.1, 0.12), // visor slit marks the front (+Z)
+);
+suitObj.add(head);
+// Thrust: additive outer plume + hot core (scale.y = length) and a nozzle glow sprite that does not stretch.
+const plumeTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d')!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(120,220,255,0.6)'); g.addColorStop(1, 'rgba(60,160,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+const add = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
+const outerMat = new THREE.MeshBasicMaterial({ color: 0x3aa8ff, opacity: 0.45, ...add });
+const coreMat = new THREE.MeshBasicMaterial({ color: 0xe8fbff, opacity: 0.9, ...add });
+const flames: { f: THREE.Group; glow: THREE.Sprite }[] = [];
+const flame = (parent: THREE.Object3D, y: number, r: number) => {
+  const f = new THREE.Group();
+  f.position.y = y;
+  f.add(new THREE.Mesh(new THREE.ConeGeometry(r, 1, 10, 1, true).rotateX(Math.PI).translate(0, -0.5, 0), outerMat));
+  f.add(new THREE.Mesh(new THREE.ConeGeometry(r * 0.45, 0.55, 8, 1, true).rotateX(Math.PI).translate(0, -0.275, 0), coreMat));
+  const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: plumeTex, color: 0x9fe8ff, ...add }));
+  g.position.y = y - 0.02;
+  parent.add(f, g);
+  flames.push({ f, glow: g });
   return f; // wide at the nozzle, extends along -Y; scale.y = length
 };
 // Jointed limbs: shoulder -> elbow -> hand, hip -> knee -> foot. Poses are springs, so a released
@@ -154,13 +195,16 @@ const DOWN0 = new THREE.Vector3(0, -1, 0);
 const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
   const pivot = new THREE.Group(); // shoulder
   pivot.position.set(x, 0, 0);
-  pivot.add(part(new THREE.BoxGeometry(0.11, 0.32, 0.11), metal, 0, -0.16));
+  pivot.add(part(prism(0.065, 0.052, 0.3, 8), dark, 0, -0.16), part(prism(0.07, 0.06, 0.16, 6, 0.9), metal, 0, -0.1)); // upper arm + plate
   const elbow = new THREE.Group();
   elbow.position.y = -0.32;
-  elbow.add(part(new THREE.BoxGeometry(0.09, 0.3, 0.09), metal, 0, -0.15));
-  const f = flame();
-  f.position.y = -0.31; // exhaust leaves the palm along the forearm
-  elbow.add(f);
+  elbow.add(
+    part(new THREE.SphereGeometry(0.05, 8, 6), dark, 0, 0),
+    part(prism(0.062, 0.05, 0.26, 6, 0.95), metal, 0, -0.14), // gauntlet
+    part(new THREE.BoxGeometry(0.075, 0.05, 0.04), dark, 0, -0.3), // hand
+    part(new THREE.CylinderGeometry(0.022, 0.022, 0.01, 12), glow, 0, -0.326), // palm repulsor
+  );
+  const f = flame(elbow, -0.33, 0.05); // exhaust leaves the palm along the forearm
   // Weapon bay on the outer side of the forearm: the lid swings open on a hinge along the forearm and a rack of
   // three mini rockets slides out (sniper aim), then folds back in.
   const sg = Math.sign(x), bay = new THREE.Group();
@@ -181,13 +225,17 @@ const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
 const legs = [0.11, -0.11].map((x) => {
   const hip = new THREE.Group();
   hip.position.set(x, -0.62, 0);
-  hip.add(part(new THREE.BoxGeometry(0.15, 0.4, 0.17), metal, 0, -0.2));
+  hip.add(part(prism(0.09, 0.07, 0.4, 8, 0.95), metal, 0, -0.2), part(new THREE.BoxGeometry(0.006, 0.22, 0.01), glow, Math.sign(x) * 0.085, -0.2, 0.02));
   const knee = new THREE.Group();
   knee.position.y = -0.4;
-  knee.add(part(new THREE.BoxGeometry(0.13, 0.38, 0.15), metal, 0, -0.19));
-  const f = flame();
-  f.position.y = -0.38; // feet thrust leaves the soles
-  knee.add(f);
+  knee.add(
+    part(new THREE.SphereGeometry(0.065, 8, 6), dark, 0, 0),
+    part(new THREE.BoxGeometry(0.07, 0.09, 0.03), metal, 0, -0.01, 0.06), // knee guard
+    part(prism(0.072, 0.058, 0.3, 6, 1), metal, 0, -0.17), // shin
+    part(new THREE.BoxGeometry(0.11, 0.07, 0.2), dark, 0, -0.35, 0.03), // boot
+    part(new THREE.CylinderGeometry(0.035, 0.035, 0.01, 12), glow, 0, -0.387), // sole thruster
+  );
+  const f = flame(knee, -0.39, 0.075); // feet thrust leaves the soles
   hip.add(knee);
   suitObj.add(hip);
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
@@ -445,6 +493,17 @@ const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rota
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
 scene.add(vapor);
 let vaporS = 0, lastSpeed = 0;
+// Speed streaks (camera space) and an edge wash (CSS) for the sense of speed.
+const STREAKS = 90, streakP = Array.from({ length: STREAKS }, () => new THREE.Vector3(0, 0, 99));
+const streakSpawn = (p: THREE.Vector3, vc: THREE.Vector3) => { // upstream of the camera, off the view center
+  const a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 5;
+  p.set(Math.cos(a) * r, Math.sin(a) * r, -5 - Math.random() * 60).addScaledVector(vc, Math.random() * 0.1);
+};
+const streaks = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(STREAKS * 6), 3)),
+  new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+streaks.frustumCulled = false;
+camera.add(streaks);
+const speedFx = document.getElementById('speedfx')!;
 // Sonic boom: as the vapor cone forms, a shock ring breaks off the suit and spreads out to 80 m in 1 s, fading.
 const boom = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
 boom.visible = false;
@@ -1179,6 +1238,25 @@ function frame(now: number) {
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1);
 
+  // Thrust flicker; the nozzle glow grows with the plume length.
+  for (const { f, glow: gl } of flames) {
+    const L = f.scale.y, k = 0.85 + 0.3 * Math.random();
+    f.scale.set(k, L * (0.88 + 0.24 * Math.random()), k);
+    gl.visible = f.visible && L > 0.06;
+    gl.scale.setScalar(0.1 + 0.16 * Math.min(L, 1.5));
+    (gl.material as THREE.SpriteMaterial).opacity = Math.min(1, 0.4 + L);
+  }
+  // Thrust buzz: the airframe shivers a little with the feet thrust (not on the ground).
+  if (!suit.onGround && suit.mode !== 'fall') suitObj.position.add(tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.006 * Math.min(ratio, 3)));
+  // Head look (body frame, on a spring): toward the newest aim, else ahead along the path in cruise, else into the turn.
+  const aimH = aims[aims.length - 1], hd = new THREE.Vector3();
+  if (aimH) hd.copy(aimH.at).sub(suit.pos).applyQuaternion(inv);
+  else if (suit.mode === 'cruise') hd.set(0, 0.7, 1);
+  else hd.set(THREE.MathUtils.clamp(wb.y * 0.35, -0.6, 0.6), -0.1, 1);
+  hd.normalize();
+  if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round
+  head.quaternion.slerp(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd), Math.min(1, real * 7));
+
   // Trail from the feet.
   trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);
   const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos);
@@ -1315,6 +1393,22 @@ function frame(now: number) {
     [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`]);
   drawTargets();
   feel(now, ratio, speed);
+  // Speed: streaks rush past the camera along the relative wind, and the screen edges wash out, from ~110 km/h.
+  const sp = THREE.MathUtils.clamp((speed - 30) / 70, 0, 1);
+  (streaks.material as THREE.LineBasicMaterial).opacity = 0.45 * sp;
+  streaks.visible = sp > 0.01 && !paused;
+  if (streaks.visible) {
+    const vc = suit.vel.clone().applyQuaternion(camera.quaternion.clone().invert());
+    const pa = streaks.geometry.attributes.position as THREE.BufferAttribute;
+    streakP.forEach((p, i) => {
+      p.addScaledVector(vc, -real * ts);
+      if (p.z > 1 || p.z < -70 || Math.abs(p.x) > 8 || Math.abs(p.y) > 8) streakSpawn(p, vc);
+      pa.setXYZ(2 * i, p.x, p.y, p.z);
+      pa.setXYZ(2 * i + 1, p.x - vc.x * 0.05, p.y - vc.y * 0.05, p.z - vc.z * 0.05); // tail upstream, longer when faster
+    });
+    pa.needsUpdate = true;
+  }
+  speedFx.style.opacity = String(0.6 * sp);
   renderer.render(scene, camera);
 
   frames++;
