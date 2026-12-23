@@ -62,7 +62,8 @@ export const cfg = {
   fallVtArch: 55, // m/s terminal speed, belly-down arch
   fallVtDive: 90, // m/s terminal speed, head-down dive
   vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
-  rollDeadzone: 0.7, // differential y below this does not roll (thumb mismatch while pulling)
+  rollDeadzone: 0.85, // differential y (half the up/down gap) must pass this...
+  rollSnapWindow: 0.15, // ...within this many s from near neutral (a snap, like the emergency stop)
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing
   aoaPerG: 2, // deg of visible nose-up per pull g (body leads the flight path)

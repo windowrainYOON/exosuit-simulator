@@ -91,6 +91,7 @@ export class Suit {
   flipAngle = 0;
   t = 0;
   lowT = 0; // last time hands-up input was <= 0.3
+  rollLowT = 0; rollArmed = false; // barrel roll: last time the up/down gap was small; armed by a snap, held until released
 
   constructor() { this.reset(); }
 
@@ -145,6 +146,11 @@ export class Suit {
     const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
     const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
     if (handsUp <= cfg.brakeFrom) this.lowT = this.t;
+    // Barrel roll needs a snap like the emergency stop: the thumbs thrown apart past rollDeadzone within rollSnapWindow.
+    const gap = Math.abs(yL - yR) / 2;
+    if (gap <= 0.3) this.rollLowT = this.t;
+    if (gap < cfg.rollDeadzone) this.rollArmed = false;
+    else if (this.t - this.rollLowT <= cfg.rollSnapWindow) this.rollArmed = true;
     const u = this.up();
     const hq = new Quaternion().setFromAxisAngle(Y, this.heading);
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
@@ -275,7 +281,7 @@ export class Suit {
       const V = this.vel.length(), vt = cfg.fallVtArch + (cfg.fallVtDive - cfg.fallVtArch) * this.diveS;
       force.addScaledVector(this.vel, (-m * g * V) / (vt * vt)); // drag = g at terminal speed
       const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // y only: half the up/down gap past 0.7 (gap 1.4) // roll reversed, as in cruise
-      const rollThrow = Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0;
+      const rollThrow = this.rollArmed && Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0;
       this.rollAcc = rollThrow ? wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt) : 0;
       this.bank = wrapPi((Math.abs(sx) >= 0.05 ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG : 0) + this.rollAcc);
       target = new Quaternion().setFromAxisAngle(Y, this.heading)
@@ -335,7 +341,7 @@ export class Suit {
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
       const p = this.pitchLatch ? 0 : -sy;
       const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // y only: half the up/down gap past 0.7 (gap 1.4)
-      const rollThrow = (Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0) * heavy; // + = right
+      const rollThrow = (this.rollArmed && Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0) * heavy; // + = right
       if (rollThrow) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
       const side = vd.clone().cross(Y);

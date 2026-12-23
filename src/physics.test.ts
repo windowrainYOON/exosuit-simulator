@@ -198,10 +198,10 @@ describe('cruise', () => {
   };
 
   it('cruise roll reversed: differential y (left up, right down) rolls right; bigger throw rolls faster', () => {
-    const small = run(cruising(), { ...TUCK, ly: 0.75, ry: -0.75 }, 0.3); // just past the dead zone
+    const small = run(cruising(), { ...TUCK, ly: 0.92, ry: -0.92 }, 0.3); // just past the dead zone
     const big = run(cruising(), { ...TUCK, ly: 1, ry: -1 }, 0.3);
     expect(roll(small)).toBeGreaterThan(0);
-    expect(roll(big)).toBeGreaterThan(roll(small) * 2);
+    expect(roll(big)).toBeGreaterThan(roll(small) * 1.3);
   });
 
   it('full differential roll rate stays near cfg.rollRateMax (no agility boost)', () => {
@@ -342,6 +342,12 @@ describe('feel fixes', () => {
     run(s, { ly: -0.7, ry: -0.7 }, 1);
     expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
     expect(s.pos.y - y0).toBeGreaterThan(-5); // level turn, no dive
+  });
+  it('a slow differential push does not roll (barrel roll needs a snap)', () => {
+    const s = cruiseAt(70); s.pos.y = 400;
+    for (let k = 1; k <= 60; k++) s.step({ ...ZERO_INPUT, ly: k / 60, ry: -k / 60 }); // 1 s ramp to full
+    run(s, { ly: 1, ry: -1 }, 0.5);
+    expect(Math.abs(s.bank)).toBeLessThan(5 * Math.PI / 180);
   });
   it('differential-y roll jinks sideways toward the roll', () => {
     const a = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // roll right (reversed in cruise)
