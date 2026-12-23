@@ -1,6 +1,7 @@
 // Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildBody, buildRig } from './suitModel';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
@@ -131,10 +132,9 @@ const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // ti
   }
 }
 
-// Suit: original angular armor from primitives, origin at the CoM (shoulders), feet at -comHeight.
-// Gunmetal plates over a dark under-suit, teal light lines.
-const metal = new THREE.MeshStandardMaterial({ color: 0x5a626c, metalness: 0.85, roughness: 0.32 });
-const dark = new THREE.MeshStandardMaterial({ color: 0x23272d, metalness: 0.6, roughness: 0.55 });
+// Suit: skinned low-poly humanoid on a bone rig (src/suitModel.ts), origin at the CoM (shoulders), feet at -comHeight.
+// The pose code below drives the bones (shoulder pivots, elbows, hips, knees, head) exactly as it drove the old groups.
+const metal = new THREE.MeshStandardMaterial({ color: 0x5a626c, metalness: 0.85, roughness: 0.32 }); // weapon bay
 const glow = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
 const rocketMat = new THREE.MeshLambertMaterial({ color: 0xd8d8d8 }), rocketTip = new THREE.MeshBasicMaterial({ color: 0xff5533 });
 const suitObj = new THREE.Group();
@@ -143,29 +143,9 @@ const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numb
   m.position.set(x, y, z);
   return m;
 };
-/** Tapered prism (n sides), flattened front-to-back by d. */
-const prism = (top: number, bot: number, h: number, n: number, d = 1) => new THREE.CylinderGeometry(top, bot, h, n).scale(1, 1, d);
-suitObj.add(
-  part(prism(0.25, 0.17, 0.4, 6, 0.55).rotateY(Math.PI / 6), metal, 0, -0.16), // chest plate, wide at the shoulders
-  part(prism(0.15, 0.16, 0.24, 8, 0.7), dark, 0, -0.46), // abdomen
-  part(prism(0.17, 0.13, 0.13, 6, 0.75).rotateY(Math.PI / 6), metal, 0, -0.6), // pelvis
-  part(new THREE.TorusGeometry(0.055, 0.014, 6, 16), metal, 0, -0.2, 0.135), // reactor housing
-  part(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 16).rotateX(Math.PI / 2), glow, 0, -0.2, 0.135), // chest reactor
-  part(new THREE.BoxGeometry(0.3, 0.3, 0.1), dark, 0, -0.2, -0.14), // back pack
-  ...[0.08, -0.08].map((x) => part(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 8), metal, x, -0.3, -0.2)), // back thrusters
-  ...[0.3, -0.3].map((x) => part(new THREE.SphereGeometry(0.11, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.05, 0.55, 1), metal, x, -0.04)), // shoulder plates
-  part(new THREE.CylinderGeometry(0.05, 0.06, 0.08, 8), dark, 0, 0.07),
-  ...[1, -1].map((s) => part(new THREE.BoxGeometry(0.008, 0.2, 0.01), glow, s * 0.13, -0.22, 0.12)), // chest light lines
-);
-// Head: its own group so it can look around (aim, turns) on a spring.
-const head = new THREE.Group();
-head.position.y = 0.12;
-head.add(
-  part(new THREE.SphereGeometry(0.12, 12, 10).scale(0.95, 1.12, 1.08), metal, 0, 0.09),
-  part(new THREE.BoxGeometry(0.17, 0.1, 0.06), dark, 0, 0.06, 0.09), // face plate
-  part(new THREE.BoxGeometry(0.13, 0.022, 0.02), glow, 0, 0.1, 0.12), // visor slit marks the front (+Z)
-);
-suitObj.add(head);
+const rig = buildRig();
+suitObj.add(rig.root, ...buildBody(rig.skeleton));
+const head = rig.head;
 // Thrust: additive outer plume + hot core (scale.y = length) and a nozzle glow sprite that does not stretch.
 const plumeTex = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -192,19 +172,9 @@ const flame = (parent: THREE.Object3D, y: number, r: number) => {
 // Jointed limbs: shoulder -> elbow -> hand, hip -> knee -> foot. Poses are springs, so a released
 // stick lets the arm swing back and settle instead of snapping; the forearm trails the upper arm.
 const DOWN0 = new THREE.Vector3(0, -1, 0);
-const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
-  const pivot = new THREE.Group(); // shoulder
-  pivot.position.set(x, 0, 0);
-  pivot.add(part(prism(0.065, 0.052, 0.3, 8), dark, 0, -0.16), part(prism(0.07, 0.06, 0.16, 6, 0.9), metal, 0, -0.1)); // upper arm + plate
-  const elbow = new THREE.Group();
-  elbow.position.y = -0.32;
-  elbow.add(
-    part(new THREE.SphereGeometry(0.05, 8, 6), dark, 0, 0),
-    part(prism(0.062, 0.05, 0.26, 6, 0.95), metal, 0, -0.14), // gauntlet
-    part(new THREE.BoxGeometry(0.075, 0.05, 0.04), dark, 0, -0.3), // hand
-    part(new THREE.CylinderGeometry(0.022, 0.022, 0.01, 12), glow, 0, -0.326), // palm repulsor
-  );
-  const f = flame(elbow, -0.33, 0.05); // exhaust leaves the palm along the forearm
+const arms = [0.3, -0.3].map((x, i) => { // left (+X), right (-X)
+  const pivot = rig.pivots[i], elbow = rig.elbows[i]; // shoulder, elbow bones
+  const f = flame(elbow, -0.39, 0.05); // exhaust leaves the palm along the forearm
   // Weapon bay on the outer side of the forearm: the lid swings open on a hinge along the forearm and a rack of
   // three mini rockets slides out (sniper aim), then folds back in.
   const sg = Math.sign(x), bay = new THREE.Group();
@@ -218,26 +188,11 @@ const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
   rack.add(part(new THREE.ConeGeometry(0.014, 0.04, 8), rocketTip, 0, -0.1).rotateX(Math.PI)); // nose toward the hand
   bay.add(lid, rack);
   elbow.add(bay);
-  pivot.add(elbow);
-  suitObj.add(pivot);
   return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3(), sg, lid, rack, bayS: 0, fired: false };
 });
-const legs = [0.11, -0.11].map((x) => {
-  const hip = new THREE.Group();
-  hip.position.set(x, -0.62, 0);
-  hip.add(part(prism(0.09, 0.07, 0.4, 8, 0.95), metal, 0, -0.2), part(new THREE.BoxGeometry(0.006, 0.22, 0.01), glow, Math.sign(x) * 0.085, -0.2, 0.02));
-  const knee = new THREE.Group();
-  knee.position.y = -0.4;
-  knee.add(
-    part(new THREE.SphereGeometry(0.065, 8, 6), dark, 0, 0),
-    part(new THREE.BoxGeometry(0.07, 0.09, 0.03), metal, 0, -0.01, 0.06), // knee guard
-    part(prism(0.072, 0.058, 0.3, 6, 1), metal, 0, -0.17), // shin
-    part(new THREE.BoxGeometry(0.11, 0.07, 0.2), dark, 0, -0.35, 0.03), // boot
-    part(new THREE.CylinderGeometry(0.035, 0.035, 0.01, 12), glow, 0, -0.387), // sole thruster
-  );
+const legs = [0, 1].map((i) => {
+  const hip = rig.hips[i], knee = rig.knees[i];
   const f = flame(knee, -0.39, 0.075); // feet thrust leaves the soles
-  hip.add(knee);
-  suitObj.add(hip);
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
