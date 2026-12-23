@@ -31,7 +31,7 @@ body.nohud #show { display: block; }
 .base.on { opacity: 1; }
 .knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
 /* Beside the inner side of the HUD speed / altitude boxes (10% in, 45% down), clear of their readouts. */
-.trig { position: fixed; top: calc(45vh - 22px); width: 64px; z-index: 2; }
+.trig { position: fixed; top: calc(25vh - 22px); width: 64px; z-index: 2; }
 .trig.lt { left: calc(10vw + 84px); }
 .trig.rt { right: calc(10vw + 84px); }
 @media (pointer: fine) { .zone, .trig { display: none; } }
