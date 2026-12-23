@@ -78,6 +78,7 @@ export class Suit {
   vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
   climbT = 0; // s spent climbing past vClimbDeg upright, not looping (vertical climb entry)
   looping = false; // cruise: full pull latched until the pull eases under half
+  vcOut = false; // pushed out of the vertical climb: no re-entry until the path is below vClimbDeg
   vcLoop = false; // looping started by a pull out of the vertical climb: latched until the pull is released
   ref = new Vector3(); // cruise: wings-level back direction, perpendicular to the velocity (carried along near vertical)
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
@@ -357,12 +358,13 @@ export class Suit {
       if (!this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG)) this.looping = true;
       if (this.vClimb && p > 0.1) { this.vClimb = false; this.looping = this.vcLoop = true; } // pull out of the vertical climb: over the top, no path limit
       if (p < (this.vcLoop ? 0.05 : 0.5) || this.vClimb) this.looping = this.vcLoop = false;
-      this.climbT = !this.vClimb && !this.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? this.climbT + dt : 0; // the eased pull settles just under the path limit
+      if (this.vcOut && gamma < (cfg.vClimbDeg - 3) * DEG) this.vcOut = false;
+      this.climbT = !this.vClimb && !this.vcOut && !this.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? this.climbT + dt : 0; // the eased pull settles just under the path limit
       if (this.climbT >= 1) {
         this.vClimb = true;
         this.climbT = 0;
         this.anchorL = inp.ly; this.anchorR = inp.ry;
-      } else if (this.vClimb && p < -0.05) this.vClimb = false;
+      } else if (this.vClimb && p < -0.05) { this.vClimb = false; this.vcOut = true; } // push: back to cruise
       const aoa = Math.min(cfg.aoaPerG * Math.max(this.pullG, 0), 15) * DEG; // body leads the path: visible nose-up
       // Body axes: head (+Y) along the path, back (-Z) = the reference rolled by the bank (+ = right wing down).
       const left0 = vd.clone().cross(this.ref.clone().negate()); // body +X with wings level

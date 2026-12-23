@@ -663,6 +663,14 @@ describe('water', () => {
 });
 
 describe('vertical climb controls', () => {
+  it('a push out of the vertical climb goes back to cruise and does not re-latch', () => {
+    const s = new Suit(); s.pos.y = 50;
+    run(s, { lx: -1, rx: 1 }, 3.5); run(s, ZERO_INPUT, 1);
+    run(s, { ly: 0.6, ry: 0.6 }, 3);
+    expect(s.vClimb).toBe(false);
+    expect(s.mode).toBe('cruise');
+    expect(s.vel.y / s.vel.length()).toBeLessThan(Math.sin(50 * Math.PI / 180));
+  });
   it('a pull out of the vertical climb pitches the path over (not stuck straight up)', () => {
     const s = new Suit(); s.pos.y = 50;
     run(s, { lx: -1, rx: 1 }, 3.5); run(s, ZERO_INPUT, 1);
