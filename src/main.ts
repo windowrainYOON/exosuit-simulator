@@ -998,7 +998,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
-  const inp = readInput(real);
+  const inp = { ...readInput(real) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
   realDt = real;
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
@@ -1027,7 +1027,7 @@ function frame(now: number) {
   // roll, no throttle), so one stick steers the attitude and the path, and with it the chase-cam aim.
   if (snipe && suit.mode === 'cruise') {
     const x = snipe.side === 1 ? inp.rx : inp.lx, y = snipe.side === 1 ? inp.ry : inp.ly;
-    inp.lx = inp.rx = x / 2; inp.ly = inp.ry = y;
+    Object.assign(inp, { lx: x / 2, rx: x / 2, ly: y, ry: y });
   }
   const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : 1);
   if (!paused) updateMissiles(real * ts);

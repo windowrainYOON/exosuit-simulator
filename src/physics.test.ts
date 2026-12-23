@@ -322,6 +322,14 @@ describe('feel fixes', () => {
     run(s, ZERO_INPUT, 1.5);
     expect(Math.abs(s.bank)).toBeLessThan(0.05); // all released: back to level
   });
+  it('cruise: stick right banks right, then pulling (sticks down) turns right; pitch sign unchanged', () => {
+    const s = cruiseAt(70); s.pos.y = 400;
+    run(s, { rx: 1 }, 0.5);
+    const h0 = s.heading, y0 = s.pos.y;
+    run(s, { ly: -0.7, ry: -0.7 }, 1);
+    expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
+    expect(s.pos.y - y0).toBeGreaterThan(-5); // level turn, no dive
+  });
   it('differential-y roll jinks sideways toward the roll', () => {
     const a = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // roll right (reversed in cruise)
     const old = cfg.jinkAccel; cfg.jinkAccel = 0;

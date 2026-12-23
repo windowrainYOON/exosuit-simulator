@@ -265,10 +265,10 @@ export class Suit {
       this.diveS += (dive - this.diveS) * Math.min(1, dt * 3);
       const V = this.vel.length(), vt = cfg.fallVtArch + (cfg.fallVtDive - cfg.fallVtArch) * this.diveS;
       force.addScaledVector(this.vel, (-m * g * V) / (vt * vt)); // drag = g at terminal speed
-      const diff = (yR - yL) / 2, dz = cfg.rollDeadzone;
+      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // roll reversed, as in cruise
       const rollThrow = Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0;
       this.rollAcc = rollThrow ? wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt) : 0;
-      this.bank = wrapPi((Math.abs(sx) >= 0.05 ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG : 0) + this.rollAcc);
+      this.bank = wrapPi((Math.abs(sx) >= 0.05 ? shape(clamp(sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG : 0) + this.rollAcc);
       target = new Quaternion().setFromAxisAngle(Y, this.heading)
         .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + 0.45 * Math.PI * this.diveS))
         .multiply(new Quaternion().setFromAxisAngle(Y, this.bank));
@@ -313,7 +313,7 @@ export class Suit {
       heavy = 1 - cfg.throttleHeavy * Math.max(armThrottle(xL, xR), 0);
       // Sum-x dead zone: a stray hair of sideways must not count as a bank (held below, it would accumulate).
       const sxOn = Math.abs(sx) >= 0.05;
-      // Cruise roll is reversed (user choice): sum x right = left wing down; differential y left up, right down = right.
+      // Cruise roll is reversed (user choice): sum x right = right wing down (bank +); differential y left up, right down = right.
       this.bank = sxOn ? shape(clamp(sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
       // Differential y (left up, right down = right) rolls continuously, faster with bigger throw.
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
