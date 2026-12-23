@@ -241,6 +241,18 @@ const legs = [0.11, -0.11].map((x) => {
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
+let footIk = 0;
+/** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
+ * for hip.rotation (x, z) and knee.rotation.x (knee bends forward: shin back = +). */
+function legIk(d: THREE.Vector3): [number, number, number] {
+  const A = 0.4, B = 0.39; // thigh, shin to sole
+  const L = THREE.MathUtils.clamp(d.length(), 0.2, A + B - 1e-3);
+  const roll = Math.asin(THREE.MathUtils.clamp(d.x / L, -0.5, 0.5));
+  const dir = Math.atan2(-d.z, -d.y); // angle from straight down; + = back
+  const alpha = Math.acos(THREE.MathUtils.clamp((A * A + L * L - B * B) / (2 * A * L), -1, 1));
+  const knee = Math.PI - Math.acos(THREE.MathUtils.clamp((A * A + B * B - L * L) / (2 * A * B), -1, 1));
+  return [dir - alpha, roll, knee];
+}
 /** Damped spring step (zeta 0.6: a little overshoot reads as natural settling). Substeps keep it stable. */
 function spring(p: number, v: number, target: number, w: number, dt: number): [number, number] {
   v += (w * w * (target - p) - 2 * 0.6 * w * v) * dt;
@@ -1237,6 +1249,21 @@ function frame(now: number) {
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1);
+  // Foot planting (two-bone IK): standing on the ground, each sole is solved onto the floor under its hip, so body
+  // lean, the recoil jolt and the crouch bend the knees instead of pushing the feet through or off the floor.
+  footIk += ((suit.onGround && hardPose <= 0 && (suit.mode === 'hover' || (suit.mode === 'ground' && gSpeed < 0.3)) ? 1 : 0) - footIk) * Math.min(1, real * 8);
+  if (footIk > 0.01) {
+    suitObj.updateMatrixWorld();
+    const floorY = suit.pos.y - cfg.comHeight * suit.up().y;
+    for (const [li, l] of legs.entries()) {
+      const hipW = suitObj.localToWorld(l.hip.position.clone());
+      const d = suitObj.worldToLocal(new THREE.Vector3(hipW.x, floorY, hipW.z)).sub(l.hip.position);
+      d.x += (li === 0 ? 1 : -1) * 0.1 * brace; // braced: feet apart
+      const [hx, hz, kb] = legIk(d);
+      l.hip.rotation.set(THREE.MathUtils.lerp(l.q[0], hx, footIk), 0, THREE.MathUtils.lerp(l.q[1], hz, footIk));
+      l.knee.rotation.set(THREE.MathUtils.lerp(l.q[2], kb, footIk), 0, 0);
+    }
+  }
 
   // Thrust flicker; the nozzle glow grows with the plume length.
   for (const { f, glow: gl } of flames) {
