@@ -274,7 +274,7 @@ export class Suit {
       this.diveS += (dive - this.diveS) * Math.min(1, dt * 3);
       const V = this.vel.length(), vt = cfg.fallVtArch + (cfg.fallVtDive - cfg.fallVtArch) * this.diveS;
       force.addScaledVector(this.vel, (-m * g * V) / (vt * vt)); // drag = g at terminal speed
-      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone / 2; // dead zone on the raw up/down gap |yL - yR| only // roll reversed, as in cruise
+      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // y only: half the up/down gap past 0.7 (gap 1.4) // roll reversed, as in cruise
       const rollThrow = Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0;
       this.rollAcc = rollThrow ? wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt) : 0;
       this.bank = wrapPi((Math.abs(sx) >= 0.05 ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG : 0) + this.rollAcc);
@@ -334,7 +334,7 @@ export class Suit {
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
       const p = this.pitchLatch ? 0 : -sy;
-      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone / 2; // dead zone on the raw up/down gap |yL - yR| only
+      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // y only: half the up/down gap past 0.7 (gap 1.4)
       const rollThrow = (Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0) * heavy; // + = right
       if (rollThrow) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.

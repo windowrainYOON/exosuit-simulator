@@ -128,9 +128,11 @@ export function setupTouch(root: HTMLElement) {
       const d = Math.hypot(dx, dy);
       if (d > R) { dx *= R / d; dy *= R / d; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`; // 1:1 with the finger
-      // Radial dead zone: thumb wobble under DZ_PX reads as zero; the rest rescales to 0..1.
-      const k = d < DZ_PX ? 0 : (Math.min(d, R) - DZ_PX) / (R - DZ_PX) / Math.min(d, R);
-      set(dx * k, -dy * k);
+      // Radial dead zone: thumb wobble under DZ_PX reads as zero. Each axis is then clamped on its own (from the raw
+      // pull, not the drawn knob), so y is the net vertical pull however far the thumb also went sideways.
+      const rx = e.clientX - ox, ry = e.clientY - oy, f = d < DZ_PX ? 0 : (d - DZ_PX) / d / (R - DZ_PX);
+      const c = (v: number) => Math.max(-1, Math.min(1, v));
+      set(c(rx * f), c(-ry * f));
     });
     recenters.push(() => {
       if (id === -1) return;
