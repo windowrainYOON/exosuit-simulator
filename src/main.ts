@@ -445,6 +445,11 @@ const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rota
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
 scene.add(vapor);
 let vaporS = 0, lastSpeed = 0;
+// Sonic boom: as the vapor cone forms, a shock ring breaks off the suit and spreads out to 80 m in 1 s, fading.
+const boom = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+boom.visible = false;
+scene.add(boom);
+let boomT = -1;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
 // Chest reactor beam (hover only): both fire buttons held: the body turns to the target (CHEST_AIM s), charges 0.8 s, fires. Wide beam toward the lock closest to the aim (or straight
@@ -1061,7 +1066,20 @@ function frame(now: number) {
     // Vapor cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
     const vaporOn = suit.mode === 'cruise' && suit.throttle > 0.05 && speed > lastSpeed && speed > 300 / 3.6 && speed < 310 / 3.6;
     lastSpeed = speed;
+    if (vaporOn && vaporS < 0.02 && boomT < 0) { // vapor cone forming: boom
+      boomT = 0;
+      boom.position.copy(suit.pos);
+      boom.lookAt(suit.pos.clone().add(suit.vel));
+      landShake = Math.max(landShake, 0.5);
+      navigator.vibrate?.(120);
+    }
     vaporS += ((vaporOn ? 1 : 0) - vaporS) * Math.min(1, real * 10);
+    if (boomT >= 0) boomT = (boomT += real) > 1 ? -1 : boomT;
+  }
+  boom.visible = boomT >= 0;
+  if (boom.visible) {
+    boom.scale.setScalar(2 + 78 * Math.sqrt(boomT)); // fast at first, slowing as it spreads
+    (boom.material as THREE.MeshBasicMaterial).opacity = 0.6 * (1 - boomT);
   }
   vapor.visible = vaporS > 0.02;
   if (vapor.visible) {
