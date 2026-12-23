@@ -1209,11 +1209,11 @@ function frame(now: number) {
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   // Walking: thighs up in frame (~3 m); running: further out (~4.5 m).
   const dist = cruise ? 7 * dolly : walk ? 3 + 1.5 * runS : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
-  // Vertical climb (vcS): above the head, looking down at the suit rising toward it (ground below).
-  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55 - 0.2 * vcS).addScaledVector(rightV, 0.7 - 0.4 * vcS).addScaledVector(Y, -0.3 + 1.5 * vcS).normalize().multiplyScalar(1 + 0.2 * vcS);
+  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0), 0)) // hover: eye level up close; free fall: above, looking down
     .lerp(wing.multiplyScalar(dist), climbS)
-    .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
+    .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS) // close in: over the right shoulder; drag turn: further aside
+    .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 5).addScaledVector(Y, 2.5), vcS); // vertical climb: wingman ~5 m to the side, 2.5 m above
   // Repulsor attack camera. Cruise: from the press, close in over the shoulder (~3 m) and look at the target.
   // Hover / ground: in attack mode (charging, chest beam, braced stance) within 1 m over the shoulder away from the
   // firing hand, the suit pushed to one side so the aimed target is clear.
