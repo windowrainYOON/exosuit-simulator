@@ -189,9 +189,9 @@ describe('cruise', () => {
     return Math.atan2(-b.dot(left), b.y);
   };
 
-  it('differential y (left down, right up) rolls right; bigger throw rolls faster', () => {
-    const small = run(cruising(), { ...TUCK, ly: -0.3, ry: 0.3 }, 0.3);
-    const big = run(cruising(), { ...TUCK, ly: -1, ry: 1 }, 0.3);
+  it('cruise roll reversed: differential y (left up, right down) rolls right; bigger throw rolls faster', () => {
+    const small = run(cruising(), { ...TUCK, ly: 0.3, ry: -0.3 }, 0.3);
+    const big = run(cruising(), { ...TUCK, ly: 1, ry: -1 }, 0.3);
     expect(roll(small)).toBeGreaterThan(0);
     expect(roll(big)).toBeGreaterThan(roll(small) * 2);
   });
@@ -219,10 +219,10 @@ describe('cruise', () => {
     expect(run(s, { ...TUCK, ly: -1, ry: -1 }, 0.3).gLoad).toBeGreaterThan(5);
   });
 
-  it('right stick right banks left and turns left', () => {
+  it('cruise roll reversed: right stick right banks right and turns right', () => {
     const s = run(cruising(), { rx: 1 }, 3);
-    expect(s.bank).toBeLessThan(0);
-    expect(s.vel.x).toBeGreaterThan(0);
+    expect(s.bank).toBeGreaterThan(0);
+    expect(s.vel.x).toBeLessThan(0);
   });
 
   it('full roll reaches 70 deg bank within 0.5 s', () => {
@@ -312,7 +312,7 @@ describe('feel fixes', () => {
   it('roll, then release the roll and pull: bank holds, level turn', () => {
     const s = cruiseAt(70); s.pos.y = 300;
     const rate = cfg.rollRateMax; cfg.rollRateMax = 5.5; // this checks the bank hold, not the roll rate
-    run(s, { ly: -1, ry: 1 }, 0.28); // diff-y roll right, about 60 deg
+    run(s, { ly: 1, ry: -1 }, 0.28); // diff-y roll right (reversed in cruise), about 60 deg
     cfg.rollRateMax = rate;
     const h0 = s.heading;
     run(s, { ly: -1, ry: -1 }, 1.5);
@@ -323,9 +323,9 @@ describe('feel fixes', () => {
     expect(Math.abs(s.bank)).toBeLessThan(0.05); // all released: back to level
   });
   it('differential-y roll jinks sideways toward the roll', () => {
-    const a = run(cruiseAt(60), { ly: -1, ry: 1 }, 0.5); // roll right
+    const a = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // roll right (reversed in cruise)
     const old = cfg.jinkAccel; cfg.jinkAccel = 0;
-    const b = run(cruiseAt(60), { ly: -1, ry: 1 }, 0.5); // same roll without the jink
+    const b = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // same roll without the jink
     cfg.jinkAccel = old;
     expect(b.pos.x - a.pos.x).toBeGreaterThan(1.5); // jink pushed it further right (-X)
   });

@@ -313,12 +313,13 @@ export class Suit {
       heavy = 1 - cfg.throttleHeavy * Math.max(armThrottle(xL, xR), 0);
       // Sum-x dead zone: a stray hair of sideways must not count as a bank (held below, it would accumulate).
       const sxOn = Math.abs(sx) >= 0.05;
-      this.bank = sxOn ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
-      // Differential y (left down, right up = right) rolls continuously, faster with bigger throw.
+      // Cruise roll is reversed (user choice): sum x right = left wing down; differential y left up, right down = right.
+      this.bank = sxOn ? shape(clamp(sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
+      // Differential y (left up, right down = right) rolls continuously, faster with bigger throw.
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
       const p = this.pitchLatch ? 0 : -sy;
-      const diff = (yR - yL) / 2, dz = cfg.rollDeadzone;
+      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone;
       const rollThrow = (Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0) * heavy; // + = right
       if (rollThrow) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
