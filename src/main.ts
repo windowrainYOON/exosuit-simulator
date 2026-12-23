@@ -977,7 +977,8 @@ function drawTargets() {
     c.fillText('RKT', scr[snipeLock].x, scr[snipeLock].y - 24);
   }
   // Radar: heading-up (camera), 2.2 km range, top right.
-  const R = Math.min(56, H * 0.13), cx = W - R - 16, cy = 70 + R, range = 2200;
+  const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
+  const R = Math.max(24, Math.min(56, H * 0.13, (boxTop - 78) / 2)), cx = W - R - 16, cy = 70 + R, range = 2200; // stays above the box
   const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
   c.strokeStyle = 'rgba(120,255,160,0.9)';
   c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
