@@ -78,6 +78,7 @@ export class Suit {
   vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
   climbT = 0; // s spent climbing past vClimbDeg upright, not looping (vertical climb entry)
   looping = false; // cruise: full pull latched until the pull eases under half
+  vcLoop = false; // looping started by a pull out of the vertical climb: latched until the pull is released
   ref = new Vector3(); // cruise: wings-level back direction, perpendicular to the velocity (carried along near vertical)
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
   pullG = 0; // cruise pull g after the onset limit
@@ -322,7 +323,13 @@ export class Suit {
       // Sum-x dead zone: a stray hair of sideways must not count as a bank (held below, it would accumulate).
       const sxOn = Math.abs(sx) >= 0.05;
       // Only the differential roll is reversed (user choice): sum x right = left wing down (bank -, as before); differential y left up, right down = right.
-      this.bank = sxOn ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
+      // Sideways alone (both sticks together or one stick): no roll, the reaction turns the path (stick right = left turn).
+      // Only a stick pushed diagonally (x and y both past diagDz) shifts the weight and banks, by that stick's x.
+      const diag = (x: number, y: number) => (Math.abs(x) > cfg.diagDz && Math.abs(y) > cfg.diagDz ? x : 0);
+      const bx = clamp(diag(xL, yL) + diag(xR, yR), -1, 1), bxOn = Math.abs(bx) >= 0.05;
+      const yawIn = bxOn ? 0 : sxOn ? sx : 0;
+      if (yawIn && !this.gcas) this.vel.applyAxisAngle(Y, shape(clamp(yawIn, -1, 1)) / 82 * cfg.cruiseYawRate * heavy * dt); // shape() tops out at 82
+      this.bank = bxOn ? shape(clamp(-bx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
       // Differential y (left up, right down = right) rolls continuously, faster with bigger throw.
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
@@ -334,7 +341,7 @@ export class Suit {
       const side = vd.clone().cross(Y);
       if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
       // Pulling: the sum-x stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
-      else if (p > 0.05) this.rollAcc = sxOn ? this.inv : prevBank;
+      else if (p > 0.05) this.rollAcc = bxOn ? this.inv : prevBank;
       else this.rollAcc = this.inv = 0; // all released: roll back upright (over the top: half roll out)
       this.bank = wrapPi(this.bank + this.rollAcc);
       if (this.gcas) this.bank = this.rollAcc = this.inv = 0; // wings level for the pull-out
@@ -342,7 +349,8 @@ export class Suit {
       const upright = Math.abs(this.bank) < 15 * DEG;
       // Full pull, wings level (or inverted over the top) = loop, latched until the pull eases under half.
       if (!this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG)) this.looping = true;
-      if (p < 0.5 || this.vClimb) this.looping = false;
+      if (this.vClimb && p > 0.1) { this.vClimb = false; this.looping = this.vcLoop = true; } // pull out of the vertical climb: over the top, no path limit
+      if (p < (this.vcLoop ? 0.05 : 0.5) || this.vClimb) this.looping = this.vcLoop = false;
       this.climbT = !this.vClimb && !this.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? this.climbT + dt : 0; // the eased pull settles just under the path limit
       if (this.climbT >= 1) {
         this.vClimb = true;

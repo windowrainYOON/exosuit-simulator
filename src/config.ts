@@ -43,6 +43,8 @@ export const cfg = {
   cruiseMaxAccel: 35, // extra with arms fully tucked; top ~90 m/s
   dragCruise: 0.0046, // 1/m; top speed ~90 m/s
   airbrake: 2, // drag multiplier at full brake
+  cruiseYawRate: 1.2, // rad/s path turn at full sideways stick (no bank)
+  diagDz: 0.3, // cruise: a stick needs x and y both past this to count as diagonal (bank)
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
   rollRateMax: 7.7, // rad/s continuous roll at full differential y

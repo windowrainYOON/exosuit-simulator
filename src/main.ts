@@ -651,7 +651,7 @@ let ltWas = false, rtWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
 const atkAt = new THREE.Vector3();
-let hardPose = 0, softDip = 0, climbS = 0, vcS = 0; // landing pose timers, smoothed wingman-camera blend
+let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let camYaw = 0; // hover camera direction, trails the body's facing
@@ -1209,11 +1209,10 @@ function frame(now: number) {
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   // Walking: thighs up in frame (~3 m); running: further out (~4.5 m).
   const dist = cruise ? 7 * dolly : walk ? 3 + 1.5 * runS : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
-  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7).addScaledVector(Y, -0.3).normalize();
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0), 0)) // hover: eye level up close; free fall: above, looking down
-    .lerp(wing.multiplyScalar(dist), climbS)
-    .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS) // close in: over the right shoulder; drag turn: further aside
-    .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 5).addScaledVector(Y, 2.5), vcS); // vertical climb: wingman ~5 m to the side, 2.5 m above
+    .addScaledVector(rightV, cruise ? 0 : (walk ? 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) : 0) + 0.5 * dragS) // walking close in: over the right shoulder; drag turn: further aside
+    // Steep climb, loop, vertical climb: one wingman spot ~3 m to the side, 1 m above (one target, so the hand-over is smooth).
+    .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 3).addScaledVector(Y, 1), Math.max(climbS, vcS));
   // Repulsor attack camera. Cruise: from the press, close in over the shoulder (~3 m) and look at the target.
   // Hover / ground: in attack mode (charging, chest beam, braced stance) within 1 m over the shoulder away from the
   // firing hand, the suit pushed to one side so the aimed target is clear.
@@ -1254,7 +1253,7 @@ function frame(now: number) {
     const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkAt.clone().sub(camera.position).normalize();
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
   }
-  if (vcS > 0.01) lookP.lerp(suit.pos, vcS); // vertical climb: look straight at the suit
+  if (Math.max(climbS, vcS) > 0.01) lookP.lerp(suit.pos, Math.max(climbS, vcS)); // wingman: look straight at the suit
   camera.lookAt(lookP);
   if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction: body cam behind and above the aiming shoulder,
     // a little outside it, so the aiming arm and the open bay on its outer side sit low at the side of the frame.
@@ -1275,6 +1274,9 @@ function frame(now: number) {
   else if (lookId === -1 && !snipe && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
   camera.fov = fovView;
+  // Hover: the suit sits at the left third of the screen (view window shifted by 1/6 of the width).
+  if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 : 0) - sideS) * Math.min(1, real * 3);
+  if (sideS > 0.001) camera.setViewOffset(innerWidth, innerHeight, (innerWidth / 6) * sideS, 0, innerWidth, innerHeight); else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 
   if (dbgGroup.visible) {

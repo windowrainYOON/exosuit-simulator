@@ -227,14 +227,19 @@ describe('cruise', () => {
     expect(run(s, { ...TUCK, ly: -1, ry: -1 }, 0.3).gLoad).toBeGreaterThan(5);
   });
 
-  it('right stick right banks left and turns left (sum x not reversed)', () => {
-    const s = run(cruising(), { rx: 1 }, 3);
+  it('right stick right alone turns left without banking (reaction only)', () => {
+    const s = run(cruising(), { rx: 1 }, 1);
+    expect(Math.abs(s.bank)).toBeLessThan(2 * Math.PI / 180);
+    expect(s.vel.x).toBeGreaterThan(0);
+  });
+  it('right stick pushed diagonally banks left (weight shift) and turns left', () => {
+    const s = run(cruising(), { rx: 1, ry: -0.5 }, 3);
     expect(s.bank).toBeLessThan(0);
     expect(s.vel.x).toBeGreaterThan(0);
   });
 
   it('full roll reaches 70 deg bank within 0.5 s', () => {
-    const s = run(cruising(), { lx: 1, rx: 1 }, 0.5);
+    const s = run(cruising(), { lx: 1, ly: -0.35, rx: 1, ry: -0.35 }, 0.5); // diagonal = bank
     const back = new Vector3(0, 0, -1).applyQuaternion(s.q); // lift axis tilts toward the turn
     expect(Math.acos(back.y) * 180 / Math.PI).toBeGreaterThan(70);
   });
@@ -243,7 +248,7 @@ describe('cruise', () => {
     const turn = (pull: number) => {
       const s = run(cruising(), TUCK, 3); // ~80 m/s
       const h0 = Math.atan2(s.vel.x, s.vel.z);
-      run(s, { lx: 1, rx: -0.0001, ly: -pull, ry: -pull }, 2); // bank left (+ x) and pull
+      run(s, { lx: 1, rx: -0.0001, ly: -Math.max(pull, 0.35), ry: -pull }, 2); // left stick diagonal = bank left, and pull
       return Math.abs(Math.atan2(s.vel.x, s.vel.z) - h0);
     };
     const rollOnly = turn(0), rollPull = turn(1);
@@ -332,7 +337,7 @@ describe('feel fixes', () => {
   });
   it('cruise: stick left banks right, then pulling (sticks down) turns right; pitch sign unchanged', () => {
     const s = cruiseAt(70); s.pos.y = 400;
-    run(s, { rx: -1 }, 0.5);
+    run(s, { rx: -1, ry: -0.4 }, 0.5);
     const h0 = s.heading, y0 = s.pos.y;
     run(s, { ly: -0.7, ry: -0.7 }, 1);
     expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
@@ -350,8 +355,8 @@ describe('feel fixes', () => {
       const s = run(cruiseAt(60), inp, 0.5), b = new Vector3(0, 0, -1).applyQuaternion(s.q);
       return Math.acos(Math.min(1, b.y)); // body tilt from belly-down level
     };
-    const accel = bankAfter({ lx: -1, rx: 0.6 }); // throttle 0.6, sum x -0.4
-    const cruise = bankAfter({ lx: -0.4, rx: 0 }); // same sum x, no throttle
+    const accel = bankAfter({ lx: -1, ly: -0.4, rx: 0.6, ry: -0.4 }); // throttle 0.6, diagonal x -0.4
+    const cruise = bankAfter({ lx: -0.4, ly: -0.4, ry: -0.4 }); // same diagonal x, no throttle
     expect(accel).toBeLessThan(cruise * 0.7);
   });
   it('thumb mismatch while pulling does not roll', () => {
@@ -648,6 +653,17 @@ describe('water', () => {
     expect(hard).toBe(false);
     expect(feet(s)).toBeGreaterThan(WATER_FLOOR - 0.05);
     expect(s.mode).toBe('hover');
+  });
+});
+
+describe('vertical climb controls', () => {
+  it('a pull out of the vertical climb pitches the path over (not stuck straight up)', () => {
+    const s = new Suit(); s.pos.y = 50;
+    run(s, { lx: -1, rx: 1 }, 3.5); run(s, ZERO_INPUT, 1);
+    expect(s.vClimb).toBe(true);
+    run(s, { ly: -1, ry: -1 }, 1);
+    expect(s.vClimb).toBe(false);
+    expect(s.vel.y / s.vel.length()).toBeLessThan(0.8); // over 37 deg off vertical
   });
 });
 

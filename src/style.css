@@ -31,7 +31,7 @@ body.nohud #show { display: block; }
 .base.on { opacity: 1; }
 .knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
 /* Beside the inner side of the HUD speed / altitude boxes (10% in, 45% down), clear of their readouts. */
-.trig { position: fixed; top: calc(25vh - 22px); width: 64px; z-index: 2; }
+.trig { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 64px); width: 64px; z-index: 2; }
 .trig.lt { left: calc(10vw + 84px); }
 .trig.rt { right: calc(10vw + 84px); }
 @media (pointer: fine) { .zone, .trig { display: none; } }
@@ -44,7 +44,7 @@ body.nohud #show { display: block; }
 body.nohud #hudc { display: none; }
 .trig { color: #ff6b6b; border-color: rgba(255, 107, 107, 0.6); } /* LT / RT fire the left / right hand */
 /* Onboarding mission panel: top center, under the tool bar; only Skip takes touches. */
-#ob { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 56px); left: 50%; transform: translateX(-50%); max-width: min(560px, 70vw); display: flex; gap: 10px; align-items: center; padding: 8px 8px 8px 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(120, 255, 160, 0.6); border-radius: 8px; color: #fff; font-size: 14px; line-height: 1.4; z-index: 3; pointer-events: none; }
+#ob { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 56px); left: 50%; transform: translateX(-50%); max-width: min(560px, 44vw); display: flex; gap: 10px; align-items: center; padding: 8px 8px 8px 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(120, 255, 160, 0.6); border-radius: 8px; color: #fff; font-size: 14px; line-height: 1.4; z-index: 3; pointer-events: none; }
 #ob .n { color: #7fff9f; white-space: nowrap; }
 #ob .t { flex: 1; }
 #ob button { pointer-events: auto; flex: none; }
