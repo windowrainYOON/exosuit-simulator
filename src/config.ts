@@ -45,7 +45,7 @@ export const cfg = {
   airbrake: 2, // drag multiplier at full brake
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
-  rollRateMax: 5.5, // rad/s continuous roll at full differential y
+  rollRateMax: 11, // rad/s continuous roll at full differential y
   throttleHeavy: 0.7, // 0..1: arms spread to accelerate make roll/bank this much duller (big rolls while speeding up)
   jinkAccel: 15, // m/s^2 sideways push toward a differential-y roll (evasive jink)
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)

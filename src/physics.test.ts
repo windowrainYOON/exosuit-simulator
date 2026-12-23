@@ -311,7 +311,9 @@ describe('feel fixes', () => {
   });
   it('roll, then release the roll and pull: bank holds, level turn', () => {
     const s = cruiseAt(70); s.pos.y = 300;
+    const rate = cfg.rollRateMax; cfg.rollRateMax = 5.5; // this checks the bank hold, not the roll rate
     run(s, { ly: -1, ry: 1 }, 0.28); // diff-y roll right, about 60 deg
+    cfg.rollRateMax = rate;
     const h0 = s.heading;
     run(s, { ly: -1, ry: -1 }, 1.5);
     expect(Math.abs(s.bank)).toBeGreaterThan(60 * Math.PI / 180);

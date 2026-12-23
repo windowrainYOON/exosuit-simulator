@@ -170,15 +170,13 @@ const arms = [0.3, -0.3].map((x) => { // left (+X), right (-X)
   lid.position.set(sg * 0.02, 0, 0.04); // hinge on the front edge
   lid.add(part(new THREE.BoxGeometry(0.008, 0.22, 0.08), metal, 0, 0, -0.04));
   const rack = new THREE.Group();
-  for (const z of [-0.025, 0, 0.025]) {
-    rack.add(part(new THREE.CylinderGeometry(0.011, 0.011, 0.15, 8), rocketMat, 0, 0, z));
-    rack.add(part(new THREE.ConeGeometry(0.011, 0.03, 8), rocketTip, 0, -0.09, z).rotateX(Math.PI)); // nose toward the hand
-  }
+  rack.add(part(new THREE.CylinderGeometry(0.014, 0.014, 0.16, 8), rocketMat, 0, 0)); // one rocket per shot
+  rack.add(part(new THREE.ConeGeometry(0.014, 0.04, 8), rocketTip, 0, -0.1).rotateX(Math.PI)); // nose toward the hand
   bay.add(lid, rack);
   elbow.add(bay);
   pivot.add(elbow);
   suitObj.add(pivot);
-  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3(), sg, lid, rack, bayS: 0 };
+  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3(), sg, lid, rack, bayS: 0, fired: false };
 });
 const legs = [0.11, -0.11].map((x) => {
   const hip = new THREE.Group();
@@ -229,7 +227,7 @@ const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
 const inBuilding = (x: number, z: number, y: number, m: number) => nearBuildings(x, z, m).some((b) => Math.abs(x - b.x) < b.hx + m && Math.abs(z - b.z) < b.hz + m && y < b.h + m);
 const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
   do {
-    const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 1200;
+    const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 4700;
     v.set(cx + Math.sin(a) * r, 15 + ernd() * 140, cz + Math.cos(a) * r);
   } while (inBuilding(v.x, v.z, v.y, 5));
   return v;
@@ -239,13 +237,14 @@ for (let i = 0; i < 36; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 
 const GROUND_N = road.x.length ? 12 : 0, GROUND_SPEED = 11, AIR_N = enemies.length;
 const gFrom: number[] = [], gTo: number[] = [], gT: number[] = []; // per ground target: edge nodes, metres along it
 const isGround = (i: number) => i >= AIR_N;
-/** A random road node 200-1200 m from (cx, cz); the target heads to one of its neighbours. */
+/** A random road node 200 m to 1.2-5 km from (cx, cz); the target heads to one of its neighbours. */
 function placeGround(k: number, cx: number, cz: number) {
   let a = 0;
+  const rmax = 1200 + ernd() * 3800;
   for (let t = 0; t < 400; t++) {
     a = Math.floor(ernd() * road.x.length);
     const d = Math.hypot(road.x[a] - cx, road.z[a] - cz);
-    if (d > 200 && d < 1200 && road.adj[a].length) break;
+    if (d > 200 && d < rmax && road.adj[a].length) break;
   }
   gFrom[k] = a; gTo[k] = road.adj[a][Math.floor(ernd() * road.adj[a].length)] ?? a; gT[k] = 0;
 }
@@ -256,7 +255,7 @@ function respawnEnemy(i: number) {
   else placeEnemy(enemies[i], false, suit.pos.x, suit.pos.z);
 }
 // Air hostiles wander at ~100 km/h on curving paths: the turn rate drifts at random; a building ahead forces a hard turn; past
-// 1.5 km from the suit they turn back toward it, past 3 km they reappear near it (so most stay around the player).
+// 4 km from the suit they turn back toward it, past 5 km they reappear near it (so most stay around the player).
 const ENEMY_SPEED = 28, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
 function moveEnemies(dt: number) {
   enemies.forEach((e, i) => {
@@ -269,7 +268,7 @@ function moveEnemies(dt: number) {
       while (gT[k] >= len) { // next edge: not back, unless a dead end; far from the suit, the neighbour closest to it
         gT[k] -= len;
         const next = road.adj[b].filter((c) => c !== a), opts = next.length ? next : road.adj[b];
-        const far = Math.hypot(road.x[b] - suit.pos.x, road.z[b] - suit.pos.z) > 1500;
+        const far = Math.hypot(road.x[b] - suit.pos.x, road.z[b] - suit.pos.z) > 4000;
         const c = far ? opts.reduce((p, q) => (Math.hypot(road.x[q] - suit.pos.x, road.z[q] - suit.pos.z) < Math.hypot(road.x[p] - suit.pos.x, road.z[p] - suit.pos.z) ? q : p))
           : opts[Math.floor(Math.random() * opts.length)];
         a = gFrom[k] = b; b = gTo[k] = c;
@@ -277,15 +276,15 @@ function moveEnemies(dt: number) {
       }
       const f = gT[k] / len;
       e.set(road.x[a] + (road.x[b] - road.x[a]) * f, 1, road.z[a] + (road.z[b] - road.z[a]) * f);
-      if (Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z) > 3000) respawnEnemy(i);
+      if (Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z) > 5000) respawnEnemy(i);
       return;
     }
     const ox = e.x - suit.pos.x, oz = e.z - suit.pos.z, od = Math.hypot(ox, oz);
-    if (od > 3000) { respawnEnemy(i); return; }
+    if (od > 5000) { respawnEnemy(i); return; }
     eTurn[i] = THREE.MathUtils.clamp(eTurn[i] + (Math.random() - 0.5) * 1.5 * dt, -0.35, 0.35);
     const a = eHead[i], fx = Math.sin(a), fz = Math.cos(a);
     if (inBuilding(e.x + fx * 40, e.z + fz * 40, e.y, 8) || inBuilding(e.x + fx * 15, e.z + fz * 15, e.y, 8)) eTurn[i] = Math.sign(eTurn[i] || 1) * 1.6;
-    else if (od > 1500) eTurn[i] = Math.sign(fz * -ox - fx * -oz || 1) * 0.6; // back toward the suit
+    else if (od > 4000) eTurn[i] = Math.sign(fz * -ox - fx * -oz || 1) * 0.6; // back toward the suit
     eHead[i] += eTurn[i] * dt;
     const nx = e.x + Math.sin(eHead[i]) * ENEMY_SPEED * dt, nz = e.z + Math.cos(eHead[i]) * ENEMY_SPEED * dt;
     if (!inBuilding(nx, nz, e.y, 2)) e.set(nx, e.y, nz); // never into a wall: turn in place instead
@@ -322,7 +321,7 @@ const fill = (g: THREE.BufferGeometry, ps: THREE.Vector3[], cs?: THREE.Color[]) 
 };
 const missileGeo = pool(64);
 scene.add(points(missileGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false })));
-const flashes: { m: THREE.Mesh; age: number }[] = [];
+const flashes: { m: THREE.Mesh; age: number; s?: number }[] = []; // s: size multiplier
 // Smoke trail: puffs every ~1.5 m along each missile path, fading into the sky color over SMOKE_LIFE s.
 const SMOKE_LIFE = 1.6, smoke: { p: THREE.Vector3; age: number }[] = [];
 const smokeGeo = pool(6000, true);
@@ -335,18 +334,55 @@ const puff = (() => { // soft round sprite so near puffs are not big squares
 })();
 scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
-// Water spray (white puffs fading out): hover downwash within 20 m blows a ring out across the water; a low, fast cruise
-// pass leaves a wake of spray thrown out to both sides (a V behind the suit) and up.
-const SPRAY_LIFE = 1.2, spray: { p: THREE.Vector3; v: THREE.Vector3; age: number }[] = [];
-const sprayGeo = pool(3000, true), sprayNew = new THREE.Color(0xffffff);
+// Puffs that fly, fall and fade into the sky color: spray / dust (world-size) and explosion debris (pixel-size).
+type Puff = { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number; c: THREE.Color };
+const spray: Puff[] = [], debris: Puff[] = [];
+const sprayGeo = pool(3000, true), debrisGeo = pool(1000, true);
 scene.add(points(sprayGeo, new THREE.PointsMaterial({ size: 1.7, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
+scene.add(points(debrisGeo, new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, vertexColors: true, fog: false })));
+const WHITE = new THREE.Color(0xffffff), DUST = new THREE.Color(0xcfc6b4), FIRE = new THREE.Color(0xffa040);
+function stepPuffs(list: Puff[], geo: THREE.BufferGeometry, dt: number) {
+  for (let j = list.length - 1; j >= 0; j--) {
+    const f = list[j];
+    f.age += dt;
+    if (f.age > f.life) { list.splice(j, 1); continue; }
+    f.v.y -= 6 * dt; f.v.multiplyScalar(1 - 1.2 * dt);
+    f.p.addScaledVector(f.v, dt);
+    if (f.p.y < 0.2) { f.p.y = 0.2; f.v.y = 0; }
+  }
+  const max = (geo.getAttribute('position') as THREE.BufferAttribute).count;
+  if (list.length > max) list.splice(0, list.length - max);
+  fill(geo, list.map((f) => f.p), list.map((f) => f.c.clone().lerp(sky, f.age / f.life)));
+}
+// Hover downwash within 20 m: over water, rings spread out from under the suit at a steady beat; on land, dust blows out.
+// A low, fast cruise pass over water throws a wake of spray out to both sides (a V behind the suit) and up.
+const rings = Array.from({ length: 8 }, () => {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0, depthWrite: false }));
+  m.visible = false; scene.add(m);
+  return { m, age: 0, k: 0 };
+});
+let ringT = 0;
 function updateSpray(dt: number) {
   const alt = suit.pos.y - cfg.comHeight, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length();
-  if (suit.water && suit.mode === 'hover' && alt < 20) { // downwash
-    const k = 1 - alt / 20;
-    for (let q = 0; q < k * 200 * dt + Math.random(); q++) {
-      const a = Math.random() * Math.PI * 2, r = 0.5 + k * 1.5 + Math.random(), out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
-      spray.push({ p: new THREE.Vector3(suit.pos.x + out.x * r, 0.2, suit.pos.z + out.z * r), v: out.multiplyScalar(5 + 12 * k * Math.random()).setY(0.5 + 2.5 * k * Math.random()), age: 0 });
+  const wash = suit.mode === 'hover' && alt < 20 ? 1 - alt / 20 : 0;
+  ringT -= dt;
+  if (suit.water && wash > 0 && ringT <= 0) { // a new ring every 0.25-0.45 s, stronger when lower
+    ringT = 0.45 - 0.2 * wash;
+    const r = rings.reduce((a, b) => (a.m.visible && (!b.m.visible || b.age > a.age) ? b : a));
+    r.age = 0; r.k = wash; r.m.visible = true; r.m.position.set(suit.pos.x, 0.15, suit.pos.z);
+  }
+  for (const r of rings) {
+    if (!r.m.visible) continue;
+    r.age += dt;
+    r.m.scale.setScalar(1 + r.age * (8 + 10 * r.k)); // out to ~30 m, past what the hover camera sees under the suit
+    (r.m.material as THREE.MeshBasicMaterial).opacity = Math.min(1, 0.4 + r.k) * (1 - r.age / 2.5);
+    r.m.visible = r.age < 2.5;
+  }
+  if (!suit.water && wash > 0) { // dust
+    for (let q = 0; q < wash * 200 * dt + Math.random(); q++) {
+      const a = Math.random() * Math.PI * 2, r = 0.5 + wash * 1.5 + Math.random(), out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+      spray.push({ p: new THREE.Vector3(suit.pos.x + out.x * r, 0.2, suit.pos.z + out.z * r), v: out.multiplyScalar(5 + 12 * wash * Math.random()).setY(0.5 + 2.5 * wash * Math.random()), age: 0, life: 1.2, c: DUST });
     }
   }
   if (suit.water && suit.mode === 'cruise' && alt < 30 && hs > 25) { // wake
@@ -354,25 +390,61 @@ function updateSpray(dt: number) {
     for (let q = 0; q < k * 500 * dt + Math.random() * k; q++) {
       const sg = Math.random() < 0.5 ? 1 : -1, back = Math.random() * hs * dt;
       spray.push({ p: new THREE.Vector3(suit.pos.x, 0.2, suit.pos.z).addScaledVector(f, -back),
-        v: side.clone().multiplyScalar(sg * (6 + 14 * k * Math.random())).addScaledVector(f, hs * (0.3 + 0.4 * Math.random())).setY(1 + 9 * k * Math.random()), age: 0 }); // dragged along by the pass a moment
+        v: side.clone().multiplyScalar(sg * (6 + 14 * k * Math.random())).addScaledVector(f, hs * (0.3 + 0.4 * Math.random())).setY(1 + 9 * k * Math.random()), age: 0, life: 1.2, c: WHITE }); // dragged along by the pass a moment
     }
   }
-  for (let j = spray.length - 1; j >= 0; j--) {
-    const f = spray[j];
-    f.age += dt;
-    if (f.age > SPRAY_LIFE) { spray.splice(j, 1); continue; }
-    f.v.y -= 6 * dt; f.v.multiplyScalar(1 - 1.2 * dt);
-    f.p.addScaledVector(f.v, dt);
-    if (f.p.y < 0.2) { f.p.y = 0.2; f.v.y = 0; }
-  }
-  if (spray.length > 3000) spray.splice(0, spray.length - 3000);
-  fill(sprayGeo, spray.map((f) => f.p), spray.map((f) => sprayNew.clone().lerp(sky, f.age / SPRAY_LIFE)));
+  stepPuffs(spray, sprayGeo, dt);
+  stepPuffs(debris, debrisGeo, dt);
 }
-// Vapor cone: accelerating past 300 km/h, a pale shell wraps the shoulders, apex forward along the velocity.
+/** Rocket hit: a big flash, burning debris flung out, a smoke cloud. */
+function explode(at: THREE.Vector3) {
+  const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, fog: false }));
+  f.position.copy(at); scene.add(f); flashes.push({ m: f, age: 0, s: Math.max(3, at.distanceTo(camera.position) / 250) }); // still reads far away
+  for (let q = 0; q < 120; q++) debris.push({ p: at.clone(), v: new THREE.Vector3().randomDirection().multiplyScalar(20 + 60 * Math.random()), age: 0, life: 0.8 + Math.random(), c: FIRE });
+  for (let q = 0; q < 40; q++) smoke.push({ p: at.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(8 * Math.random())), age: 0 });
+}
+// Onboarding (first visit, or ?onboarding): one short mission at a time, checked every frame; Skip ends it for good.
+const obRef = new THREE.Vector3();
+let obStep = -1, obTurn = 0, obHead = 0, obKills = 0, obLaunched = false, obDone = 0;
+let kills = 0; // hostiles destroyed (kill() counts them)
+const flat = () => Math.hypot(suit.pos.x - obRef.x, suit.pos.z - obRef.z);
+const OB: { t: string; done: () => boolean }[] = [
+  { t: '양쪽 스틱을 함께 아래로 당기면 앞으로 기울며 나아갑니다. 15 m 이동해 보세요.', done: () => suit.mode === 'hover' && flat() > 15 },
+  { t: '왼손은 아래, 오른손은 위로 당기면 오른쪽으로 돕니다. 반 바퀴(180°) 돌아 보세요.', done: () => Math.abs(obTurn) > Math.PI },
+  { t: '양쪽 스틱을 바깥으로 벌리면 상승합니다. 15 m 올라가 보세요.', done: () => suit.pos.y - obRef.y > 15 },
+  { t: '양쪽 스틱을 안쪽으로 모으면 하강합니다. 땅에 내려앉으세요.', done: () => suit.mode === 'ground' },
+  { t: '왼쪽 스틱으로 걷고, 끝까지 밀면 달립니다. 오른쪽 스틱은 방향 전환. 10 m 이동해 보세요.', done: () => suit.mode === 'ground' && flat() > 10 },
+  { t: '양쪽 스틱을 바깥으로 벌린 채 1초 유지하면 땅을 박차고 이륙합니다.', done: () => obLaunched },
+  { t: '양손을 끝까지 아래로 당겨 앞으로 숙이세요. 속도가 붙으면 순항 모드로 바뀝니다.', done: () => suit.mode === 'cruise' },
+  { t: '순항 중 양쪽 스틱을 바깥으로 벌리면 가속합니다. 220 km/h를 넘겨 보세요.', done: () => suit.mode === 'cruise' && suit.vel.length() * 3.6 > 220 },
+  { t: '양손을 서로 반대로 당겨 롤한 뒤, 양손을 아래로 당기면 선회합니다. 90° 이상 돌아 보세요.', done: () => suit.mode === 'cruise' && Math.abs(obTurn) > Math.PI / 2 },
+  { t: '화면 가운데 에임을 노란 점 근처에 1초 두면 빨간 박스로 락온됩니다.', done: () => locked.size > 0 },
+  { t: 'FIRE 버튼으로 락온한 적을 맞혀 보세요. 왼쪽은 왼손, 오른쪽은 오른손입니다.', done: () => kills > obKills },
+];
+const obEl = document.createElement('div');
+obEl.id = 'ob';
+obEl.setAttribute('role', 'status');
+obEl.innerHTML = '<span class="n"></span><span class="t"></span><button type="button">Skip</button>';
+const obEnd = () => { obStep = -1; obEl.remove(); localStorage.setItem('onboarded', '1'); };
+obEl.querySelector('button')!.addEventListener('click', obEnd);
+function obGo(k: number) {
+  obStep = k; obRef.copy(suit.pos); obTurn = 0; obHead = suit.heading; obKills = kills; obLaunched = false;
+  obEl.querySelector('.n')!.textContent = k < OB.length ? `${k + 1}/${OB.length}` : '✓';
+  obEl.querySelector('.t')!.textContent = k < OB.length ? OB[k].t : '훈련 완료! 자유롭게 비행해 보세요.';
+}
+if (!localStorage.getItem('onboarded') || new URLSearchParams(location.search).has('onboarding')) { document.body.append(obEl); obGo(0); }
+function updateOnboarding(dt: number) {
+  if (obStep < 0) return;
+  obTurn += Math.atan2(Math.sin(suit.heading - obHead), Math.cos(suit.heading - obHead)); // net turn (jitter cancels)
+  obHead = suit.heading;
+  if (obStep >= OB.length) { if ((obDone += dt) > 4) obEnd(); return; }
+  if (OB[obStep].done()) { navigator.vibrate?.(40); obGo(obStep + 1); }
+}
+// Vapor cone: accelerating through 300-310 km/h, a pale shell wraps the shoulders, apex forward along the velocity.
 const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rotateX(Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
 scene.add(vapor);
-let vaporS = 0;
+let vaporS = 0, lastSpeed = 0;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
 const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
 // Chest reactor beam (hover only): both fire buttons held: the body turns to the target (CHEST_AIM s), charges 0.8 s, fires. Wide beam toward the lock closest to the aim (or straight
@@ -415,6 +487,7 @@ const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: num
 const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
+  kills++;
   const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
   f.position.copy(enemies[i]);
   scene.add(f); flashes.push({ m: f, age: 0 });
@@ -444,14 +517,12 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
   navigator.vibrate?.(20);
 }
-// Sniper mode: a trigger pressed with nothing locked zooms the view on the aim point and slows time 4x while held;
-// released after the charge, the hand fires along the aim (first hostile near the line of sight, up to SNIPE_RANGE).
-// Fine aim: dragging the held FIRE button turns the aim (rate by throw); once used, the charge stretches to
-// SNIPE_LONG s (auto-fires when full) and letting go fires at once.
-// While aiming, that forearm's weapon bay is open. The aim held close to a hostile in sight within SNIPE_LOCK_RANGE locks it
-// (`snipeLock`, double red box); letting go then fires a mini rocket (ROCKET_SPEED, chest-beam recoil) instead of the beam.
-// Nothing locked: the rockets fold back into the bay.
-const SNIPE_RANGE = 1000, SNIPE_ZOOM_FOV = 14, SNIPE_LONG = 15, SNIPE_RATE = 0.25; // rad/s at full throw
+// Sniper mode (weapon bay, no beam charge): a trigger pressed with nothing locked moves the view to a body cam over the
+// aiming shoulder (the arm and its open bay low at the side of the frame) and slows time 4x while held. The aim held
+// close to a hostile in sight within SNIPE_LOCK_RANGE locks it (`snipeLock`, double red box); letting go fires the one
+// rocket in the bay (ROCKET_SPEED, chest-beam recoil). Nothing locked: the rocket folds back in.
+// Fine aim: dragging the held FIRE button turns the aim (rate by throw); once used, it auto-fires after SNIPE_LONG s.
+const SNIPE_FOV = 35, SNIPE_LONG = 15, SNIPE_RATE = 0.25; // rad/s at full throw
 const SNIPE_LOCK_RANGE = 5000, ROCKET_SPEED = 5000; // m, m/s
 let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0;
 let snipeLock: number | null = null;
@@ -461,21 +532,11 @@ const bayPos = (side: 1 | -1) => arms[side === 1 ? 0 : 1].elbow.localToWorld(new
 function fireRocket(side: 1 | -1, i: number) {
   const p = bayPos(side);
   rockets.push({ p, t: i, age: 0 });
+  arms[side === 1 ? 0 : 1].fired = true; // the rocket left the bay
   suit.vel.addScaledVector(enemies[i].clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
   leanV -= 6;
   landShake = Math.max(landShake, 0.3);
   navigator.vibrate?.([40, 30, 60]);
-}
-function fireSnipe(side: 1 | -1) {
-  const o = camera.position.clone(), d = camera.getWorldDirection(new THREE.Vector3());
-  let best: number | undefined, bestT = SNIPE_RANGE;
-  enemies.forEach((e, i) => {
-    if (!alive(i)) return;
-    const v = e.clone().sub(o), t = v.dot(d);
-    if (t <= 0 || t >= bestT || v.addScaledVector(d, -t).length() > 2 + t * 0.003 || !clearLine(o, e)) return;
-    best = i; bestT = t;
-  });
-  shootBeam(side, best !== undefined ? enemies[best].clone() : o.addScaledVector(d, SNIPE_RANGE), best);
 }
 /** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
 function launchMissile(i: number, side: 1 | -1) {
@@ -511,7 +572,7 @@ function updateMissiles(dt: number) {
     for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(r.p, q / n), age: (1 - q / n) * dt });
     const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, r.p]), new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true }));
     scene.add(l); beams.push({ l, age: 0, life: 0.12 });
-    if (hit) { kill(r.t); rockets.splice(j, 1); }
+    if (hit) { explode(r.p.clone()); kill(r.t); rockets.splice(j, 1); }
   }
   for (let j = smoke.length - 1; j >= 0; j--) {
     const f = smoke[j]; f.age += dt; f.p.y += dt * 0.8; // drifts up a little
@@ -537,13 +598,6 @@ function updateMissiles(dt: number) {
   }
   // Palm glow while charging: grows over the last CHARGE_T s before the shot.
   charges.forEach((g, k) => {
-    if (snipe?.side === (k === 0 ? 1 : -1)) { // sniper charge: palm glow along the aim
-      const sh = shoulder(snipe.side);
-      g.visible = true;
-      g.position.copy(sh).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 0.62);
-      g.scale.setScalar(0.02 + 0.09 * Math.min(snipe.t / (snipe.adj ? SNIPE_LONG : AIM_T), 1));
-      return;
-    }
     const a = aims.filter((x) => x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
     g.visible = !!a && alive(a.i);
     if (!a || !g.visible) return;
@@ -585,7 +639,7 @@ function updateMissiles(dt: number) {
   chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
   for (let j = flashes.length - 1; j >= 0; j--) {
     const f = flashes[j]; f.age += dt;
-    f.m.scale.setScalar(2 + f.age * 40); (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - f.age / 0.4;
+    f.m.scale.setScalar((2 + f.age * 40) * (f.s ?? 1)); (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - f.age / 0.4;
     if (f.age > 0.4) { scene.remove(f.m); f.m.geometry.dispose(); flashes.splice(j, 1); }
   }
   const now = performance.now();
@@ -913,6 +967,10 @@ function drawTargets() {
     if (snipeLock === null) snipeLock = scr.map((t, i) => [t, i] as const).filter(([t, i]) => alive(i) && t.on && t.d <= SNIPE_LOCK_RANGE && t.aim < H * 0.05)
       .sort((a, b) => a[0].aim - b[0].aim)[0]?.[1] ?? null;
   } else snipeLock = null;
+  for (const r of rockets) if (scr[r.t].on) { // a rocket's target keeps its lock until the hit
+    box(r.t, 'rgba(255,60,60,0.95)');
+    c.strokeRect(scr[r.t].x - 19, scr[r.t].y - 19, 38, 38);
+  }
   if (snipeLock !== null) {
     box(snipeLock, 'rgba(255,60,60,0.95)');
     c.strokeRect(scr[snipeLock].x - 19, scr[snipeLock].y - 19, 38, 38);
@@ -952,8 +1010,7 @@ function frame(now: number) {
     snipe.t += real;
     if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) snipe = null;
     else if (!held[snipe.side] || (snipe.adj && snipe.t >= SNIPE_LONG)) {
-      if (snipeLock !== null && alive(snipeLock)) fireRocket(snipe.side, snipeLock);
-      else if (snipe.t >= AIM_T || snipe.adj) fireSnipe(snipe.side);
+      if (snipeLock !== null && alive(snipeLock)) fireRocket(snipe.side, snipeLock); // nothing locked: the rocket folds back in
       snipe = null;
     }
     else {
@@ -979,6 +1036,7 @@ function frame(now: number) {
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
+      if (suit.launched) obLaunched = true;
       if (suit.launched) { landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60); } // sprung off the ground
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
@@ -992,7 +1050,11 @@ function frame(now: number) {
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   if (!paused) {
     updateSpray(real * ts);
-    vaporS += ((suit.mode === 'cruise' && suit.throttle > 0.05 && speed > 300 / 3.6 ? 1 : 0) - vaporS) * Math.min(1, real * 5);
+    updateOnboarding(real);
+    // Vapor cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
+    const vaporOn = suit.mode === 'cruise' && suit.throttle > 0.05 && speed > lastSpeed && speed > 300 / 3.6 && speed < 310 / 3.6;
+    lastSpeed = speed;
+    vaporS += ((vaporOn ? 1 : 0) - vaporS) * Math.min(1, real * 10);
   }
   vapor.visible = vaporS > 0.02;
   if (vapor.visible) {
@@ -1059,7 +1121,8 @@ function frame(now: number) {
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.rotation.y = a.sg * 1.9 * a.bayS;
     a.rack.position.x = a.sg * 0.045 * a.bayS;
-    a.rack.visible = a.bayS > 0.05;
+    if (a.bayS < 0.05) a.fired = false; // reloaded once the bay is shut
+    a.rack.visible = a.bayS > 0.05 && !a.fired;
   });
   // Walking: stride phase advances with ground speed; amplitude grows to a run.
   const gSpeed = suit.mode === 'ground' ? Math.hypot(suit.vel.x, suit.vel.z) : 0;
@@ -1128,7 +1191,7 @@ function frame(now: number) {
   const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : walk ? 60 + 14 * runS : 55 + Math.min(speed, 20) * 0.3; // running: wide angle
   if (!paused) snipeS += ((snipe ? 1 : 0) - snipeS) * Math.min(1, real * 10);
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
-  const fovView = fovS + ((cruise ? SNIPE_ZOOM_FOV : 28) - fovS) * snipeS; // sniper zoom on the aim point (hover: less, the suit stays at the edge)
+  const fovView = fovS + (SNIPE_FOV - fovS) * snipeS; // sniper: narrower, the aiming arm stays at the frame edge
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
   const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
@@ -1185,12 +1248,11 @@ function frame(now: number) {
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
   }
   camera.lookAt(lookP);
-  if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction. Cruise: from the helmet. Hover / ground: over the
-    // shoulder away from the firing hand, the suit kept off to one side at the edge of the frame.
+  if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction: body cam behind and above the aiming shoulder,
+    // a little outside it, so the aiming arm and the open bay on its outer side sit low at the side of the frame.
     const d = camera.getWorldDirection(new THREE.Vector3()), at = attitude();
-    const side = d.clone().cross(Y).normalize().multiplyScalar(snipe?.side === -1 ? -1 : 1);
-    camera.position.lerp(cruise ? suit.pos.clone().addScaledVector(at.up, 0.25).addScaledVector(d, 0.35)
-      : suit.pos.clone().addScaledVector(d, -1.2).addScaledVector(side, 0.55).addScaledVector(Y, 0.4), snipeS);
+    const side = d.clone().cross(at.up).normalize().multiplyScalar(snipe?.side === -1 ? -1 : 1);
+    camera.position.lerp(suit.pos.clone().addScaledVector(d, -0.9).addScaledVector(side, -0.55).addScaledVector(at.up, 0.25), snipeS);
     camera.lookAt(camera.position.clone().add(d));
     camera.rotateY(snipeYaw * snipeS); camera.rotateX(snipePitch * snipeS); // fine aim from the FIRE button drag
   }
