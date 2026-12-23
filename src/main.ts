@@ -1023,6 +1023,12 @@ function frame(now: number) {
     }
   }
   if (!snipe) snipeYaw = snipePitch = 0;
+  // Cruise sniper: the free thumb flies alone. Its stick feeds both hands (full pitch, sum-x bank, no differential
+  // roll, no throttle), so one stick steers the attitude and the path, and with it the chase-cam aim.
+  if (snipe && suit.mode === 'cruise') {
+    const x = snipe.side === 1 ? inp.rx : inp.lx, y = snipe.side === 1 ? inp.ry : inp.ly;
+    inp.lx = inp.rx = x / 2; inp.ly = inp.ry = y;
+  }
   const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : 1);
   if (!paused) updateMissiles(real * ts);
   for (const t of tileMeshes) t.m.visible = Math.hypot(t.x - camera.position.x, t.z - camera.position.z) < 2600; // past the fog
