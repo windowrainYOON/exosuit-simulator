@@ -219,10 +219,10 @@ describe('cruise', () => {
     expect(run(s, { ...TUCK, ly: -1, ry: -1 }, 0.3).gLoad).toBeGreaterThan(5);
   });
 
-  it('cruise roll reversed: right stick right banks right and turns right', () => {
+  it('right stick right banks left and turns left (sum x not reversed)', () => {
     const s = run(cruising(), { rx: 1 }, 3);
-    expect(s.bank).toBeGreaterThan(0);
-    expect(s.vel.x).toBeLessThan(0);
+    expect(s.bank).toBeLessThan(0);
+    expect(s.vel.x).toBeGreaterThan(0);
   });
 
   it('full roll reaches 70 deg bank within 0.5 s', () => {
@@ -322,9 +322,9 @@ describe('feel fixes', () => {
     run(s, ZERO_INPUT, 1.5);
     expect(Math.abs(s.bank)).toBeLessThan(0.05); // all released: back to level
   });
-  it('cruise: stick right banks right, then pulling (sticks down) turns right; pitch sign unchanged', () => {
+  it('cruise: stick left banks right, then pulling (sticks down) turns right; pitch sign unchanged', () => {
     const s = cruiseAt(70); s.pos.y = 400;
-    run(s, { rx: 1 }, 0.5);
+    run(s, { rx: -1 }, 0.5);
     const h0 = s.heading, y0 = s.pos.y;
     run(s, { ly: -0.7, ry: -0.7 }, 1);
     expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
