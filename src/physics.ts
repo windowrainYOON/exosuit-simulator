@@ -226,6 +226,14 @@ export class Suit {
         if (this.launchHoldT > 0.25 && this.altHold !== null) this.altHold = this.pos.y + Math.max(this.vel.y, 0) ** 2 / (2 * cfg.launchBrakeG * g);
         this.launchHoldT = 0;
       }
+      // Arms held out past launchStick for launchTime (HUD ring): spring up like a ground launch.
+      this.launchT = !this.launchLatch && this.altHold === null && trig >= cfg.launchStick ? this.launchT + dt : 0;
+      if (this.launchT >= cfg.launchTime) {
+        this.launchT = 0;
+        this.vel.y = Math.max(this.vel.y, cfg.launchSpeed);
+        this.altHold = this.pos.y + cfg.launchAlt;
+        this.launchLatch = this.launched = true;
+      }
       if (this.launchLatch) { if (Math.abs(trig) < 0.1) this.launchLatch = false; trig = 0; } // arms still out from the launch
       if (trig !== 0) this.altHold = null;
       if (this.altHold !== null) { // launch: fly the braking curve that stops right at the hold altitude

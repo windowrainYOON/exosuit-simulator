@@ -88,8 +88,16 @@ describe('hover assists', () => {
     const dn = new Suit(); dn.pos.y = 300;
     expect(run(dn, { lx: 0.7, rx: -0.7 }, 0.3).vel.y).toBeGreaterThan(-2);
   });
+  it('hover: arms held out past launchStick for launchTime spring the suit up like a ground launch', () => {
+    const s = new Suit(); s.pos.y = 30;
+    run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.9);
+    expect(s.vel.y).toBeLessThan(cfg.launchSpeed * 0.5); // still charging: normal climb
+    run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.15);
+    expect(s.vel.y).toBeGreaterThan(cfg.launchSpeed * 0.8);
+  });
+
   it('climb release stops fast and hovers', () => {
-    const s = run(new Suit(), { lx: -1, rx: 1 }, 3);
+    const s = run(new Suit(), { lx: -0.6, rx: 0.6 }, 3); // under launchStick: plain climb, no launch;
     expect(s.vel.y).toBeGreaterThan(8);
     run(s, {}, 1.5);
     expect(Math.abs(s.vel.y)).toBeLessThan(0.5);
@@ -190,7 +198,7 @@ describe('cruise', () => {
   };
 
   it('cruise roll reversed: differential y (left up, right down) rolls right; bigger throw rolls faster', () => {
-    const small = run(cruising(), { ...TUCK, ly: 0.55, ry: -0.55 }, 0.3); // just past the dead zone
+    const small = run(cruising(), { ...TUCK, ly: 0.75, ry: -0.75 }, 0.3); // just past the dead zone
     const big = run(cruising(), { ...TUCK, ly: 1, ry: -1 }, 0.3);
     expect(roll(small)).toBeGreaterThan(0);
     expect(roll(big)).toBeGreaterThan(roll(small) * 2);

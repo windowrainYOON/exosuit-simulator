@@ -924,7 +924,7 @@ function drawTargets() {
     return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
   });
   aimDist = scr.map((s) => (s.on ? s.aim : 1e9));
-  if (suit.launchT > 0) { // ground take-off charge: a ring around the aim point fills over launchTime
+  if (suit.launchT > 0) { // take-off charge (ground or hover): a ring around the aim point fills over launchTime
     const f = Math.min(suit.launchT / cfg.launchTime, 1), r = Math.max(22, H * 0.05);
     c.lineWidth = 4;
     c.strokeStyle = 'rgba(120,255,160,0.25)';
@@ -1209,8 +1209,8 @@ function frame(now: number) {
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   // Walking: thighs up in frame (~3 m); running: further out (~4.5 m).
   const dist = cruise ? 7 * dolly : walk ? 3 + 1.5 * runS : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
-  // Vertical climb (vcS): further below, looking up at the suit against the sky, and further out.
-  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55).addScaledVector(rightV, 0.7 - 0.3 * vcS).addScaledVector(Y, -0.3 - 0.9 * vcS).normalize().multiplyScalar(1 + 0.4 * vcS);
+  // Vertical climb (vcS): above the head, looking down at the suit rising toward it (ground below).
+  const wing = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).multiplyScalar(0.55 - 0.2 * vcS).addScaledVector(rightV, 0.7 - 0.4 * vcS).addScaledVector(Y, -0.3 + 1.5 * vcS).normalize().multiplyScalar(1 + 0.2 * vcS);
   const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0), 0)) // hover: eye level up close; free fall: above, looking down
     .lerp(wing.multiplyScalar(dist), climbS)
     .addScaledVector(rightV, cruise ? 0 : 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) + 0.5 * dragS); // close in: over the right shoulder; drag turn: further aside
@@ -1254,6 +1254,7 @@ function frame(now: number) {
     const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkAt.clone().sub(camera.position).normalize();
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
   }
+  if (vcS > 0.01) lookP.lerp(suit.pos, vcS); // vertical climb: look straight at the suit
   camera.lookAt(lookP);
   if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction: body cam behind and above the aiming shoulder,
     // a little outside it, so the aiming arm and the open bay on its outer side sit low at the side of the frame.
