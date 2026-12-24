@@ -194,7 +194,7 @@ const legs = [0, 1].map((i) => {
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
-let footIk = 0;
+let footIk = 0, footPar = 0;
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
 let anims: Anims | null = null;
 loadAnims().then((a) => (anims = a));
@@ -1259,7 +1259,7 @@ function frame(now: number) {
       dir.lerp(ap.ua[i], animW).normalize(); foreT.lerp(ap.fa[i], animW).normalize();
       if (!suit.onGround && suit.mode !== 'ground' && suit.mode !== 'flip' && !suit.slam) for (const d of [dir, foreT]) d.applyAxisAngle(FWD, (i === 0 ? 1 : -1) * ARM_SPREAD * animW);
     }
-    const aw = aim ? 30 : armW; // aiming: the arm snaps up fast
+    const aw = aim ? 30 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, aw], [a.fore, a.fv, foreT, aw * 0.6]] as const) {
         v.addScaledVector(t.clone().sub(p), w * w * h).addScaledVector(v, -2 * 0.6 * w * h);
@@ -1306,7 +1306,7 @@ function frame(now: number) {
       if (suit.mode === 'cruise') t[1] += (li === 0 ? -1 : 1) * CRUISE_LEGS_IN * animW; // cruise: legs drawn in so the feet meet
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
-    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
+    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
     l.f.scale.set(1, suit.mode === 'ground' || suit.mode === 'fall' ? 0.01 : 0.3 + Math.min(ratio, 4) * 0.4, 1); // no feet flame while walking
@@ -1345,8 +1345,22 @@ function frame(now: number) {
       : suit.vClimb ? 0.5 : suit.mode === 'cruise' ? 0.45 : suit.mode === 'fall' ? 0.15 + 0.4 * suit.diveS : 0.2;
     const t = apOn ? t0 + (ap.ank[li] - t0) * animW * (1 - footIk) : t0; // clip ankle while stepping; planted feet stay flat
     ankleS[li] += (THREE.MathUtils.clamp(t, -0.44, 0.79) - ankleS[li]) * Math.min(1, real * 20);
-    rig.ankles[li].rotation.x = ankleS[li]; // + = toes down
+    rig.ankles[li].rotation.set(ankleS[li], 0, 0); // + = toes down
     rig.kneecaps[li].rotation.x = l.knee.rotation.x / 2; // the kneecap slides at half the knee angle
+  }
+  // Cruise: both feet turn (about the shin) so their soles, and the two plumes, face the same way (the mean of the shins).
+  footPar += ((suit.mode === 'cruise' ? 1 : 0) - footPar) * Math.min(1, real * 6);
+  for (const l of legs) l.f.quaternion.identity();
+  if (footPar > 0.01) {
+    suitObj.updateMatrixWorld(true);
+    const kq = legs.map((l) => l.knee.getWorldQuaternion(new THREE.Quaternion()));
+    const dw = kq.map((q) => DOWN.clone().applyQuaternion(q)), avg = dw[0].clone().add(dw[1]).normalize();
+    legs.forEach((l, li) => {
+      const loc = kq[li].clone().invert().multiply(new THREE.Quaternion().setFromUnitVectors(dw[li], avg)).multiply(kq[li]); // in the knee frame
+      const c = new THREE.Quaternion().slerp(loc, footPar);
+      l.f.quaternion.copy(c);
+      rig.ankles[li].quaternion.premultiply(c);
+    });
   }
   // Fingers: open palms to aim or fire, relaxed open in flight, fists on a run or bracing for the chest beam.
   const fistMean = [1, -1].map((sd) => { const f = rig.fingers.filter((x) => x.side === sd); return f.reduce((t, x) => t + Math.abs(x.fist), 0) / (f.length || 1) || 1; });

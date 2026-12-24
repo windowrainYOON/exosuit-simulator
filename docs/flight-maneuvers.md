@@ -59,8 +59,8 @@ Body moves opposite to the input.
 - All sticks neutral: rolls back to level.
 
 ### Barrel roll
-- Armed only by a snap, like the emergency stop. `diff` must go from under 0.3 to past `rollDeadzone` (0.85) within `rollSnapWindow` (0.15 s). A slow push never barrel-rolls: it banks toward a bank set by the throw, capped at `diffBankMaxDeg` (90°), past a dead zone of `diffBankDz` (0.15), at `diffBankRate` (3 rad/s). The bank holds while pulling, so roll + pull turns.
-- While armed and held past 0.85: continuous roll up to `rollRateMax` 23.1 rad/s (about 0.27 s per turn).
+- Wheel first: `diff` alone banks like a steering wheel. The bank follows `diff` in proportion (full gap = `diffBankMaxDeg` 90°, dead zone `diffBankDz` 0.05, following at `diffBankFollow` 12/s), rocks with the sticks and returns to center with them. It never becomes a barrel roll.
+- Barrel roll: hold `diff` past `rollDiffMin` (0.7), then pull both sticks inward past `rollInStick` (0.6). Held = continuous roll, at half to full `rollRateMax` (23.1 rad/s, about 0.27 s per turn) as the inward pull goes to full. While it is held, the inward pull is no airbrake and no thrust cut. The roll angle it leaves holds while pulling.
 - Direction (user choice, reversed): left up + right down = roll right.
 - Jink: a sideways push toward the roll (`jinkAccel`).
 - The camera horizon holds during the roll.
@@ -87,7 +87,7 @@ Body moves opposite to the input.
 
 ## 5. Free fall
 - Gravity and body drag only. Terminal speed: 55 m/s in the arch, 90 m/s in the head-down dive (arms pulled in).
-- Diagonal bank and snap barrel roll work as in cruise.
+- Diagonal bank and the barrel roll (y apart + both pulled in) work as in cruise; no wheel bank in free fall.
 - Arms spread past `relightStick` relight the thrust: cruise at 8 m/s or more, else hover.
 - Near the ground the superhero tumble starts. It starts higher when the fall is faster. It always ends in a hard landing.
 
@@ -107,7 +107,7 @@ Body moves opposite to the input.
 | Attack / sniper | over the shoulder / body cam |
 
 ## 8. Tuning quick list
-- Barrel roll feel: `rollDeadzone`, `rollSnapWindow`, `rollRateMax`. Unsnapped differential bank: `diffBankMaxDeg`, `diffBankDz`, `diffBankRate`.
+- Barrel roll feel: `rollDiffMin`, `rollInStick`, `rollRateMax`. Wheel bank: `diffBankMaxDeg`, `diffBankDz`, `diffBankFollow`.
 - Turn feel: `cruiseYawRate`, `diagDz`, `maxBankDeg`, `pullMaxG`, `levelTurnAssist`.
 - Speed: `cruiseIdleAccel`, `cruiseMaxAccel`, `dragCruise`.
 - Vertical: `vClimbDeg`, `vClimbStick`, `launchStick`, `launchTime`.

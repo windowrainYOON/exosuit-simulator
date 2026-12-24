@@ -125,6 +125,7 @@ describe('hover assists', () => {
 
 describe('cruise', () => {
   const TUCK = { lx: -1, rx: 1 }; // arms spread out = accelerate
+  const IN = { lx: 1, rx: -1 }; // both sticks pulled inward (with y apart = barrel roll)
   const cruising = () => {
     const s = new Suit();
     s.pos.y = 200;
@@ -197,23 +198,25 @@ describe('cruise', () => {
     return Math.atan2(-b.dot(left), b.y);
   };
 
-  it('cruise roll reversed: differential y (left up, right down) rolls right; bigger throw rolls faster', () => {
-    const small = run(cruising(), { ...TUCK, ly: 0.92, ry: -0.92 }, 0.3); // just past the dead zone
-    const big = run(cruising(), { ...TUCK, ly: 1, ry: -1 }, 0.3);
+  it('barrel roll reversed: y apart (left up, right down) + both pulled in rolls right; pulled further in rolls faster', () => {
+    const small = run(cruising(), { lx: 0.65, rx: -0.65, ly: 0.9, ry: -0.9 }, 0.1); // just past rollInStick
+    const big = run(cruising(), { ...IN, ly: 1, ry: -1 }, 0.1);
+    expect(small.rollArmed && big.rollArmed).toBe(true);
+    expect(big.mode).toBe('cruise'); // the inward pull of a roll is no thrust cut
     expect(roll(small)).toBeGreaterThan(0);
     expect(roll(big)).toBeGreaterThan(roll(small) * 1.3);
   });
 
   it('full differential roll rate stays near cfg.rollRateMax (no agility boost)', () => {
-    const s = run(cruising(), { ...TUCK, ly: -1, ry: 1 }, 0.25);
-    expect(s.rollAcc).toBeLessThanOrEqual(cfg.rollRateMax * 0.25 + 1e-9);
+    const s = run(cruising(), { ...IN, ly: -1, ry: 1 }, 0.25);
+    expect(Math.abs(s.rollAcc)).toBeLessThanOrEqual(cfg.rollRateMax * 0.25 + 1e-9);
   });
 
   it('held differential rolls past inverted; sticks back to neutral recovers level', () => {
     const s = cruising();
     let inverted = false;
     for (let i = 0; i < 60; i++) {
-      s.step({ ...ZERO_INPUT, ly: -1, ry: 1 }); // arms not spread: full roll rate (spread = heavier stick)
+      s.step({ ...ZERO_INPUT, ...IN, ly: -1, ry: 1 }); // barrel roll gesture, full rate
       if (new Vector3(0, 0, -1).applyQuaternion(s.q).y < 0) inverted = true;
     }
     expect(inverted).toBe(true);
@@ -325,7 +328,7 @@ describe('feel fixes', () => {
   it('roll, then release the roll and pull: bank holds, level turn', () => {
     const s = cruiseAt(70); s.pos.y = 300;
     const rate = cfg.rollRateMax; cfg.rollRateMax = 5.5; // this checks the bank hold, not the roll rate
-    run(s, { ly: 1, ry: -1 }, 0.28); // diff-y roll right (reversed in cruise), about 60 deg
+    run(s, { lx: 1, rx: -1, ly: 1, ry: -1 }, 0.28); // barrel roll right (reversed in cruise), about 60 deg
     cfg.rollRateMax = rate;
     const h0 = s.heading;
     run(s, { ly: -1, ry: -1 }, 1.5);
@@ -343,22 +346,25 @@ describe('feel fixes', () => {
     expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
     expect(s.pos.y - y0).toBeGreaterThan(-5); // level turn, no dive
   });
-  it('a slow differential push banks (left up + right down = right) up to 90°, never a barrel roll', () => {
+  it('differential y alone banks like a steering wheel (left up + right down = right), in proportion, never a barrel roll', () => {
     const s = cruiseAt(70); s.pos.y = 400;
     for (let k = 1; k <= 60; k++) s.step({ ...ZERO_INPUT, ly: k / 60, ry: -k / 60 }); // 1 s ramp to full
-    run(s, { ly: 1, ry: -1 }, 1.5);
+    run(s, { ly: 1, ry: -1 }, 1);
     expect(s.rollArmed).toBe(false);
     expect(s.bank).toBeGreaterThan(80 * Math.PI / 180);
     expect(s.bank).toBeLessThan(92 * Math.PI / 180);
-    const h = run(s, { ly: 1, ry: -1 }, 0.2); // half throw: about half the bank
-    expect(run(h, { ly: 0.5, ry: -0.5 }, 1.5).bank).toBeLessThan(60 * Math.PI / 180);
-    const t = run(s, { ly: -0.9, ry: -0.7 }, 0.5); // uneven thumbs on a pull: inside the dead zone
-    expect(Math.abs(t.bank - s.bank)).toBeLessThan(0.05); // the rolled-in bank holds while pulling
+    const half = run(s, { ly: 0.5, ry: -0.5 }, 1).bank; // half the gap: about half the bank
+    expect(half).toBeGreaterThan(30 * Math.PI / 180);
+    expect(half).toBeLessThan(60 * Math.PI / 180);
+    expect(run(s, { ly: -0.5, ry: 0.5 }, 0.6).bank).toBeLessThan(-30 * Math.PI / 180); // rocked the other way
+    expect(Math.abs(run(s, { ly: -0.8, ry: -0.8 }, 0.6).bank)).toBeLessThan(5 * Math.PI / 180); // back to center while pulling
+    const snap = cruiseAt(70); snap.pos.y = 400;
+    expect(run(snap, { ly: 1, ry: -1 }, 0.5).rollArmed).toBe(false); // a snap alone is no barrel roll any more
   });
   it('differential-y roll jinks sideways toward the roll', () => {
-    const a = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // roll right (reversed in cruise)
+    const a = run(cruiseAt(60), { lx: 1, rx: -1, ly: 1, ry: -1 }, 0.5); // barrel roll right (reversed in cruise)
     const old = cfg.jinkAccel; cfg.jinkAccel = 0;
-    const b = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // same roll without the jink
+    const b = run(cruiseAt(60), { lx: 1, rx: -1, ly: 1, ry: -1 }, 0.5); // same roll without the jink
     cfg.jinkAccel = old;
     expect(b.pos.x - a.pos.x).toBeGreaterThan(1.5); // jink pushed it further right (-X)
   });
@@ -607,7 +613,7 @@ describe('free fall (thrust cut)', () => {
     expect((vy - s.vel.y) / 0.5).toBeGreaterThan(0.3 * cfg.g); // still accelerating
     run(s, { lx: 1, rx: -1 }, 1.5); // pulled in again: head-down dive
     expect(s.up().y).toBeLessThan(-0.8);
-    const b0 = s.bank; run(s, { ly: -1, ry: 1 }, 0.3); // differential roll still works
+    const b0 = s.bank; run(s, { lx: 1, rx: -1, ly: -1, ry: 1 }, 0.3); // barrel roll still works
     expect(Math.abs(s.bank - b0)).toBeGreaterThan(0.5);
     run(s, { lx: -1, rx: 1 }, 0.1); // arms out: thrust back
     expect(s.mode).toBe('cruise');

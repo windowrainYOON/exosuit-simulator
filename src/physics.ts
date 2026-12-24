@@ -93,7 +93,8 @@ export class Suit {
   flipAngle = 0;
   t = 0;
   lowT = 0; // last time hands-up input was <= 0.3
-  rollLowT = 0; rollArmed = false; // barrel roll: last time the up/down gap was small; armed by a snap, held until released
+  rollArmed = false; rollThrow = 0; // barrel roll: y apart + both sticks pulled in (held); roll command, + = right
+  wheelBank = 0; // cruise: bank from differential y alone (steering wheel), rad
 
   constructor() { this.reset(); }
 
@@ -148,11 +149,12 @@ export class Suit {
     const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
     const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
     if (handsUp <= cfg.brakeFrom) this.lowT = this.t;
-    // Barrel roll needs a snap like the emergency stop: the thumbs thrown apart past rollDeadzone within rollSnapWindow.
-    const gap = Math.abs(yL - yR) / 2;
-    if (gap <= 0.3) this.rollLowT = this.t;
-    if (gap < cfg.rollDeadzone) this.rollArmed = false;
-    else if (this.t - this.rollLowT <= cfg.rollSnapWindow) this.rollArmed = true;
+    // Barrel roll (cruise, free fall): sticks held apart in y (half the gap past rollDiffMin), then both pulled inward
+    // past rollInStick; held = rolling, faster the further in. While it is held, the inward pull is no airbrake or cut.
+    const diffY = (yL - yR) / 2, inward = -armThrottle(xL, xR);
+    this.rollArmed = (this.mode === 'cruise' || this.mode === 'fall') && Math.abs(diffY) >= cfg.rollDiffMin && inward >= cfg.rollInStick;
+    this.rollThrow = this.rollArmed ? Math.sign(diffY) * (0.5 + 0.5 * clamp((inward - cfg.rollInStick) / (1 - cfg.rollInStick), 0, 1)) : 0; // + = right
+    if (this.mode !== 'cruise') this.wheelBank = 0;
     const u = this.up();
     const hq = new Quaternion().setFromAxisAngle(Y, this.heading);
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
@@ -168,7 +170,7 @@ export class Suit {
       if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
         this.mode = 'hover';
         if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
-      } else if (armThrottle(xL, xR) <= -cfg.cutStick) { // arms pulled hard in: thrust off, free fall
+      } else if (armThrottle(xL, xR) <= -cfg.cutStick && !this.rollArmed) { // arms pulled hard in: thrust off, free fall
         this.mode = 'fall';
         this.fallLatch = true;
         this.vClimb = this.looping = this.gcas = this.gcasFail = false;
@@ -282,8 +284,7 @@ export class Suit {
       this.diveS += (dive - this.diveS) * Math.min(1, dt * 3);
       const V = this.vel.length(), vt = cfg.fallVtArch + (cfg.fallVtDive - cfg.fallVtArch) * this.diveS;
       force.addScaledVector(this.vel, (-m * g * V) / (vt * vt)); // drag = g at terminal speed
-      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // y only: half the up/down gap past 0.7 (gap 1.4) // roll reversed, as in cruise
-      const rollThrow = this.rollArmed && Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0;
+      const rollThrow = this.rollThrow; // roll reversed, as in cruise
       this.rollAcc = rollThrow ? wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt) : 0;
       this.bank = wrapPi((Math.abs(sx) >= 0.05 ? shape(clamp(-sx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG : 0) + this.rollAcc);
       target = new Quaternion().setFromAxisAngle(Y, this.heading)
@@ -342,25 +343,23 @@ export class Suit {
       // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
       if (this.pitchLatch && Math.abs(sy) < 0.05) this.pitchLatch = false;
       const p = this.pitchLatch ? 0 : -sy;
-      const diff = (yL - yR) / 2, dz = cfg.rollDeadzone; // y only: half the up/down gap past 0.7 (gap 1.4)
-      const rollThrow = (this.rollArmed && Math.abs(diff) > dz ? Math.sign(diff) * (Math.abs(diff) - dz) / (1 - dz) : 0) * heavy; // + = right
+      const diff = (yL - yR) / 2;
+      const rollThrow = this.rollThrow * heavy; // + = right
       if (rollThrow) this.rollAcc = wrapPi(this.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
       const side = vd.clone().cross(Y);
       if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
-      // Unsnapped differential y rolls the attitude toward a bank that grows with the throw, capped at diffBankMaxDeg
-      // (no barrel roll); held while pulling, so roll + pull turns.
-      const dd = Math.abs(diff) - cfg.diffBankDz;
+      // Wheel: differential y alone banks like turning a steering wheel, in proportion (full gap = diffBankMaxDeg),
+      // rocking with the sticks and back to center with them; never a barrel roll (that needs the inward pull).
+      const dd = Math.abs(diff) - cfg.diffBankDz, prevWheel = this.wheelBank;
+      const wheelT = rollThrow ? 0 : Math.sign(diff) * clamp(dd / (1 - cfg.diffBankDz), 0, 1) * cfg.diffBankMaxDeg * DEG * heavy;
+      this.wheelBank += (wheelT - this.wheelBank) * Math.min(1, cfg.diffBankFollow * dt);
       if (rollThrow) { /* barrel roll: integrated above */ }
-      else if (dd > 0) {
-        const tgt = this.inv + Math.sign(diff) * clamp(dd / (dz - cfg.diffBankDz), 0, 1) * cfg.diffBankMaxDeg * DEG * heavy;
-        this.rollAcc = wrapPi(this.rollAcc + clamp(wrapPi(tgt - this.rollAcc), -cfg.diffBankRate * dt, cfg.diffBankRate * dt));
-      }
       // Pulling: a diagonal stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
-      else if (p > 0.05) this.rollAcc = bxOn ? this.inv : prevBank;
+      else if (p > 0.05) this.rollAcc = bxOn ? this.inv : wrapPi(prevBank - prevWheel);
       else this.rollAcc = this.inv = 0; // all released: roll back upright (over the top: half roll out)
-      this.bank = wrapPi(this.bank + this.rollAcc);
-      if (this.gcas) this.bank = this.rollAcc = this.inv = 0; // wings level for the pull-out
+      this.bank = wrapPi(this.bank + this.rollAcc + this.wheelBank);
+      if (this.gcas) this.bank = this.rollAcc = this.inv = this.wheelBank = 0; // wings level for the pull-out
       // Vertical climb: upright past vClimbDeg for 1 s without a full pull (a full pull loops); latched until a push.
       const upright = Math.abs(this.bank) < 15 * DEG;
       // Full pull, wings level (or inverted over the top) = loop, latched until the pull eases under half.
@@ -412,7 +411,7 @@ export class Suit {
       if (this.gcas) lift.copy(Y).addScaledVector(vd, -vd.y).normalize().multiplyScalar(Math.min(pullOut(), cfg.liftMaxG) * g);
       force.addScaledVector(lift, m);
       // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
-      this.throttle = armThrottle(xL, xR);
+      this.throttle = this.rollArmed ? 0 : armThrottle(xL, xR); // the barrel-roll inward pull is no airbrake
       this.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(this.throttle, 0));
       // Vertical climb (and the second before it): the feet carry the weight and the drag, so the speed holds hands-off;
       // arms in brake it slowly (airbrake), arms out still accelerate.
