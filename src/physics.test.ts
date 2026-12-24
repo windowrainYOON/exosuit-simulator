@@ -361,6 +361,17 @@ describe('feel fixes', () => {
     const snap = cruiseAt(70); snap.pos.y = 400;
     expect(run(snap, { ly: 1, ry: -1 }, 0.5).rollArmed).toBe(false); // a snap alone is no barrel roll any more
   });
+  it('wheel + diagonal bank stop at 90°; only a barrel roll goes past it, and the bank it leaves is cut back to 90°', () => {
+    const s = cruiseAt(70); s.pos.y = 400;
+    run(s, { ly: 1, rx: -1, ry: -1 }, 1); // wheel right + diagonal bank right
+    expect(Math.abs(s.bank)).toBeLessThanOrEqual(90.01 * Math.PI / 180);
+    const r = cruiseAt(70); r.pos.y = 400;
+    let past = false;
+    for (let i = 0; i < 30; i++) { r.step({ ...ZERO_INPUT, lx: 1, rx: -1, ly: 1, ry: -1 }); if (Math.abs(r.bank) > 100 * Math.PI / 180) past = true; }
+    expect(past).toBe(true);
+    run(r, { ly: -0.8, ry: -0.8 }, 0.1); // roll released, pulling
+    expect(Math.abs(r.bank)).toBeLessThanOrEqual(90.01 * Math.PI / 180);
+  });
   it('differential-y roll jinks sideways toward the roll', () => {
     const a = run(cruiseAt(60), { lx: 1, rx: -1, ly: 1, ry: -1 }, 0.5); // barrel roll right (reversed in cruise)
     const old = cfg.jinkAccel; cfg.jinkAccel = 0;

@@ -60,7 +60,8 @@ Body moves opposite to the input.
 
 ### Barrel roll
 - Wheel first: `diff` alone banks like a steering wheel. The bank follows `diff` in proportion (full gap = `diffBankMaxDeg` 90°, dead zone `diffBankDz` 0.05, following at `diffBankFollow` 12/s), rocks with the sticks and returns to center with them. It never becomes a barrel roll.
-- Barrel roll: hold `diff` past `rollDiffMin` (0.7), then pull both sticks inward past `rollInStick` (0.6). Held = continuous roll, at half to full `rollRateMax` (23.1 rad/s, about 0.27 s per turn) as the inward pull goes to full. While it is held, the inward pull is no airbrake and no thrust cut. The roll angle it leaves holds while pulling.
+- Barrel roll: hold `diff` past `rollDiffMin` (0.7), then pull both sticks inward past `rollInStick` (0.6). Held = continuous roll, at half to full `rollRateMax` (11.55 rad/s, about 0.54 s per turn) as the inward pull goes to full. While it is held, the inward pull is no airbrake and no thrust cut. The roll angle it leaves holds while pulling.
+- Outside a barrel roll the bank (wheel + diagonal + held roll) stops at `rollLimitDeg` (90°) from level, or from inverted over the top, so a pull always lifts the nose. A barrel roll's leftover angle past 90° is cut back to 90° when it ends.
 - Direction (user choice, reversed): left up + right down = roll right.
 - Jink: a sideways push toward the roll (`jinkAccel`).
 - The camera horizon holds during the roll.

@@ -359,6 +359,10 @@ export class Suit {
       else if (p > 0.05) this.rollAcc = bxOn ? this.inv : wrapPi(prevBank - prevWheel);
       else this.rollAcc = this.inv = 0; // all released: roll back upright (over the top: half roll out)
       this.bank = wrapPi(this.bank + this.rollAcc + this.wheelBank);
+      if (!this.rollArmed) { // only a barrel roll goes past rollLimitDeg (beyond it a pull would not lift the nose)
+        const lim = cfg.rollLimitDeg * DEG, cl = (x: number) => wrapPi(this.inv + clamp(wrapPi(x - this.inv), -lim, lim));
+        this.bank = cl(this.bank); this.rollAcc = cl(this.rollAcc);
+      }
       if (this.gcas) this.bank = this.rollAcc = this.inv = this.wheelBank = 0; // wings level for the pull-out
       // Vertical climb: upright past vClimbDeg for 1 s without a full pull (a full pull loops); latched until a push.
       const upright = Math.abs(this.bank) < 15 * DEG;

@@ -47,7 +47,7 @@ export const cfg = {
   diagDz: 0.3, // cruise: a stick needs x and y both past this to count as diagonal (bank)
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
-  rollRateMax: 23.1, // rad/s continuous roll at full differential y
+  rollRateMax: 11.55, // rad/s continuous roll at full differential y
   throttleHeavy: 0.7, // 0..1: arms spread to accelerate make roll/bank this much duller (big rolls while speeding up)
   jinkAccel: 15, // m/s^2 sideways push toward a differential-y roll (evasive jink)
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
@@ -64,6 +64,7 @@ export const cfg = {
   vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
   rollDiffMin: 0.7, // barrel roll: half the up/down gap held past this...
   rollInStick: 0.6, // ...and both sticks pulled inward past this (cruise, free fall)
+  rollLimitDeg: 90, // cruise: bank limit (from level, or inverted over the top) except during a barrel roll
   diffBankMaxDeg: 90, // cruise: differential y alone banks like a steering wheel, up to this at the full gap
   diffBankDz: 0.05, // ...past this half-gap
   diffBankFollow: 12, // ...following the sticks at this rate (1/s)
