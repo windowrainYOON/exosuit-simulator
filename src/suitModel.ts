@@ -1,5 +1,5 @@
 // Skinned low-poly suit: one faceted humanoid body per material, bound to a bone rig.
-// Original design (not a copy of any film suit): graphite armor plates over a dark under-suit, teal lights.
+// Original design after the user's own turnaround sheet: silver armor over a dark under-suit, teal lights.
 // Bind pose = the sim's rest pose: arms hanging, legs straight. Origin at the CoM (shoulders), soles at -1.41.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -52,46 +52,81 @@ function skin(pieces: Piece[]) {
 
 export function buildBody(skeleton: THREE.Skeleton) {
   const armor: Piece[] = [], under: Piece[] = [], lights: Piece[] = [];
-  // Torso: broad chest, narrow waist, hips.
-  armor.push({ g: lathe([[0, -0.36], [0.17, -0.36], [0.215, -0.24], [0.235, -0.1], [0.215, 0], [0.12, 0.06], [0, 0.07]], 0, 0.6), b: 0 });
-  under.push({ g: lathe([[0, -0.58], [0.135, -0.58], [0.125, -0.5], [0.13, -0.44], [0.15, -0.36], [0, -0.35]], 0, 0.7), b: 0 });
-  armor.push({ g: lathe([[0, -0.72], [0.11, -0.72], [0.165, -0.64], [0.155, -0.56], [0, -0.55]], 0, 0.72), b: 0 });
-  armor.push({ g: box(0.16, 0.05, 0.03, 0, -0.47, 0.085), b: 0 }, { g: box(0.14, 0.045, 0.03, 0, -0.53, 0.08), b: 0 }); // ab plates
-  under.push({ g: box(0.26, 0.3, 0.08, 0, -0.18, -0.13), b: 0 }); // back pack
-  under.push({ g: new THREE.CylinderGeometry(0.05, 0.06, 0.1, 8).translate(0, 0.1, 0), b: 0 }); // neck
-  armor.push({ g: new THREE.TorusGeometry(0.058, 0.014, 6, 12).translate(0, -0.15, 0.135), b: 0 }); // reactor housing
-  lights.push({ g: new THREE.CylinderGeometry(0.045, 0.045, 0.01, 12).rotateX(Math.PI / 2).translate(0, -0.15, 0.135), b: 0 });
-  for (const s of [1, -1]) lights.push({ g: box(0.008, 0.16, 0.01, s * 0.12, -0.25, 0.115, s * 0.25), b: 0 });
-  // Helmet: egg with a jaw flare, a face plate and two angled eye slits (front = +Z).
-  armor.push({ g: lathe([[0, 0.12], [0.07, 0.12], [0.1, 0.16], [0.118, 0.24], [0.11, 0.32], [0.07, 0.38], [0, 0.395]], 0, 1.12), b: 1 });
-  under.push({ g: box(0.15, 0.13, 0.04, 0, 0.21, 0.1), b: 1 });
-  for (const s of [1, -1]) lights.push({ g: box(0.048, 0.014, 0.01, s * 0.036, 0.25, 0.122, s * -0.12), b: 1 });
+  // Ellipsoid (muscle mass), rotated about z then x, moved to (x, y, z).
+  const ell = (rx: number, ry: number, rz: number, x: number, y: number, z = 0, rotZ = 0, rotX = 0, ws = 10, hs = 7) =>
+    new THREE.SphereGeometry(1, ws, hs).scale(rx, ry, rz).rotateZ(rotZ).rotateX(rotX).translate(x, y, z);
+  const disc = (r: number, h: number, x: number, y: number, z: number, axis: 'x' | 'z', seg = 10) => {
+    const g = new THREE.CylinderGeometry(r, r, h, seg);
+    return (axis === 'x' ? g.rotateZ(Math.PI / 2) : g.rotateX(Math.PI / 2)).translate(x, y, z);
+  };
+  // Torso (layout after the user's turnaround sheet): rib cage, pecs, traps, lats, six ab plates, obliques.
+  armor.push({ g: lathe([[0, -0.4], [0.15, -0.4], [0.2, -0.28], [0.225, -0.12], [0.215, -0.02], [0.15, 0.05], [0, 0.07]], 0, 0.62, 0, 12), b: 0 });
+  for (const s of [1, -1]) {
+    armor.push({ g: ell(0.11, 0.075, 0.05, s * 0.085, -0.1, 0.12, s * 0.12), b: 0 }); // pec
+    armor.push({ g: ell(0.12, 0.045, 0.07, s * 0.11, 0.05, -0.02, s * -0.38), b: 0 }); // trapezius slope
+    armor.push({ g: ell(0.09, 0.15, 0.05, s * 0.12, -0.17, -0.09, s * 0.15), b: 0 }); // lat
+    armor.push({ g: ell(0.062, 0.14, 0.085, s * 0.118, -0.44, 0.0), b: 0 }); // oblique
+    for (const y of [-0.3, -0.36, -0.42, -0.48]) armor.push({ g: box(0.068, 0.05, 0.03, s * 0.038, y, 0.1), b: 0 }); // abs
+    under.push({ g: box(0.035, 0.03, 0.13, s * 0.245, 0.035, 0), b: 0 }); // dark shoulder joint strap
+  }
+  armor.push({ g: ell(0.14, 0.07, 0.045, 0, -0.48, -0.075), b: 0 }); // lower back
+  under.push({ g: lathe([[0, -0.6], [0.135, -0.6], [0.125, -0.5], [0.13, -0.44], [0.15, -0.36], [0, -0.35]], 0, 0.7, 0, 12), b: 0 }); // waist
+  for (let k = 0; k < 5; k++) armor.push({ g: box(0.075 - k * 0.006, 0.034, 0.03, 0, -0.08 - k * 0.07, -0.125 + k * 0.004), b: 0 }); // spine plates
+  under.push({ g: new THREE.CylinderGeometry(0.05, 0.062, 0.11, 10).translate(0, 0.1, 0), b: 0 }); // neck
+  for (const y of [0.08, 0.115]) armor.push({ g: new THREE.TorusGeometry(0.058, 0.008, 4, 10).rotateX(Math.PI / 2).translate(0, y, 0), b: 0 }); // neck rings
+  // Pelvis: brief plate with a V front, glutes.
+  armor.push({ g: lathe([[0, -0.74], [0.1, -0.74], [0.16, -0.66], [0.16, -0.56], [0, -0.54]], 0, 0.75, 0, 12), b: 0 });
+  armor.push({ g: new THREE.ConeGeometry(0.075, 0.13, 4).rotateX(Math.PI).rotateY(Math.PI / 4).scale(1, 1, 0.45).translate(0, -0.69, 0.09), b: 0 });
+  for (const s of [1, -1]) armor.push({ g: ell(0.085, 0.09, 0.07, s * 0.075, -0.66, -0.07), b: 0 });
+  // Chest emitter (the chest beam's source), small, between the pecs.
+  armor.push({ g: new THREE.TorusGeometry(0.026, 0.008, 6, 12).translate(0, -0.19, 0.14), b: 0 });
+  lights.push({ g: disc(0.02, 0.01, 0, -0.19, 0.14, 'z', 12), b: 0 });
+  // Helmet (front = +Z): rounded skull, a faceplate narrowing to a pointed chin, V brow over a dark visor, side discs.
+  armor.push({ g: lathe([[0, 0.13], [0.065, 0.135], [0.088, 0.18], [0.102, 0.25], [0.102, 0.32], [0.078, 0.375], [0, 0.395]], 0, 1.18, 0, 12), b: 1 });
+  armor.push({ g: new THREE.ConeGeometry(0.08, 0.18, 6).rotateX(Math.PI).scale(1, 1, 0.55).translate(0, 0.2, 0.08), b: 1 });
+  under.push({ g: box(0.14, 0.03, 0.03, 0, 0.255, 0.112), b: 1 }); // visor band
+  for (const s of [1, -1]) {
+    armor.push({ g: box(0.075, 0.016, 0.03, s * 0.036, 0.278, 0.118, s * -0.3), b: 1 }); // brow V
+    lights.push({ g: box(0.045, 0.008, 0.01, s * 0.036, 0.255, 0.128, s * -0.12), b: 1 }); // eye slit
+    armor.push({ g: disc(0.04, 0.012, s * 0.103, 0.25, -0.005, 'x', 12), b: 1 }); // side disc
+    under.push({ g: disc(0.024, 0.016, s * 0.103, 0.25, -0.005, 'x', 12), b: 1 });
+  }
   for (const [i, x] of [[0, 0.3], [1, -0.3]] as const) {
     const sh = 2 + 2 * i, el = 3 + 2 * i, s = Math.sign(x);
-    armor.push({ g: new THREE.SphereGeometry(0.11, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.05, 0.5, 1.1).translate(x, -0.05, 0), b: sh }); // pauldron
+    armor.push({ g: ell(0.085, 0.095, 0.09, x, -0.04, 0), b: sh }); // deltoid
     under.push({ g: lathe([[0, -0.33], [0.045, -0.33], [0.055, -0.25], [0.062, -0.1], [0.058, 0.02], [0, 0.04]], x), b: sh, p: 0, j: 0 });
-    armor.push({ g: lathe([[0, -0.25], [0.058, -0.25], [0.068, -0.13], [0.062, -0.05], [0, -0.04]], x, 0.9), b: sh }); // biceps plate
-    under.push({ g: new THREE.SphereGeometry(0.048, 6, 4).translate(x, -0.32, 0), b: el, p: sh, j: -0.32 }); // elbow
-    armor.push({ g: lathe([[0, -0.63], [0.045, -0.63], [0.06, -0.53], [0.067, -0.42], [0.05, -0.33], [0, -0.32]], x), b: el, p: sh, j: -0.32, bl: 0.02 }); // gauntlet
-    under.push({ g: box(0.07, 0.07, 0.035, x, -0.665), b: el }); // hand
-    lights.push({ g: box(0.006, 0.18, 0.01, x + s * 0.062, -0.48, 0.0), b: el }); // gauntlet light line
-    lights.push({ g: new THREE.CylinderGeometry(0.02, 0.02, 0.01, 10).translate(x, -0.703, 0), b: el }); // palm repulsor
+    armor.push({ g: ell(0.07, 0.135, 0.068, x, -0.17, 0.014), b: sh }); // biceps
+    armor.push({ g: ell(0.066, 0.125, 0.062, x, -0.16, -0.022), b: sh }); // triceps
+    under.push({ g: new THREE.SphereGeometry(0.048, 8, 5).translate(x, -0.32, 0), b: el, p: sh, j: -0.32 }); // elbow
+    armor.push({ g: disc(0.03, 0.015, x + s * 0.05, -0.32, 0, 'x'), b: el }); // elbow disc
+    under.push({ g: new THREE.CylinderGeometry(0.058, 0.05, 0.07, 10).translate(x, -0.36, 0), b: el, p: sh, j: -0.32, bl: 0.02 }); // dark forearm band
+    armor.push({ g: lathe([[0, -0.61], [0.042, -0.61], [0.05, -0.56], [0.064, -0.46], [0.062, -0.4], [0, -0.39]], x, 0.95, 0, 10), b: el }); // forearm
+    // Hand: palm facing the thigh, fingers down, thumb forward.
+    under.push({ g: box(0.04, 0.09, 0.08, x, -0.655, 0.005), b: el });
+    for (const z of [-0.025, -0.008, 0.009, 0.026]) armor.push({ g: box(0.026, 0.075, 0.018, x - s * 0.004, -0.735, z), b: el });
+    armor.push({ g: box(0.02, 0.06, 0.02, x - s * 0.012, -0.645, 0.05), b: el });
+    lights.push({ g: disc(0.022, 0.01, x - s * 0.021, -0.655, 0.005, 'x'), b: el }); // palm repulsor
   }
   for (const [i, x] of [[0, 0.11], [1, -0.11]] as const) {
     const hp = 6 + 2 * i, kn = 7 + 2 * i, s = Math.sign(x);
-    armor.push({ g: lathe([[0, -1.02], [0.062, -1.02], [0.08, -0.9], [0.095, -0.75], [0.09, -0.65], [0, -0.6]], x, 0.95), b: hp, p: 0, j: -0.62 });
-    lights.push({ g: box(0.006, 0.2, 0.01, x + s * 0.085, -0.8, 0.02), b: hp });
-    under.push({ g: new THREE.SphereGeometry(0.06, 6, 4).translate(x, -1.02, 0), b: kn, p: hp, j: -1.02 }); // knee joint
-    armor.push({ g: box(0.075, 0.09, 0.03, x, -1.02, 0.065), b: kn }); // knee guard
-    armor.push({ g: lathe([[0, -1.36], [0.05, -1.36], [0.068, -1.24], [0.073, -1.13], [0.06, -1.04], [0, -1.02]], x), b: kn, p: hp, j: -1.02, bl: 0.02 }); // shin
-    under.push({ g: box(0.1, 0.06, 0.2, x, -1.38, 0.03), b: kn }); // boot
-    lights.push({ g: new THREE.CylinderGeometry(0.035, 0.035, 0.01, 10).translate(x, -1.413, 0), b: kn }); // sole thruster
+    under.push({ g: lathe([[0, -1.03], [0.06, -1.03], [0.075, -0.9], [0.085, -0.7], [0.08, -0.62], [0, -0.6]], x, 0.95, 0, 10), b: hp, p: 0, j: -0.62 });
+    armor.push({ g: ell(0.098, 0.215, 0.08, x + s * 0.006, -0.81, 0.018), b: hp, p: 0, j: -0.66, bl: 0.06 }); // quad
+    armor.push({ g: ell(0.088, 0.18, 0.075, x, -0.81, -0.022), b: hp, p: 0, j: -0.66, bl: 0.06 }); // hamstring
+    under.push({ g: new THREE.SphereGeometry(0.06, 8, 5).translate(x, -1.02, 0), b: kn, p: hp, j: -1.02 }); // knee joint
+    armor.push({ g: disc(0.046, 0.03, x, -1.0, 0.07, 'z', 8), b: kn }); // octagonal kneecap
+    for (const t of [1, -1]) armor.push({ g: disc(0.034, 0.015, x + t * 0.066, -1.02, 0, 'x'), b: kn }); // knee side discs
+    armor.push({ g: lathe([[0, -1.36], [0.045, -1.36], [0.055, -1.3], [0.07, -1.16], [0.072, -1.08], [0.06, -1.04], [0, -1.03]], x, 1, 0, 10), b: kn, p: hp, j: -1.02, bl: 0.02 }); // shin
+    armor.push({ g: ell(0.058, 0.12, 0.058, x, -1.14, -0.035), b: kn }); // calf
+    for (const t of [1, -1]) armor.push({ g: disc(0.028, 0.012, x + t * 0.05, -1.355, 0, 'x'), b: kn }); // ankle discs
+    armor.push({ g: box(0.1, 0.055, 0.22, x, -1.38, 0.035), b: kn }); // boot
+    under.push({ g: box(0.106, 0.02, 0.23, x, -1.405, 0.035), b: kn }); // sole
+    lights.push({ g: new THREE.CylinderGeometry(0.035, 0.035, 0.01, 10).translate(x, -1.416, 0.02), b: kn }); // sole thruster
   }
   skeleton.bones[0].updateMatrixWorld(true);
   skeleton.calculateInverses(); // bind = the rest pose just built
   const mats = [
-    new THREE.MeshStandardMaterial({ color: 0x6b7480, metalness: 0.85, roughness: 0.3, flatShading: true }),
-    new THREE.MeshStandardMaterial({ color: 0x1d2126, metalness: 0.5, roughness: 0.6, flatShading: true }),
+    new THREE.MeshStandardMaterial({ color: 0xa9b1ba, metalness: 0.8, roughness: 0.32, flatShading: true }),
+    new THREE.MeshStandardMaterial({ color: 0x2a2e33, metalness: 0.5, roughness: 0.6, flatShading: true }),
     new THREE.MeshBasicMaterial({ color: 0x40e0ff }),
   ];
   return [armor, under, lights].map((pieces, k) => {
