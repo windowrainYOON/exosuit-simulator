@@ -92,7 +92,7 @@ Body moves opposite to the input.
 - Near the ground the superhero tumble starts. It starts higher when the fall is faster. It always ends in a hard landing.
 
 ## 6. Ground
-- Left stick walks in the heading frame. Past `runStick` it runs (`runSpeed`).
+- Left stick walks in the heading frame, up to `walkSpeed` (4 km/h) at 90% throw; up to 90% is always a walk. Held past `runStick` (0.98) for `runHold` (0.3 s) it runs (`runSpeed`, 30.2 km/h); under 90% it walks again.
 - Right stick x turns. Right stick y tilts the view.
 - Launch works as in hover. Walking off a roof switches to hover.
 

@@ -74,6 +74,7 @@ export class Suit {
   launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
   altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
   running = false; // ground: stick past runStick
+  runT = 0; // ground: s the stick has been held past runStick
   groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
   vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
   climbT = 0; // s spent climbing past vClimbDeg upright, not looping (vertical climb entry)
@@ -500,8 +501,11 @@ export class Suit {
     } else {
       const mx = charging ? 0 : xL, my = charging ? 0 : yL, mag = Math.min(Math.hypot(mx, my), 1);
       if (!charging) this.heading -= cfg.lookRate * xR * dt; // right stick right = turn right
-      this.running = mag >= cfg.runStick;
-      const speed = mag < 0.1 ? 0 : this.running ? cfg.runSpeed : (cfg.walkSpeed * mag) / cfg.runStick;
+      // Run only after the stick is held near full throw (past runStick for runHold); it keeps running down to
+      // walkStick, so up to walkStick (90%) is always a walk, reaching walkSpeed there.
+      this.runT = mag >= cfg.runStick ? this.runT + dt : 0;
+      this.running = this.running ? mag >= cfg.walkStick : this.runT >= cfg.runHold;
+      const speed = mag < 0.1 ? 0 : this.running ? cfg.runSpeed : cfg.walkSpeed * Math.min(mag / cfg.walkStick, 1);
       // Stick up = forward (+Z at heading 0), stick right = right (-X).
       const want = speed ? new Vector3(-mx, 0, my).normalize().multiplyScalar(speed).applyAxisAngle(Y, this.heading) : new Vector3();
       const k = Math.min(1, dt * 10);

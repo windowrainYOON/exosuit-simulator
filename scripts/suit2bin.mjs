@@ -6,7 +6,7 @@ import fs from 'fs';
 import { MeshoptSimplifier } from 'meshoptimizer';
 await MeshoptSimplifier.ready;
 const [SRC, OUT, RATIO = '0.25'] = process.argv.slice(2);
-const S = 1.4 / 1.439; // shoulder-to-sole 1.439 m -> cfg.comHeight 1.4 m
+const S = 1; // true size: the model is 1.80 m tall, shoulders at 1.439 m (cfg.comHeight)
 const sim = ([x, y, z]) => [x * S / 1000, (z - 1439) * S / 1000, -y * S / 1000];
 const sub = (a, b) => a.map((v, i) => v - b[i]);
 const len = (a) => Math.hypot(...a);

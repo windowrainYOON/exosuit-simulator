@@ -2,7 +2,7 @@
 export const cfg = {
   mass: 120, // kg, suit + pilot
   g: 9.81,
-  comHeight: 1.4, // m, CoM (shoulders) above the feet
+  comHeight: 1.439, // m, CoM (shoulders) above the feet (suit 1.80 m tall)
 
   // Stick -> tilt angle curve
   trim: 0.45, // inner zone boundary (fraction of stick travel)
@@ -83,9 +83,11 @@ export const cfg = {
   crashSpeed: 8, // m/s into a building wall: slower scrapes along it, faster gets the wall brake
   wallLook: 0.8, // s: a wall this close ahead at more than crashSpeed brakes the suit to a stop in front of it
   wallBrakeG: 15, // max wall-brake deceleration in g; whatever is left at contact is a crash (stop, stun)
-  walkSpeed: 2.5, // m/s on the ground at the run threshold (scales with stick throw below it)
-  runSpeed: 9, // m/s on the ground with the stick past runStick
-  runStick: 0.95, // ground: stick throw that switches walk to run (near full throw)
+  walkSpeed: 1.11, // (4 km/h) m/s on the ground at the run threshold (scales with stick throw below it)
+  runSpeed: 8.39, // (30.2 km/h) m/s on the ground with the stick past runStick
+  runStick: 0.98, // ground: stick throw that switches walk to run (held runHold; near full throw)
+  runHold: 0.3, // s past runStick before a walk becomes a run
+  walkStick: 0.9, // ground: up to this throw is always a walk (walkSpeed here); a run drops back to a walk under it
   lookRate: 2.5, // rad/s ground turn with the right stick
   launchStick: 0.7, // ground: both sticks pushed out past this charge a launch
   launchTime: 1, // s of charge before the suit springs off the ground

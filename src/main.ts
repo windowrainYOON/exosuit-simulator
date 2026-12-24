@@ -199,7 +199,8 @@ let footIk = 0;
 // still, a landing clip after a soft touchdown, a crouch while a take-off charges.
 let anims: Anims | null = null;
 loadAnims().then((a) => (anims = a));
-let locoPh = 0, idleT = 0, landT = 9, animW = 0, gSpd = 0;
+let locoPh = 0, idleT = 0, landT = 9, animW = 0, gSpd = 0, strideAmp = 1;
+const SPRINT_STRIDE = 1.3; // sprint thigh swing x this (longer strides at 30 km/h)
 const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
 const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
@@ -1149,8 +1150,11 @@ function frame(now: number) {
       let ang = Math.atan2(vLoc.x, vLoc.z), back = 1;
       if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
       ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
-      // cadence follows speed; past the clip's own speed it caps at 1.6x (the suit bounds further per stride)
-      if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + (w / wL) * Math.min(gSpd / v(n), 1.6) / c[n].dur, 0);
+      // Cadence follows speed so the planted foot keeps pace with the ground. The sprint clip runs ~3.2 m/s at this
+      // size, so at runSpeed (30 km/h) its strides swing 30% wider (SPRINT_STRIDE) and the cadence rises up to 2.1x.
+      const gain = (n: string) => (n === 'Sprint_Loop' ? SPRINT_STRIDE : 1);
+      if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + (w / wL) * Math.min(gSpd / (v(n) * gain(n)), 2.1) / c[n].dur, 0);
+      strideAmp = 1 + (SPRINT_STRIDE - 1) * wS;
       idleT += real;
       const wLand = landing ? THREE.MathUtils.clamp((c.Jump_Land.dur - landT) / 0.3, 0, 1) : 0, wCr = crouch ? Math.min(1, suit.launchT / 0.3) : 0;
       const rest = (1 - Math.max(wLand, wCr));
@@ -1248,7 +1252,7 @@ function frame(now: number) {
       : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
     if (apOn) { // clip leg: thigh / shin directions -> hip pitch, hip roll, knee bend in the pelvis frame
       const hq = rig.root.quaternion.clone().invert(), d = ap.th[li].clone().applyQuaternion(hq);
-      const hr = Math.asin(THREE.MathUtils.clamp(d.x, -1, 1)), hp = Math.atan2(-d.z, -d.y);
+      const hr = Math.asin(THREE.MathUtils.clamp(d.x, -1, 1)), hp = Math.atan2(-d.z, -d.y) * strideAmp;
       const sl = ap.sn[li].clone().applyQuaternion(hq).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(hp, 0, hr)).invert());
       const kb = Math.max(0, Math.atan2(-sl.z, -sl.y));
       for (const [j, x] of [hp, hr, kb].entries()) t[j] += (x - t[j]) * animW;

@@ -529,11 +529,18 @@ describe('ground (walking)', () => {
     expect(Math.abs(s.heading)).toBeLessThan(0.01);
     expect(run(s, { lx: 0.6 }, 1).vel.x).toBeGreaterThan(-0.1); // still latched: lx was never released
     run(s, {}, 0.1);
-    expect(run(s, { lx: 0.6 }, 1).vel.x).toBeLessThan(-1); // released once: walks
+    expect(run(s, { lx: 0.6 }, 1).vel.x).toBeLessThan(-0.5 * cfg.walkSpeed); // released once: walks
+  });
+  it('up to 90% throw always walks; a run needs the stick held near full throw', () => {
+    const w = run(landed(), { ly: 0.9 }, 2);
+    expect(w.running).toBe(false);
+    expect(w.vel.z).toBeLessThan(cfg.walkSpeed + 0.1);
+    expect(run(landed(), { ly: 1 }, 0.2).running).toBe(false); // a brief full push is still a walk
+    expect(run(landed(), { ly: 1 }, 0.5).running).toBe(true);
   });
   it('left stick up walks forward (+Z), full throw runs; right stick right turns right', () => {
     const w = run(landed(), { ly: 0.5 }, 1);
-    expect(w.vel.z).toBeGreaterThan(1);
+    expect(w.vel.z).toBeGreaterThan(0.5 * cfg.walkSpeed);
     expect(w.vel.z).toBeLessThan(cfg.walkSpeed + 0.1);
     expect(run(landed(), { ly: 1 }, 1).vel.z).toBeGreaterThan(cfg.runSpeed - 0.5);
     expect(run(landed(), { lx: 1 }, 1).vel.x).toBeLessThan(-cfg.runSpeed + 0.5); // stick right = -X

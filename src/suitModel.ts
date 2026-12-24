@@ -1,23 +1,23 @@
 // Suit model: the user's own armor design (3D Builds artifact "도면 재현 장갑 슈트"), converted by
 // scripts/suit2bin.mjs into public/models/suit.bin: rigid parts per bone, limbs straightened to hang along -Y
-// (the sim's rest pose), shoulders at y 0, soles at -1.40 (cfg.comHeight). Not a copy of any film suit.
+// (the sim's rest pose), shoulders at y 0, soles at -1.44 (cfg.comHeight), 1.80 m tall. Not a copy of any film suit.
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Rest-pose rig sizes (m) printed by scripts/suit2bin.mjs. */
 export const RIG = {
-  shoulder: [0.2111, 0, -0.0185], // left (+X); right mirrors x
-  upperArm: 0.271, // shoulder -> elbow
-  forearm: 0.256, // elbow -> wrist
-  hip: [0.1187, -0.5069, -0.0019],
-  thigh: 0.3963, // hip -> knee
-  shin: 0.5012, // knee -> sole
-  head: [0, 0.1615, -0.0078],
-  hinge: [0.0276, -0.1206, -0.0323], // forearm cover hinge (left), elbow-local
+  shoulder: [0.217, 0, -0.019], // left (+X); right mirrors x
+  upperArm: 0.2785, // shoulder -> elbow
+  forearm: 0.2631, // elbow -> wrist
+  hip: [0.122, -0.521, -0.002],
+  thigh: 0.4073, // hip -> knee
+  shin: 0.5151, // knee -> sole
+  head: [0, 0.166, -0.008],
+  hinge: [0.0284, -0.124, -0.0333], // forearm cover hinge (left), elbow-local
   hingeAxis: [0.1225, 0.9923, -0.0156],
-  waist: [0, -0.4174, 0.0078], // spine ball joint (pelvis -> waist)
-  chest: [0, -0.2179, 0], // chest ball joint (waist -> chest); shoulders and head hang on the chest
-  ankle: 0.4032, // knee -> ankle
+  waist: [0, -0.429, 0.008], // spine ball joint (pelvis -> waist)
+  chest: [0, -0.224, 0], // chest ball joint (waist -> chest); shoulders and head hang on the chest
+  ankle: 0.4144, // knee -> ankle
 };
 
 /** Bones are plain objects: parts hang on them rigidly. Left = index 0 (+X), right = 1 (-X). */
