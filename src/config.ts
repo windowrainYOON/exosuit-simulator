@@ -93,8 +93,10 @@ export const cfg = {
   runHold: 0.3, // s past runStick before a walk becomes a run
   walkStick: 0.9, // ground: up to this throw is always a walk (walkSpeed here); a run drops back to a walk under it
   lookRate: 2.5, // rad/s ground turn with the right stick
-  launchStick: 0.7, // ground: both sticks pushed out past this charge a launch
-  launchTime: 1, // s of charge before the suit springs off the ground
+  launchStick: 0.7, // hover (in the air): both sticks pushed out past this charge a launch kick
+  launchTime: 1, // s of that charge
+  takeoffHold: 0.5, // ground: take-off button held this long then let go = launch; a quicker tap = jump
+  jumpSpeed: 4, // m/s up on a jump (~0.8 m high)
   launchSpeed: 45, // m/s up at launch
   launchBrakeG: 5, // g the hands may push down to stop the launch at launchAlt
   launchAlt: 20, // m above the take-off point where the launch settles into hover

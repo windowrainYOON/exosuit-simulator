@@ -36,7 +36,7 @@ Every sign rule has a test in `src/physics.test.ts`.
 | Arms spread out (opposite x) | Climb, speed keeps building (`vsRamp`) to `vsMax`; starts with a kick (`climbKick` × throw) |
 | Arms pulled in | Descend; past `cutStick` above 5 m: thrust off (free fall) |
 | Released | Fast stop (`vsStopGain`), auto-level, counter-tilt brake |
-| Arms spread past `launchStick` (0.7) for `launchTime` (1 s), ring fills | Launch: `launchSpeed` 45 m/s up, brakes to `launchAlt` 20 m above; kept spread `launchClimbHold` 1 s = vertical climb |
+| In the air: arms spread past `launchStick` (0.7) for `launchTime` (1 s), ring fills | Launch kick: `launchSpeed` 45 m/s up, brakes to `launchAlt` 20 m above; kept spread `launchClimbHold` 1 s = vertical climb |
 
 - Feet thrust `T = mg / max(cos θ, minCos)` holds altitude in a lean.
 - Response: calmer `hoverWn` 6. Past the trim boundary it scales up to `hoverAgility` 1.3.
@@ -95,7 +95,8 @@ Body moves opposite to the input.
 ## 6. Ground
 - Left stick walks in the heading frame, up to `walkSpeed` (4 km/h) at 90% throw; up to 90% is always a walk. Held past `runStick` (0.98) for `runHold` (0.3 s) it runs (`runSpeed`, 30.2 km/h); under 90% it walks again.
 - Right stick x turns. Right stick y tilts the view.
-- Launch works as in hover. Walking off a roof switches to hover.
+- Take-off button (`TAKE OFF`, bottom right, shown only on the ground; keyboard Space; pad A / Cross). Hold it: the HUD ring fills over `takeoffHold` (0.5 s), and the suit crouches when standing. Let go after `takeoffHold` = launch (`launchSpeed`, brakes to `launchAlt`; arms kept spread = vertical climb, as before). A quicker tap = jump (`jumpSpeed` 4 m/s, about 0.8 m; no hard landing). Walking and running go on while it is held. The sticks no longer launch on the ground.
+- Walking off a roof switches to hover.
 
 ## 7. Camera (by state)
 
@@ -111,4 +112,4 @@ Body moves opposite to the input.
 - Barrel roll feel: `rollDiffMin`, `rollInStick`, `rollRateMax`. Wheel bank: `diffBankMaxDeg`, `diffBankDz`, `diffBankFollow`.
 - Turn feel: `cruiseYawRate`, `diagDz`, `maxBankDeg`, `pullMaxG`, `levelTurnAssist`.
 - Speed: `cruiseIdleAccel`, `cruiseMaxAccel`, `dragCruise`.
-- Vertical: `vClimbDeg`, `vClimbStick`, `launchStick`, `launchTime`.
+- Vertical: `vClimbDeg`, `vClimbStick`, `launchStick`, `launchTime`. Ground take-off: `takeoffHold`, `jumpSpeed`.

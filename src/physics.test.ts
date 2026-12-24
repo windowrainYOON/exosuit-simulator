@@ -569,11 +569,26 @@ describe('ground (walking)', () => {
     expect(run(landed(), { lx: 1 }, 1).vel.x).toBeLessThan(-cfg.runSpeed + 0.5); // stick right = -X
     expect(run(landed(), { rx: 0.5 }, 0.5).heading).toBeLessThan(-0.3);
   });
-  it('both sticks out for launchTime springs off and settles about launchAlt up', () => {
+  it('take-off button tapped = jump (~0.8 m), lands back walking with no hard landing; sticks out no longer launch', () => {
     const s = landed(), y0 = s.pos.y;
-    run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.9);
+    run(s, { to: 1 }, 0.1);
+    run(s, {}, DT);
+    expect(s.jumping).toBe(true);
+    let top = 0;
+    for (let i = 0; i < 90; i++) { s.step(ZERO_INPUT); top = Math.max(top, s.pos.y - y0); }
+    expect(top).toBeGreaterThan(0.6);
+    expect(top).toBeLessThan(1.1);
     expect(s.mode).toBe('ground');
-    run(s, { lx: -1, rx: 1 }, cfg.launchTime * 0.2);
+    expect(s.jumping).toBe(false);
+    expect(s.stun).toBe(0);
+    expect(run(landed(), { lx: -1, rx: 1 }, 2).mode).toBe('ground');
+  });
+  it('take-off button held past takeoffHold, then let go: springs off and settles about launchAlt up', () => {
+    const s = landed(), y0 = s.pos.y;
+    run(s, { to: 1 }, cfg.takeoffHold + 0.05);
+    expect(s.mode).toBe('ground'); // the launch comes on letting go
+    expect(s.launchT).toBeGreaterThan(cfg.takeoffHold);
+    run(s, {}, DT);
     expect(s.mode).toBe('hover');
     run(s, {}, 3); // let go at once: settles at launchAlt
     expect(s.pos.y - y0).toBeGreaterThan(cfg.launchAlt - 1.5);
@@ -653,7 +668,8 @@ describe('free fall (thrust cut)', () => {
 describe('launch into the vertical climb', () => {
   const launch = () => {
     const s = new Suit(); s.mode = 'ground'; s.onGround = true; s.pos.y = cfg.comHeight;
-    run(s, { lx: -1, rx: 1 }, cfg.launchTime + 0.05);
+    run(s, { to: 1 }, cfg.takeoffHold + 0.05);
+    run(s, {}, DT); // let go: launch
     return s;
   };
   it('arms kept spread 1 s after the launch: straight into the vertical climb, still fast', () => {
@@ -725,7 +741,7 @@ describe('robustness', () => {
     let seed = 1;
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
     for (let i = 0; i < 120 / DT; i++) {
-      if (i % 30 === 0) var inp: Input = { lx: r(), ly: r(), rx: r(), ry: r(), lt: Math.abs(r()), rt: Math.abs(r()) };
+      if (i % 30 === 0) var inp: Input = { lx: r(), ly: r(), rx: r(), ry: r(), lt: Math.abs(r()), rt: Math.abs(r()), to: r() > 0.5 ? 1 : 0 };
       s.step(inp!);
       expect(Number.isFinite(s.pos.y) && Number.isFinite(s.q.w)).toBe(true);
     }

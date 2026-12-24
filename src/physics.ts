@@ -7,8 +7,9 @@ import { cfg, DT } from './config';
 export interface Input {
   lx: number; ly: number; rx: number; ry: number; // sticks, -1..1
   lt: number; rt: number; // triggers, 0..1
+  to: number; // take-off button (ground), 0 / 1
 }
-export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 };
+export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, to: 0 };
 
 const DEG = Math.PI / 180;
 const Y = new Vector3(0, 1, 0);
@@ -68,7 +69,9 @@ export class Suit {
   throttle = 0; // cruise arm throttle, -1..1
   pitchLatch = false; // cruise pitch ignored until sticks return to neutral
   vsCmd = 0; // hover vertical speed command, ramps while a trigger is held
-  launchT = 0; // ground: seconds the take-off charge has been held
+  launchT = 0; // seconds the take-off charge has been held (ground: the take-off button; hover in the air: arms out)
+  jumping = false; // ground: in the air after a jump
+  jumped = false; jumpLanded = false; // true for the step a jump starts / lands
   launched = false; // true for the step the suit springs off the ground
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
   launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
@@ -129,6 +132,7 @@ export class Suit {
     this.softLanded = false;
     this.braked = false;
     this.launched = false;
+    this.jumped = this.jumpLanded = false;
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     if (this.slam) inp = ZERO_INPUT;
@@ -238,7 +242,7 @@ export class Suit {
         this.launchHoldT = 0;
       }
       // Arms held out past launchStick for launchTime (HUD ring): spring up like a ground launch.
-      this.launchT = !this.launchLatch && this.altHold === null && trig >= cfg.launchStick ? this.launchT + dt : 0;
+      this.launchT = !this.launchLatch && this.altHold === null && !this.onGround && trig >= cfg.launchStick ? this.launchT + dt : 0; // on the ground: the take-off button
       if (this.launchT >= cfg.launchTime) {
         this.launchT = 0;
         this.vel.y = Math.max(this.vel.y, cfg.launchSpeed);
@@ -500,18 +504,24 @@ export class Suit {
   private groundStep(inp: Input, dt: number) {
     if (Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) < 0.15) this.groundLatch = false;
     const { lx: xL, ly: yL, rx: xR } = this.groundLatch ? ZERO_INPUT : inp; // sticks still held from the descent
-    const charging = xL < -cfg.launchStick && xR > cfg.launchStick;
-    this.launchT = charging ? this.launchT + dt : 0;
-    if (this.launchT >= cfg.launchTime) {
+    // Take-off button: held = the charge (crouch, HUD ring over takeoffHold); let go after takeoffHold = launch,
+    // sooner = a jump. Walking and running go on while it is held.
+    let launch = false;
+    if (inp.to > 0.5 && !this.jumping) this.launchT += dt;
+    else if (this.launchT > 0) {
+      if (this.launchT >= cfg.takeoffHold) launch = true;
+      else { this.jumping = this.jumped = true; this.vel.y = cfg.jumpSpeed; }
       this.launchT = 0;
+    }
+    if (launch) {
       this.mode = 'hover';
       this.vsCmd = 0;
       this.vel.y = cfg.launchSpeed;
       this.altHold = this.pos.y + cfg.launchAlt;
       this.launchLatch = this.launched = true;
     } else {
-      const mx = charging ? 0 : xL, my = charging ? 0 : yL, mag = Math.min(Math.hypot(mx, my), 1);
-      if (!charging) this.heading -= cfg.lookRate * xR * dt; // right stick right = turn right
+      const mx = xL, my = yL, mag = Math.min(Math.hypot(mx, my), 1);
+      this.heading -= cfg.lookRate * xR * dt; // right stick right = turn right
       // Run only after the stick is held near full throw (past runStick for runHold); it keeps running down to
       // walkStick, so up to walkStick (90%) is always a walk, reaching walkSpeed there.
       this.runT = mag >= cfg.runStick ? this.runT + dt : 0;
@@ -520,7 +530,7 @@ export class Suit {
       // Stick up = forward (+Z at heading 0), stick right = right (-X).
       const want = speed ? new Vector3(-mx, 0, my).normalize().multiplyScalar(speed).applyAxisAngle(Y, this.heading) : new Vector3();
       const k = Math.min(1, dt * 10);
-      this.vel.set(this.vel.x + (want.x - this.vel.x) * k, 0, this.vel.z + (want.z - this.vel.z) * k);
+      this.vel.set(this.vel.x + (want.x - this.vel.x) * k, this.jumping ? this.vel.y - cfg.g * dt : 0, this.vel.z + (want.z - this.vel.z) * k);
     }
     this.q.setFromAxisAngle(Y, this.heading);
     this.w.set(0, 0, 0);
@@ -530,7 +540,9 @@ export class Suit {
     const py = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
     this.ground(py);
-    if (this.mode === 'ground' && !this.onGround) { this.mode = 'hover'; this.vsCmd = 0; } // walked off a roof: hover there
+    if (this.jumping && this.onGround && this.vel.y <= 0) this.jumping = false, this.jumpLanded = true;
+    if (this.jumping && this.vel.y < -cfg.jumpSpeed - 1) this.jumping = false; // jumped off a roof: falls on as hover
+    if (this.mode === 'ground' && !this.onGround && !this.jumping) { this.mode = 'hover'; this.vsCmd = 0; } // walked off a roof: hover there
   }
 
   /** First building wall the horizontal velocity runs into within wallLook s: time and outward normal. */
@@ -588,7 +600,7 @@ export class Suit {
     if (feetY < 0) {
       this.pos.y -= feetY;
       this.slam = false;
-      if (this.vel.y < -cfg.hardLandSpeed || this.mode === 'fall') { this.stun = cfg.hardLandTime; this.hardLanded = true; } // a free fall always lands hard
+      if ((this.vel.y < -cfg.hardLandSpeed && !this.jumping) || this.mode === 'fall') { this.stun = cfg.hardLandTime; this.hardLanded = true; } // a free fall always lands hard
       if (this.vel.y < 0) this.vel.y = 0;
       if (this.hardLanded || this.mode === 'flip' || this.mode === 'fall') { this.vel.set(0, 0, 0); this.mode = 'hover'; }
       else if (this.mode === 'cruise') { // grazing touch: skid on, slow down in hover

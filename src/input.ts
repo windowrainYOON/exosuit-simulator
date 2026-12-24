@@ -23,13 +23,13 @@ function readPad(): Input | null {
   const a = p.axes, b = p.buttons;
   // Axes y are down-positive, so negate. Buttons 6/7 = L2/R2 (LT/RT).
   if (p.mapping === 'standard' || !isPS(p) || a.length < 6)
-    return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0 };
+    return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0, to: b[0]?.pressed ? 1 : 0 }; // A / Cross = take-off
   const trig = (k: 0 | 1) => {
     const v = a[3 + k] ?? 0;
     if (v !== 0) trigSeen[k] = true;
     return Math.max(b[6 + k]?.value ?? 0, trigSeen[k] ? (v + 1) / 2 : 0);
   };
-  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)) };
+  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)), to: b[1]?.pressed ? 1 : 0 }; // raw PS HID: Cross = 1
 }
 
 // Pad buttons for the test tools, in standard numbering (raw PS HID: create 8, options 9, triangle 3, PS 12, pad 13).
@@ -71,7 +71,7 @@ function readKeys(): Input {
   return {
     lx: s * (k('KeyD') - k('KeyA')), ly: s * (k('KeyW') - k('KeyS')),
     rx: s * (k('KeyL') - k('KeyJ')), ry: s * (k('KeyI') - k('KeyK')),
-    lt: k('KeyQ'), rt: k('KeyE'),
+    lt: k('KeyQ'), rt: k('KeyE'), to: k('Space'),
   };
 }
 
@@ -154,6 +154,12 @@ export function setupTouch(root: HTMLElement) {
     b.addEventListener('pointerup', on(false));
     b.addEventListener('pointercancel', on(false));
   }
+  const to = root.querySelector<HTMLElement>('.takeoff')!; // take-off button (shown on the ground only)
+  const setTo = (v: number) => () => { touch.to = v; to.classList.toggle('on', v > 0); };
+  to.addEventListener('pointerdown', (e) => { to.setPointerCapture(e.pointerId); setTo(1)(); });
+  to.addEventListener('pointerup', setTo(0));
+  to.addEventListener('pointercancel', setTo(0));
+  to.addEventListener('lostpointercapture', setTo(0)); // hidden mid-press (left the ground)
 }
 
 export function readInput(dt: number): Input {

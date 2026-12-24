@@ -9,11 +9,11 @@ import * as THREE from 'three';
 import { load } from './gltfclip.mjs';
 const [SRC, OUT] = process.argv.slice(2);
 const L = load(SRC);
-// Not used (no matching sim state): jumps, the soft take-off and brake-to-landing scripts, palm aim (the aiming arm
+// Not used (no matching sim state): the soft take-off and brake-to-landing scripts, palm aim (the aiming arm
 // points at its target procedurally).
-const SKIP = /^(Jump_|Takeoff_Soft|Cruise_Brake_Land|Palm_)/;
+const SKIP = /^(Takeoff_Soft|Cruise_Brake_Land|Palm_)/;
 // Clips that keep their pelvis rotation (feet on the ground, or a lean that is part of the pose).
-const KEEP_HIPS = new Set(['Idle', 'Walk', 'Jog', 'Run', 'Turn_L', 'Turn_R', 'Launch_Charge', 'Launch', 'Land_Soft', 'Land_Hard',
+const KEEP_HIPS = new Set(['Jump_Start', 'Jump_Air', 'Jump_Land', 'Idle', 'Walk', 'Jog', 'Run', 'Turn_L', 'Turn_R', 'Launch_Charge', 'Launch', 'Land_Soft', 'Land_Hard',
   'Brace', 'Stagger', 'Slam', 'Chest_Charge_Ground', 'Chest_Hold_Ground', 'Chest_Fire_Ground']);
 const LOCO = ['Walk', 'Jog', 'Run'];
 const FPS = 20;

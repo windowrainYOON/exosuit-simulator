@@ -200,8 +200,9 @@ let anims: Anims | null = null;
 loadAnims().then((a) => (anims = a));
 let locoPh = 0, animT = 0, animW = 0, gSpd = 0, shotW = 0, chestFireT = 0;
 const CRUISE_LEGS_IN = 0.11; // rad of hip roll toward the midline in cruise (feet together)
-let shot: { name: string; t: number; mode: string } | null = null; // one-shot clip after an event (landing, launch, ...)
-const startShot = (name: string) => { shot = { name, t: 0, mode: suit.mode }; };
+let shot: { name: string; t: number; mode: string; rate: number } | null = null; // one-shot clip after an event (landing, launch, jump, ...)
+const startShot = (name: string, rate = 1) => { shot = { name, t: 0, mode: suit.mode, rate }; };
+const takeoffBtn = document.querySelector<HTMLElement>('.takeoff')!;
 const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
 const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
@@ -436,7 +437,7 @@ const OB: { t: string; done: () => boolean }[] = [
   { t: '양쪽 스틱을 바깥으로 벌리면 상승합니다. 15 m 올라가 보세요.', done: () => suit.pos.y - obRef.y > 15 },
   { t: '양쪽 스틱을 안쪽으로 모으면 하강합니다. 땅에 내려앉으세요.', done: () => suit.mode === 'ground' },
   { t: '왼쪽 스틱으로 걷고, 끝까지 밀면 달립니다. 오른쪽 스틱은 방향 전환. 10 m 이동해 보세요.', done: () => suit.mode === 'ground' && flat() > 10 },
-  { t: '양쪽 스틱을 바깥으로 벌린 채 1초 유지하면 땅을 박차고 이륙합니다.', done: () => obLaunched },
+  { t: '오른쪽 아래 TAKE OFF 버튼을 0.5초 이상 눌렀다 떼면 땅을 박차고 이륙합니다. (짧게 누르면 점프)', done: () => obLaunched },
   { t: '양손을 끝까지 아래로 당겨 앞으로 숙이세요. 속도가 붙으면 순항 모드로 바뀝니다.', done: () => suit.mode === 'cruise' },
   { t: '순항 중 양쪽 스틱을 바깥으로 벌리면 가속합니다. 220 km/h를 넘겨 보세요.', done: () => suit.mode === 'cruise' && suit.vel.length() * 3.6 > 220 },
   { t: '양손을 서로 반대로 당겨 롤한 뒤, 양손을 아래로 당기면 선회합니다. 90° 이상 돌아 보세요.', done: () => suit.mode === 'cruise' && Math.abs(obTurn) > Math.PI / 2 },
@@ -963,8 +964,8 @@ function drawTargets() {
     return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
   });
   aimDist = scr.map((s) => (s.on ? s.aim : 1e9));
-  if (suit.launchT > 0) { // take-off charge (ground or hover): a ring around the aim point fills over launchTime
-    const f = Math.min(suit.launchT / cfg.launchTime, 1), r = Math.max(22, H * 0.05);
+  if (suit.launchT > 0) { // take-off charge (ground: button, takeoffHold; hover: arms out, launchTime): a ring around the aim point fills
+    const f = Math.min(suit.launchT / (suit.mode === 'ground' ? cfg.takeoffHold : cfg.launchTime), 1), r = Math.max(22, H * 0.05);
     c.lineWidth = 4;
     c.strokeStyle = 'rgba(120,255,160,0.25)';
     c.beginPath(); c.arc(ax, ay, r, 0, 2 * Math.PI); c.stroke();
@@ -1083,6 +1084,8 @@ function frame(now: number) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode;
       suit.step(inp);
       if (suit.launched) obLaunched = true;
+      if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
+      if (suit.jumpLanded) startShot('Jump_Land');
       if (suit.launched) { landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60); startShot('Launch'); } // sprung off the ground
       if (suit.mode === 'cruise' && wasMode === 'hover') startShot('Hover_To_Cruise');
       else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed) startShot('Hover_Stop');
@@ -1128,6 +1131,7 @@ function frame(now: number) {
   }
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
+  takeoffBtn.hidden = !(suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
@@ -1160,8 +1164,8 @@ function frame(now: number) {
       if (suit.mode === 'flip') add('Tumble', loop('Tumble'), rem), rem = 0;
       else if (suit.slam) add('Slam', loop('Slam'), rem), rem = 0;
       if (shot) { // one-shot: ends a little before its last frame, or early when the state it belongs to is left
-        shot.t += real;
-        const land = shot.name.startsWith('Land_'), d = c[shot.name].dur;
+        shot.t += real * shot.rate;
+        const land = shot.name.startsWith('Land_') || shot.name === 'Jump_Land', d = c[shot.name].dur;
         const gone = land ? !suit.onGround || gSpd > 0.5 : shot.name === 'Launch' ? suit.mode !== 'hover' : suit.mode !== shot.mode;
         shotW += ((gone || shot.t > d - 0.2 ? 0 : 1) - shotW) * Math.min(1, real * 10);
         if (shot.t > 0.1 && shotW < 0.01) shot = null;
@@ -1178,7 +1182,7 @@ function frame(now: number) {
       const sy = (inp.ly + inp.ry) / 2, sx = (inp.lx + inp.rx) / 2, yaw = (inp.ly - inp.ry) / 2, thr = armThrottle(inp.lx, inp.rx);
       let wL = 0, ang = 0, kLoco = 0;
       if (rem > 0.001 && (suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover'))) {
-        const crouch = suit.launchT > 0 ? Math.min(1, suit.launchT / 0.3) : 0;
+        const crouch = suit.launchT > 0 ? Math.min(1, suit.launchT / 0.3) * (1 - THREE.MathUtils.smoothstep(gSpd, 0.5, 2)) : 0; // no crouch on the move
         add('Launch_Charge', loop('Launch_Charge'), crouch * rem);
         const wS = runS, wJ = (1 - wS) * THREE.MathUtils.smoothstep(gSpd, 1.2, 2.3), wW = (1 - wS - wJ) * THREE.MathUtils.smoothstep(gSpd, 0.05, 0.5);
         const loco: [string, number][] = [['Walk', wW], ['Jog', wJ], ['Run', wS]];
