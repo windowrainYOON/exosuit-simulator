@@ -620,6 +620,7 @@ function updateMissiles(dt: number) {
   fill(missileGeo, missiles.map((m) => m.p));
   for (let j = aims.length - 1; j >= 0; j--) {
     const a = aims[j], was = a.t;
+    if (alive(a.i)) a.at.copy(enemies[a.i]); // the arm tracks the target live (after the hit it holds the last spot)
     // The charge needs its button held; both buttons held means a chest charge instead.
     const cruise = suit.mode === 'cruise', chestOk = suit.mode === 'hover' || suit.mode === 'ground';
     if (a.t < AIM_T && (!held[a.side] || (chestOk && held[1] && held[-1]))) {
@@ -1254,7 +1255,7 @@ function frame(now: number) {
       ?? (snipe?.side === (i === 0 ? 1 : -1) ? { side: snipe.side, at: camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 200) } : undefined); // sniper: arm along the aim
     if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
     else if (suit.mode === 'ground') dir.set(0, -1, -(i === 0 ? 1 : -1) * walkAmp * (0.6 + 0.9 * runS) * Math.sin(walkPh)).normalize(); // arms swing against the legs, big pumps on a run
-    const foreT = dir.clone().add(new THREE.Vector3(0, 0, 0.25 + 1.2 * runS)).normalize(); // relaxed elbow bends slightly forward; running: bent ~90 deg
+    const foreT = aim ? dir.clone() : dir.clone().add(new THREE.Vector3(0, 0, 0.25 + 1.2 * runS)).normalize(); // aiming: straight arm; else relaxed elbow bends slightly forward; running: bent ~90 deg
     if (apOn && !aim) { // clip arm pose; in flight the arms still ride ~8° wider
       dir.lerp(ap.ua[i], animW).normalize(); foreT.lerp(ap.fa[i], animW).normalize();
       if (!suit.onGround && suit.mode !== 'ground' && suit.mode !== 'flip' && !suit.slam) for (const d of [dir, foreT]) d.applyAxisAngle(FWD, (i === 0 ? 1 : -1) * ARM_SPREAD * animW);
