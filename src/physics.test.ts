@@ -343,11 +343,17 @@ describe('feel fixes', () => {
     expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
     expect(s.pos.y - y0).toBeGreaterThan(-5); // level turn, no dive
   });
-  it('a slow differential push does not roll (barrel roll needs a snap)', () => {
+  it('a slow differential push banks (left up + right down = right) up to 90°, never a barrel roll', () => {
     const s = cruiseAt(70); s.pos.y = 400;
     for (let k = 1; k <= 60; k++) s.step({ ...ZERO_INPUT, ly: k / 60, ry: -k / 60 }); // 1 s ramp to full
-    run(s, { ly: 1, ry: -1 }, 0.5);
-    expect(Math.abs(s.bank)).toBeLessThan(5 * Math.PI / 180);
+    run(s, { ly: 1, ry: -1 }, 1.5);
+    expect(s.rollArmed).toBe(false);
+    expect(s.bank).toBeGreaterThan(80 * Math.PI / 180);
+    expect(s.bank).toBeLessThan(92 * Math.PI / 180);
+    const h = run(s, { ly: 1, ry: -1 }, 0.2); // half throw: about half the bank
+    expect(run(h, { ly: 0.5, ry: -0.5 }, 1.5).bank).toBeLessThan(60 * Math.PI / 180);
+    const t = run(s, { ly: -0.9, ry: -0.7 }, 0.5); // uneven thumbs on a pull: inside the dead zone
+    expect(Math.abs(t.bank - s.bank)).toBeLessThan(0.05); // the rolled-in bank holds while pulling
   });
   it('differential-y roll jinks sideways toward the roll', () => {
     const a = run(cruiseAt(60), { ly: 1, ry: -1 }, 0.5); // roll right (reversed in cruise)

@@ -198,10 +198,10 @@ let footIk = 0;
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
 let anims: Anims | null = null;
 loadAnims().then((a) => (anims = a));
-let locoPh = 0, animT = 0, animW = 0, gSpd = 0, strideAmp = 1, shotW = 0, chestFireT = 0;
+let locoPh = 0, animT = 0, animW = 0, gSpd = 0, shotW = 0, chestFireT = 0;
+const CRUISE_LEGS_IN = 0.11; // rad of hip roll toward the midline in cruise (feet together)
 let shot: { name: string; t: number; mode: string } | null = null; // one-shot clip after an event (landing, launch, ...)
 const startShot = (name: string) => { shot = { name, t: 0, mode: suit.mode }; };
-const SPRINT_STRIDE = 1.3; // sprint thigh swing x this (longer strides at 30 km/h)
 const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
 const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
@@ -1177,7 +1177,6 @@ function frame(now: number) {
       const sy = (inp.ly + inp.ry) / 2, sx = (inp.lx + inp.rx) / 2, yaw = (inp.ly - inp.ry) / 2, thr = armThrottle(inp.lx, inp.rx);
       let wL = 0, ang = 0, kLoco = 0;
       if (rem > 0.001 && (suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover'))) {
-        const k = (RIG.thigh + RIG.ankle) / A.legLen, v = (n: string) => c[n].speed * k;
         const crouch = suit.launchT > 0 ? Math.min(1, suit.launchT / 0.3) : 0;
         add('Launch_Charge', loop('Launch_Charge'), crouch * rem);
         const wS = runS, wJ = (1 - wS) * THREE.MathUtils.smoothstep(gSpd, 1.2, 2.3), wW = (1 - wS - wJ) * THREE.MathUtils.smoothstep(gSpd, 0.05, 0.5);
@@ -1188,11 +1187,7 @@ function frame(now: number) {
         ang = Math.atan2(vLoc.x, vLoc.z);
         if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
         ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
-        // Cadence follows speed so the planted foot keeps pace with the ground. The run clip runs ~3.2 m/s at this
-        // size, so at runSpeed (30 km/h) its strides swing 30% wider (SPRINT_STRIDE) and the cadence rises up to 2.1x.
-        const gain = (n: string) => (n === 'Run' ? SPRINT_STRIDE : 1);
-        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + (w / wL) * Math.min(gSpd / (v(n) * gain(n)), 2.1) / c[n].dur, 0);
-        strideAmp = 1 + (SPRINT_STRIDE - 1) * wS;
+        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + (w / wL) / c[n].dur, 0); // each clip at its own cadence
         kLoco = rem * (1 - crouch);
         for (const [n, w] of loco) add(n, locoPh, w * kLoco);
         const turn = gSpd < 0.3 ? THREE.MathUtils.clamp(inp.rx, -1, 1) : 0; // turning on the spot (right stick right = turn right)
@@ -1304,10 +1299,11 @@ function frame(now: number) {
       : legT.map((v, j) => v + brace * [0, li === 0 ? 0.28 : -0.28, 0.35][j] + chestPose * [0.35, 0, 0.2][j]); // brace: feet apart, knees bent; chest beam: legs back
     if (apOn) { // clip leg: thigh / shin directions -> hip pitch, hip roll, knee bend in the pelvis frame
       const hq = rig.root.quaternion.clone().invert(), d = ap.th[li].clone().applyQuaternion(hq);
-      const hr = Math.asin(THREE.MathUtils.clamp(d.x, -1, 1)), hp = Math.atan2(-d.z, -d.y) * strideAmp;
+      const hr = Math.asin(THREE.MathUtils.clamp(d.x, -1, 1)), hp = Math.atan2(-d.z, -d.y);
       const sl = ap.sn[li].clone().applyQuaternion(hq).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(hp, 0, hr)).invert());
       const kb = Math.max(0, Math.atan2(-sl.z, -sl.y));
       for (const [j, x] of [hp, hr, kb].entries()) t[j] += (x - t[j]) * animW;
+      if (suit.mode === 'cruise') t[1] += (li === 0 ? -1 : 1) * CRUISE_LEGS_IN * animW; // cruise: legs drawn in so the feet meet
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);

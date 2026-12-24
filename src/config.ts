@@ -64,6 +64,9 @@ export const cfg = {
   vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
   rollDeadzone: 0.85, // differential y (half the up/down gap) must pass this...
   rollSnapWindow: 0.15, // ...within this many s from near neutral (a snap, like the emergency stop)
+  diffBankMaxDeg: 90, // cruise: unsnapped differential y banks up to this (full gap at rollDeadzone), never a barrel roll
+  diffBankDz: 0.15, // ...past this half-gap (uneven thumbs on a pull do not bank)
+  diffBankRate: 3, // ...rolling toward it at this many rad/s
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing
   aoaPerG: 2, // deg of visible nose-up per pull g (body leads the flight path)

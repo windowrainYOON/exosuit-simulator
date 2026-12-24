@@ -348,6 +348,14 @@ export class Suit {
       // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
       const side = vd.clone().cross(Y);
       if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
+      // Unsnapped differential y rolls the attitude toward a bank that grows with the throw, capped at diffBankMaxDeg
+      // (no barrel roll); held while pulling, so roll + pull turns.
+      const dd = Math.abs(diff) - cfg.diffBankDz;
+      if (rollThrow) { /* barrel roll: integrated above */ }
+      else if (dd > 0) {
+        const tgt = this.inv + Math.sign(diff) * clamp(dd / (dz - cfg.diffBankDz), 0, 1) * cfg.diffBankMaxDeg * DEG * heavy;
+        this.rollAcc = wrapPi(this.rollAcc + clamp(wrapPi(tgt - this.rollAcc), -cfg.diffBankRate * dt, cfg.diffBankRate * dt));
+      }
       // Pulling: a diagonal stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
       else if (p > 0.05) this.rollAcc = bxOn ? this.inv : prevBank;
       else this.rollAcc = this.inv = 0; // all released: roll back upright (over the top: half roll out)

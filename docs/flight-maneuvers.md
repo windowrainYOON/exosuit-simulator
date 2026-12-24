@@ -59,7 +59,7 @@ Body moves opposite to the input.
 - All sticks neutral: rolls back to level.
 
 ### Barrel roll
-- Armed only by a snap, like the emergency stop. `diff` must go from under 0.3 to past `rollDeadzone` (0.85) within `rollSnapWindow` (0.15 s). A slow push never rolls.
+- Armed only by a snap, like the emergency stop. `diff` must go from under 0.3 to past `rollDeadzone` (0.85) within `rollSnapWindow` (0.15 s). A slow push never barrel-rolls: it banks toward a bank set by the throw, capped at `diffBankMaxDeg` (90°), past a dead zone of `diffBankDz` (0.15), at `diffBankRate` (3 rad/s). The bank holds while pulling, so roll + pull turns.
 - While armed and held past 0.85: continuous roll up to `rollRateMax` 23.1 rad/s (about 0.27 s per turn).
 - Direction (user choice, reversed): left up + right down = roll right.
 - Jink: a sideways push toward the roll (`jinkAccel`).
@@ -107,7 +107,7 @@ Body moves opposite to the input.
 | Attack / sniper | over the shoulder / body cam |
 
 ## 8. Tuning quick list
-- Barrel roll feel: `rollDeadzone`, `rollSnapWindow`, `rollRateMax`.
+- Barrel roll feel: `rollDeadzone`, `rollSnapWindow`, `rollRateMax`. Unsnapped differential bank: `diffBankMaxDeg`, `diffBankDz`, `diffBankRate`.
 - Turn feel: `cruiseYawRate`, `diagDz`, `maxBankDeg`, `pullMaxG`, `levelTurnAssist`.
 - Speed: `cruiseIdleAccel`, `cruiseMaxAccel`, `dragCruise`.
 - Vertical: `vClimbDeg`, `vClimbStick`, `launchStick`, `launchTime`.
