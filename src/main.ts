@@ -194,6 +194,8 @@ const legs = [0, 1].map((i) => {
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
 let footIk = 0;
+const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
+const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
  * for hip.rotation (x, z) and knee.rotation.x (knee bends forward: shin back = +). */
 function legIk(d: THREE.Vector3): [number, number, number] {
@@ -1148,6 +1150,8 @@ function frame(now: number) {
     else if (suit.slam) dir = new THREE.Vector3(i === 0 ? 0.9 : -0.9, 0.5, -0.3).normalize(); // arms flung up and out for the drop
     else if (suit.vClimb) dir.set(i === 0 ? 0.05 : -0.05, -1, 0).normalize(); // arms pressed to the sides, rocket straight up
     else if (suit.mode === 'fall') dir.set(i === 0 ? 1 : -1, 0.6, -0.5).normalize().lerp(new THREE.Vector3(i === 0 ? 0.1 : -0.1, -1, -0.15).normalize(), suit.diveS).normalize(); // free fall: arms out in the arch, along the body in a dive
+    // In flight the arms ride ~8° wider (away from the body), not on the ground or in scripted poses.
+    if (!suit.onGround && suit.mode !== 'ground' && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.applyAxisAngle(FWD, (i === 0 ? 1 : -1) * ARM_SPREAD);
     // Chest beam: arms pulled back and a little out, chest pushed forward, to take the kick.
     if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
     const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop()
@@ -1216,6 +1220,32 @@ function frame(now: number) {
       l.knee.rotation.set(THREE.MathUtils.lerp(l.q[2], kb, footIk), 0, 0);
     }
   }
+
+  // Spine: a run twists the chest against the stride (shoulders swing with the arms) and leans it forward a little;
+  // the waist takes 40% of it, the chest the rest.
+  const twist = suit.mode === 'ground' ? 0.12 * (1 + runS) * walkAmp * Math.sin(walkPh) : 0;
+  rig.waist.rotation.set(0.04 * runS, 0.4 * twist, 0);
+  rig.chest.rotation.set(0.08 * runS, 0.6 * twist, 0);
+  // Ankles: on the ground the sole stays parallel to the floor (in a step's swing the toes hang down); in flight
+  // the feet point (cruise, dive, vertical climb). Limited to the model's ankle range (-25..45°).
+  const bodyPitch = lean + runLean * runAxis.x;
+  for (const [li, l] of legs.entries()) {
+    const flat = -(l.hip.rotation.x + l.knee.rotation.x + bodyPitch);
+    const swing = suit.mode === 'ground' ? Math.max(0, Math.cos(walkPh + li * Math.PI)) * Math.min(1, walkAmp * 3) : 0;
+    const t = suit.onGround || suit.mode === 'ground' ? flat * (1 - 0.6 * swing)
+      : suit.vClimb ? 0.5 : suit.mode === 'cruise' ? 0.45 : suit.mode === 'fall' ? 0.15 + 0.4 * suit.diveS : 0.2;
+    ankleS[li] += (THREE.MathUtils.clamp(t, -0.44, 0.79) - ankleS[li]) * Math.min(1, real * 20);
+    rig.ankles[li].rotation.x = ankleS[li]; // + = toes down
+    rig.kneecaps[li].rotation.x = l.knee.rotation.x / 2; // the kneecap slides at half the knee angle
+  }
+  // Fingers: open palms to aim or fire, relaxed open in flight, fists on a run or bracing for the chest beam.
+  for (const sd of [1, -1]) {
+    const k = sd > 0 ? 0 : 1, aiming = aims.some((x) => x.side === sd) || snipe?.side === sd;
+    const t = aiming || (hardPose > 0 && sd < 0) ? 0 : chestPose > 0 ? 0.9 : suit.mode === 'ground' ? 0.35 + 0.65 * runS
+      : suit.onGround ? 0.4 : 0.15;
+    curlS[k] += (t - curlS[k]) * Math.min(1, real * 10);
+  }
+  for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
 
   // Thrust flicker; the nozzle glow grows with the plume length.
   for (const { f, glow: gl } of flames) {
