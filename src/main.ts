@@ -1,7 +1,7 @@
 // Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildBody, buildRig } from './suitModel';
+import { buildRig, loadSuit, RIG } from './suitModel';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
@@ -134,7 +134,6 @@ const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // ti
 
 // Suit: skinned low-poly humanoid on a bone rig (src/suitModel.ts), origin at the CoM (shoulders), feet at -comHeight.
 // The pose code below drives the bones (shoulder pivots, elbows, hips, knees, head) exactly as it drove the old groups.
-const metal = new THREE.MeshStandardMaterial({ color: 0x5a626c, metalness: 0.85, roughness: 0.32 }); // weapon bay
 const glow = new THREE.MeshBasicMaterial({ color: 0x40e0ff });
 const rocketMat = new THREE.MeshLambertMaterial({ color: 0xd8d8d8 }), rocketTip = new THREE.MeshBasicMaterial({ color: 0xff5533 });
 const suitObj = new THREE.Group();
@@ -144,7 +143,8 @@ const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numb
   return m;
 };
 const rig = buildRig();
-suitObj.add(rig.root, ...buildBody(rig.skeleton));
+suitObj.add(rig.root);
+loadSuit(rig);
 const head = rig.head;
 // Thrust: additive outer plume + hot core (scale.y = length) and a nozzle glow sprite that does not stretch.
 const plumeTex = (() => {
@@ -174,25 +174,22 @@ const flame = (parent: THREE.Object3D, y: number, r: number) => {
 const DOWN0 = new THREE.Vector3(0, -1, 0);
 const arms = [0.3, -0.3].map((x, i) => { // left (+X), right (-X)
   const pivot = rig.pivots[i], elbow = rig.elbows[i]; // shoulder, elbow bones
-  const f = flame(elbow, -0.39, 0.05); // exhaust leaves the palm along the forearm
+  const f = flame(elbow, -RIG.forearm - 0.07, 0.05); // exhaust leaves the palm along the forearm
   // Weapon bay on the outer side of the forearm: the lid swings open on a hinge along the forearm and a rack of
   // three mini rockets slides out (sniper aim), then folds back in.
   const sg = Math.sign(x), bay = new THREE.Group();
-  bay.position.set(sg * 0.06, -0.15, 0);
-  bay.add(part(new THREE.BoxGeometry(0.035, 0.22, 0.08), metal, 0, 0));
-  const lid = new THREE.Group();
-  lid.position.set(sg * 0.02, 0, 0.04); // hinge on the front edge
-  lid.add(part(new THREE.BoxGeometry(0.008, 0.22, 0.08), metal, 0, 0, -0.04));
+  bay.position.copy(rig.covers[i].position).add(new THREE.Vector3(-sg * 0.015, 0, 0.012)); // under the forearm cover
+  const lid = rig.covers[i], axis = rig.hingeAxes[i]; // the model's forearm cover is the bay lid
   const rack = new THREE.Group();
   rack.add(part(new THREE.CylinderGeometry(0.014, 0.014, 0.16, 8), rocketMat, 0, 0)); // one rocket per shot
   rack.add(part(new THREE.ConeGeometry(0.014, 0.04, 8), rocketTip, 0, -0.1).rotateX(Math.PI)); // nose toward the hand
-  bay.add(lid, rack);
+  bay.add(rack);
   elbow.add(bay);
-  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3(), sg, lid, rack, bayS: 0, fired: false };
+  return { pivot, elbow, f, dir: DOWN0.clone(), v: new THREE.Vector3(), fore: DOWN0.clone(), fv: new THREE.Vector3(), sg, lid, axis, rack, bayS: 0, fired: false };
 });
 const legs = [0, 1].map((i) => {
   const hip = rig.hips[i], knee = rig.knees[i];
-  const f = flame(knee, -0.39, 0.075); // feet thrust leaves the soles
+  const f = flame(knee, -RIG.shin, 0.075); // feet thrust leaves the soles
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
@@ -200,7 +197,7 @@ let footIk = 0;
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
  * for hip.rotation (x, z) and knee.rotation.x (knee bends forward: shin back = +). */
 function legIk(d: THREE.Vector3): [number, number, number] {
-  const A = 0.4, B = 0.39; // thigh, shin to sole
+  const A = RIG.thigh, B = RIG.shin; // thigh, shin to sole
   const L = THREE.MathUtils.clamp(d.length(), 0.2, A + B - 1e-3);
   const roll = Math.asin(THREE.MathUtils.clamp(d.x / L, -0.5, 0.5));
   const dir = Math.atan2(-d.z, -d.y); // angle from straight down; + = back
@@ -516,7 +513,7 @@ let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 
 const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
 const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
-const shoulder = (side: number) => new THREE.Vector3(0.3 * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
+const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
   kills++;
   const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
@@ -1170,7 +1167,7 @@ function frame(now: number) {
     a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
-    a.lid.rotation.y = a.sg * 1.9 * a.bayS;
+    a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * 1.75 * a.bayS); // opens up to 100°, as on the model's hinge
     a.rack.position.x = a.sg * 0.045 * a.bayS;
     if (a.bayS < 0.05) a.fired = false; // reloaded once the bay is shut
     a.rack.visible = a.bayS > 0.05 && !a.fired;
