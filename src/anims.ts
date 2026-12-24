@@ -1,23 +1,25 @@
-// Motion clips from Quaternius' Universal Animation Library (CC0), baked by scripts/anim2json.mjs into
-// public/models/anims.json: limb directions in the body frame, ankle pitch, pelvis / chest rotation per frame.
+// The suit's motion clips (retargeted from Quaternius' Universal Animation Library, CC0), baked by
+// scripts/anim2json.mjs into public/models/anims.json: limb directions in the body frame, ankle pitch, pelvis / chest
+// rotation and mean finger joint angle per hand, per frame.
 import * as THREE from 'three';
 
 type Clip = { dur: number; speed: number; frames: number[][] };
 export type Anims = { legLen: number; clips: Record<string, Clip> };
-export type Pose = { ua: THREE.Vector3[]; fa: THREE.Vector3[]; th: THREE.Vector3[]; sn: THREE.Vector3[]; ank: number[]; hips: THREE.Quaternion; chest: THREE.Quaternion };
+export type Pose = { ua: THREE.Vector3[]; fa: THREE.Vector3[]; th: THREE.Vector3[]; sn: THREE.Vector3[]; ank: number[]; hips: THREE.Quaternion; chest: THREE.Quaternion; curl: number[] };
 
 export async function loadAnims(): Promise<Anims> {
   return (await fetch(`${import.meta.env.BASE_URL}models/anims.json`)).json();
 }
 
 const V = () => new THREE.Vector3(), Qi = () => new THREE.Quaternion(0, 0, 0, 0);
-export const emptyPose = (): Pose => ({ ua: [V(), V()], fa: [V(), V()], th: [V(), V()], sn: [V(), V()], ank: [0, 0], hips: Qi(), chest: Qi() });
+export const emptyPose = (): Pose => ({ ua: [V(), V()], fa: [V(), V()], th: [V(), V()], sn: [V(), V()], ank: [0, 0], hips: Qi(), chest: Qi(), curl: [0, 0] });
 
-/** Adds clip `name` at phase p (0..1, wraps) with weight w into `out` (sums; call finish() after). */
-export function addClip(out: Pose, a: Anims, name: string, p: number, w: number) {
+/** Adds clip `name` at phase p (0..1; wraps, or holds the last frame when `once`) with weight w into `out` (sums; call finish() after). */
+export function addClip(out: Pose, a: Anims, name: string, p: number, w: number, once = false) {
   if (w <= 0) return;
-  const c = a.clips[name], n = c.frames.length, x = (((p % 1) + 1) % 1) * n, k = Math.floor(x), f = x - k;
-  const A = c.frames[k], B = c.frames[(k + 1) % n];
+  const c = a.clips[name], n = c.frames.length;
+  const x = once ? THREE.MathUtils.clamp(p, 0, 1) * (n - 1) : (((p % 1) + 1) % 1) * n, k = Math.floor(x), f = x - k;
+  const A = c.frames[k], B = c.frames[once ? Math.min(k + 1, n - 1) : (k + 1) % n];
   const at = (i: number) => (A[i] + (B[i] - A[i]) * f) * w;
   const v3 = (o: THREE.Vector3, i: number) => o.add(new THREE.Vector3(at(i), at(i + 1), at(i + 2)));
   for (let s = 0; s < 2; s++) { v3(out.ua[s], 6 * s); v3(out.fa[s], 6 * s + 3); }
@@ -27,12 +29,14 @@ export function addClip(out: Pose, a: Anims, name: string, p: number, w: number)
     o.set(o.x + d * at(i), o.y + d * at(i + 1), o.z + d * at(i + 2), o.w + d * at(i + 3));
   };
   q(out.hips, 26); q(out.chest, 30);
+  out.curl[0] += at(34); out.curl[1] += at(35);
 }
 
 /** Normalizes a summed pose (total weight W). */
 export function finish(o: Pose, W: number) {
   for (const v of [...o.ua, ...o.fa, ...o.th, ...o.sn]) v.normalize();
   o.ank = o.ank.map((x) => x / W);
+  o.curl = o.curl.map((x) => x / W);
   o.hips.normalize(); o.chest.normalize();
   return o;
 }

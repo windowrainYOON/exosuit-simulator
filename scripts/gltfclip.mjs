@@ -1,9 +1,16 @@
-// Minimal glTF clip evaluator: world matrices of every node at time t.
+// Minimal glTF / glb clip evaluator: world matrices of every node at time t.
 import fs from 'fs';
 import * as THREE from 'three';
 export function load(path) {
-  const g = JSON.parse(fs.readFileSync(path));
-  const bin = fs.readFileSync(path.replace(/\.gltf$/, '.bin'));
+  let g, bin;
+  if (path.endsWith('.glb')) { // binary glTF: JSON chunk, then BIN chunk
+    const b = fs.readFileSync(path), jl = b.readUInt32LE(12);
+    g = JSON.parse(b.subarray(20, 20 + jl).toString());
+    bin = b.subarray(20 + jl + 8, 20 + jl + 8 + b.readUInt32LE(20 + jl));
+  } else {
+    g = JSON.parse(fs.readFileSync(path));
+    bin = fs.readFileSync(path.replace(/\.gltf$/, '.bin'));
+  }
   const acc = (i) => {
     const a = g.accessors[i], v = g.bufferViews[a.bufferView], n = { SCALAR: 1, VEC3: 3, VEC4: 4 }[a.type];
     return new Float32Array(bin.buffer.slice(bin.byteOffset + (v.byteOffset || 0) + (a.byteOffset || 0), bin.byteOffset + (v.byteOffset || 0) + (a.byteOffset || 0) + a.count * n * 4));

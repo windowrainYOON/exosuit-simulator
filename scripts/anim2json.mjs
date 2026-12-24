@@ -1,55 +1,73 @@
-// Bake clips from Quaternius' Universal Animation Library (CC0; github.com/J-Ponzo/gltf-universal-animation-library)
-// into public/models/anims.json for the suit rig: per frame, limb directions in the body frame (+Y up, +Z forward,
-// +X left, as the sim), ankle pitch (+ = toes down, 0 = flat), and pelvis / chest rotation deltas from the idle stance.
-// Usage: node scripts/anim2json.mjs <AnimationLibrary_Godot_Standard.gltf> public/models/anims.json
+// Bake the suit's motion clips (motion/suit_motions_all.glb: retargeted from Quaternius' Universal Animation Library,
+// CC0) into public/models/anims.json. The clips use the suit's own bone names. Per frame: limb directions in the
+// body frame (+Y up, +Z forward, +X left, as the sim), ankle pitch (+ = toes down, 0 = model rest), pelvis / chest
+// rotation, and the mean finger joint angle per hand (rad). Airborne clips carry the body attitude in the hips
+// rotation; the sim's physics sets the attitude, so for them the hips rotation is taken out (limbs in the hips frame).
+// Usage: node scripts/anim2json.mjs motion/suit_motions_all.glb public/models/anims.json
 import fs from 'fs';
 import * as THREE from 'three';
 import { load } from './gltfclip.mjs';
 const [SRC, OUT] = process.argv.slice(2);
 const L = load(SRC);
-const CLIPS = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Land', 'Crouch_Idle_Loop'];
-const FPS = 30, X = new THREE.Vector3(1, 0, 0);
-const P = (W, n) => new THREE.Vector3().setFromMatrixPosition(W[L.id['DEF-' + n]]);
-const Q = (W, n) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(W[L.id['DEF-' + n]]));
+// Not used (no matching sim state): jumps, the soft take-off and brake-to-landing scripts, palm aim (the aiming arm
+// points at its target procedurally).
+const SKIP = /^(Jump_|Takeoff_Soft|Cruise_Brake_Land|Palm_)/;
+// Clips that keep their pelvis rotation (feet on the ground, or a lean that is part of the pose).
+const KEEP_HIPS = new Set(['Idle', 'Walk', 'Jog', 'Run', 'Turn_L', 'Turn_R', 'Launch_Charge', 'Launch', 'Land_Soft', 'Land_Hard',
+  'Brace', 'Stagger', 'Slam', 'Chest_Charge_Ground', 'Chest_Hold_Ground', 'Chest_Fire_Ground']);
+const LOCO = ['Walk', 'Jog', 'Run'];
+const FPS = 20;
+const P = (W, n) => new THREE.Vector3().setFromMatrixPosition(W[L.id[n]]);
+const Q = (W, n) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(W[L.id[n]]));
 const dir = (W, a, b) => P(W, b).sub(P(W, a)).normalize();
-/** Toes-down angle of the foot in the shin's frame (0 = foot at right angles to the shin). */
-const ankleRaw = (W, s) => {
-  const sh = dir(W, 'shin.' + s, 'foot.' + s), f = dir(W, 'foot.' + s, 'toe.' + s), fwd = sh.clone().cross(X).normalize();
-  return Math.atan2(f.dot(sh), f.dot(fwd));
+const FINGERS = { l: [], r: [] };
+for (const s of ['l', 'r']) for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) for (const k of [1, 2, 3]) FINGERS[s].push(`${f}_${k}_${s}`);
+const curl = (W, s) => {
+  let sum = 0;
+  for (const n of FINGERS[s]) {
+    const par = L.g.nodes.findIndex((x) => x.children?.includes(L.id[n]));
+    const q = Q(W, L.g.nodes[par].name).invert().multiply(Q(W, n));
+    sum += 2 * Math.acos(Math.min(1, Math.abs(q.w)));
+  }
+  return sum / FINGERS[s].length;
 };
-const T0 = L.pose('A_TPose', 0);
-const ank0 = { L: ankleRaw(T0, 'L'), R: ankleRaw(T0, 'R') };
-const I0 = L.pose('Idle_Loop', 0); // spine rest = upright idle (the T-pose arches the chest back)
-const hipsQ0 = Q(I0, 'hips'), chestQ0 = Q(I0, 'spine.003');
-const legLen = P(T0, 'thigh.L').distanceTo(P(T0, 'shin.L')) + P(T0, 'shin.L').distanceTo(P(T0, 'foot.L'));
+const ankle = (W, s) => { // twist of the foot about its X axis in the shin frame
+  const q = Q(W, 'shin_' + s).invert().multiply(Q(W, 'foot_' + s));
+  const sg = q.w < 0 ? -1 : 1;
+  return 2 * Math.atan2(sg * q.x, sg * q.w);
+};
+const R0 = L.pose('Idle', 0);
+const legLen = P(R0, 'thigh_l').distanceTo(P(R0, 'shin_l')) + P(R0, 'shin_l').distanceTo(P(R0, 'foot_l'));
 const r3 = (v) => +v.toFixed(3);
-const out = { source: 'Quaternius Universal Animation Library (CC0)', legLen: r3(legLen), clips: {} };
-for (const name of CLIPS) {
+const out = { source: 'suit motion clips, retargeted from Quaternius Universal Animation Library (CC0)', legLen: r3(legLen), clips: {} };
+for (const name of Object.keys(L.clips)) {
+  if (SKIP.test(name)) continue;
   const dur = L.dur(name), n = Math.max(2, Math.round(dur * FPS)), frames = [];
   for (let k = 0; k < n; k++) {
     const W = L.pose(name, (k / n) * dur);
-    const hips = Q(W, 'hips').multiply(hipsQ0.clone().invert());
-    const chest = hips.clone().invert().multiply(Q(W, 'spine.003').multiply(chestQ0.clone().invert()));
+    const hipsW = Q(W, 'hips'), att = KEEP_HIPS.has(name) ? new THREE.Quaternion() : hipsW.clone().invert();
+    const hips = att.clone().multiply(hipsW), chest = hipsW.clone().invert().multiply(Q(W, 'chest'));
+    const b = (v) => v.applyQuaternion(att).toArray();
     const f = [];
-    for (const s of ['L', 'R']) f.push(...dir(W, 'upper_arm.' + s, 'forearm.' + s).toArray(), ...dir(W, 'forearm.' + s, 'hand.' + s).toArray());
-    for (const s of ['L', 'R']) f.push(...dir(W, 'thigh.' + s, 'shin.' + s).toArray(), ...dir(W, 'shin.' + s, 'foot.' + s).toArray(), ankleRaw(W, s) - ank0[s]);
-    f.push(...hips.toArray(), ...chest.toArray());
+    for (const s of ['l', 'r']) f.push(...b(dir(W, 'upper_arm_' + s, 'forearm_' + s)), ...b(dir(W, 'forearm_' + s, 'hand_' + s)));
+    for (const s of ['l', 'r']) f.push(...b(dir(W, 'thigh_' + s, 'shin_' + s)), ...b(dir(W, 'shin_' + s, 'foot_' + s)), ankle(W, s));
+    f.push(...hips.toArray(), ...chest.toArray(), curl(W, 'l'), curl(W, 'r'));
     frames.push(f.map(r3));
   }
   // Loops: phase 0 = left foot furthest forward; natural ground speed = 2 x the foot's travel under the hips per cycle.
-  let off = 0, v = 0;
-  if (['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'].includes(name)) {
-    let best = -1e9, mn = 1e9;
+  let v = 0;
+  if (LOCO.includes(name)) {
+    let best = -1e9, mn = 1e9, off = 0;
     for (let k = 0; k < n; k++) {
-      const W = L.pose(name, (k / n) * dur), z = P(W, 'foot.L').z - P(W, 'hips').z;
+      const W = L.pose(name, (k / n) * dur), z = P(W, 'foot_l').z - P(W, 'hips').z;
       if (z > best) { best = z; off = k; }
       mn = Math.min(mn, z);
     }
     v = (2 * (best - mn)) / dur;
-    frames.push(...frames.splice(0, off)); // rotate so frame 0 is the phase origin
+    frames.push(...frames.splice(0, off));
   }
   out.clips[name] = { dur: r3(dur), speed: r3(v), frames };
-  console.log(name, 'dur', dur.toFixed(2), 'frames', n, 'speed', v.toFixed(2), 'm/s (source scale)');
+  console.log(name.padEnd(20), 'dur', dur.toFixed(2), 'frames', n, v ? `speed ${v.toFixed(2)} m/s` : '');
 }
 fs.writeFileSync(OUT, JSON.stringify(out));
-console.log('legLen', legLen.toFixed(3), 'bytes', fs.statSync(OUT).size);
+console.log('clips', Object.keys(out.clips).length, 'legLen', legLen.toFixed(3), 'bytes', fs.statSync(OUT).size);
