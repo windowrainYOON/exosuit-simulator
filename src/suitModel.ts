@@ -42,7 +42,7 @@ export function buildRig() {
   const ankles = knees.map((k) => B([0, -RIG.ankle, 0], k));
   const kneecaps = hips.map((h) => B([0, -RIG.thigh, 0], h)); // turns half the knee angle, as on the model
   // Finger bones arrive with the model (loadSuit): curl 0..1 = setFromAxisAngle(axis, curl * fist).
-  const fingers: { bone: THREE.Object3D; axis: THREE.Vector3; fist: number; side: number }[] = [];
+  const fingers: { bone: THREE.Object3D; axis: THREE.Vector3; fist: number; side: number; name: string }[] = [];
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
@@ -72,7 +72,7 @@ export async function loadSuit(rig: Rig) {
     b.position.fromArray(f.pos);
     bones[f.parent].add(b);
     bones[f.name] = b;
-    rig.fingers.push({ bone: b, axis: new THREE.Vector3().fromArray(f.axis), fist: f.fist, side: f.name.endsWith('L') ? 1 : -1 });
+    rig.fingers.push({ bone: b, axis: new THREE.Vector3().fromArray(f.axis), fist: f.fist, side: f.name.endsWith('L') ? 1 : -1, name: f.name });
   }
   for (const g of header.groups as { bone: string; mat: 'silver' | 'dark'; v: number; i: number; big: boolean; min: number[]; max: number[]; offset: number }[]) {
     const q = new Int16Array(buf, base + g.offset, g.v * 3);

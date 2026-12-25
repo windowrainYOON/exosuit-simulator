@@ -1,7 +1,8 @@
 // Bake the suit's motion clips (motion/suit_motions_all.glb: retargeted from Quaternius' Universal Animation Library,
 // CC0) into public/models/anims.json. The clips use the suit's own bone names. Per frame: limb directions in the
 // body frame (+Y up, +Z forward, +X left, as the sim), ankle pitch (+ = toes down, 0 = model rest), pelvis / chest
-// rotation, the mean finger joint angle per hand (rad), and the forearm cover (weapon bay lid) opening per arm (rad). Airborne clips carry the body attitude in the hips
+// rotation, the mean finger joint angle per hand (rad), the forearm cover (weapon bay lid) opening per arm (rad), and
+// per hand the finger direction (wrist -> middle knuckle) and palm normal ((index - pinky knuckle) x finger direction). Airborne clips carry the body attitude in the hips
 // rotation; the sim's physics sets the attitude, so for them the hips rotation is taken out (limbs in the hips frame).
 // Usage: node scripts/anim2json.mjs motion/suit_motions_all.glb public/models/anims.json
 import fs from 'fs';
@@ -51,6 +52,10 @@ for (const name of Object.keys(L.clips)) {
     for (const s of ['l', 'r']) f.push(...b(dir(W, 'thigh_' + s, 'shin_' + s)), ...b(dir(W, 'shin_' + s, 'foot_' + s)), ankle(W, s));
     const cover = (s) => { const q = Q(W, 'forearm_' + s).invert().multiply(Q(W, 'forearm_cover_' + s)); return 2 * Math.acos(Math.min(1, Math.abs(q.w))); };
     f.push(...hips.toArray(), ...chest.toArray(), curl(W, 'l'), curl(W, 'r'), cover('l'), cover('r'));
+    for (const s of ['l', 'r']) {
+      const fd = dir(W, 'hand_' + s, 'middle_1_' + s), pn = P(W, 'index_1_' + s).sub(P(W, 'pinky_1_' + s)).cross(fd).normalize();
+      f.push(...b(fd), ...b(pn));
+    }
     frames.push(f.map(r3));
   }
   // Loops: phase 0 = left foot furthest forward; natural ground speed = 2 x the foot's travel under the hips per cycle.

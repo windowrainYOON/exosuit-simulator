@@ -175,7 +175,7 @@ const flame = (parent: THREE.Object3D, y: number, r: number) => {
 const DOWN0 = new THREE.Vector3(0, -1, 0);
 const arms = [0.3, -0.3].map((x, i) => { // left (+X), right (-X)
   const pivot = rig.pivots[i], elbow = rig.elbows[i]; // shoulder, elbow bones
-  const f = flame(elbow, -RIG.forearm - 0.07, 0.05); // exhaust leaves the palm along the forearm
+  const f = flame(rig.hands[i], -0.07, 0.05); // exhaust leaves the palm (placed on the palm once the hand loads)
   // Weapon bay on the outer side of the forearm: the lid swings open on a hinge along the forearm and a rack of
   // three mini rockets slides out (sniper aim), then folds back in.
   const sg = Math.sign(x), bay = new THREE.Group();
@@ -205,6 +205,25 @@ const startShot = (name: string, rate = 1, t0 = 0) => { shot = { name, t: t0, mo
 // Weapon arm clips after a shot, per arm (0 = left): the fire, recoil and lower clips play in turn, the arm still on `at`.
 const armSeq: ({ names: string[]; t: number; at: THREE.Vector3 } | null)[] = [null, null];
 const armSfx = (side: number) => (side === 1 ? '_L' : '_R'), wpnPre = () => (suit.mode === 'cruise' ? 'Cruise_' : '');
+// Hands (motion folder clips): a fist on the ground (standing, walking, running) and with the thrust off, the palm open
+// toward the thrust in flight, open on the target for a hand beam. A change plays its transition clip; a settled state
+// holds that clip's end frame. The clip hand is carried onto the real forearm (finger direction + palm normal).
+type HandState = 'fist' | 'thrust' | 'beam';
+const handS = [0, 1].map(() => ({ state: 'fist' as HandState, next: 'fist' as HandState, clip: '', t: 0 }));
+const handCurl: (number | null)[] = [null, null];
+let hand0: THREE.Matrix4[] | null = null; // per hand: transpose of the rest basis (finger dir, palm normal, cross) in hand-local
+function handFrame(name: string, p: number, i: number) {
+  const c = anims!.clips[name], n = c.frames.length, x = THREE.MathUtils.clamp(p, 0, 1) * (n - 1), k = Math.floor(x), f = x - k;
+  const A = c.frames[k], B = c.frames[Math.min(k + 1, n - 1)], at = (j: number) => A[j] + (B[j] - A[j]) * f;
+  const v = (j: number) => new THREE.Vector3(at(j), at(j + 1), at(j + 2)).normalize();
+  return { fa: v(6 * i + 3), fd: v(38 + 6 * i), pn: v(41 + 6 * i), curl: at(34 + i) };
+}
+function handClip(from: HandState, to: HandState, sfx: string) {
+  const cr = suit.mode === 'cruise' || suit.mode === 'fall';
+  if (to === 'beam') return (from === 'fist' ? 'Fist_To_Palm_Aim' : 'Hand_Open_Beam') + sfx;
+  if (from === 'beam') return 'Hand_Close_Beam' + sfx; // back to a fist (then on to the thrust hand if flying)
+  return (to === 'thrust' ? (cr ? 'Cruise_Hand_Open_Thrust' : 'Hand_Open_Thrust') : cr ? 'Cruise_Hand_Close' : 'Hand_Close_Thrust') + sfx;
+}
 const takeoffBtn = document.querySelector<HTMLElement>('.takeoff')!;
 const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
 const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
@@ -1249,7 +1268,19 @@ function frame(now: number) {
   // drama `man`) swing them wide. Cruise arms pulled inward stop at attention instead of crossing the torso.
   const armGain = 0.35 + 0.65 * man, armCurve = (v: number) => Math.sign(v) * Math.abs(v) ** 1.5 * armGain;
   const n = Math.max(1, Math.ceil(real * 240)), h = real / n, armW = 10 + 8 * man;
-  const wpnOn = [false, false], wpnCurl = [0, 0], wpnCov = [0, 0]; // weapon arm clip on, its hand and bay lid
+  const wpnOn = [false, false], wpnCov = [0, 0], wpnPalm = [false, false]; // weapon arm clip on, its hand and bay lid, a palm (beam) clip
+  const wpnClip: [string, number][] = [['', 0], ['', 0]];
+  if (!hand0 && rig.fingers.length) hand0 = [1, -1].map((sd) => {
+    const p = (n: string) => rig.fingers.find((f) => f.side === sd && f.name.startsWith(n))!.bone.position;
+    const fd = p('middle1').clone().normalize(), pn = p('index1').clone().sub(p('pinky1')).cross(fd);
+    pn.addScaledVector(fd, -pn.dot(fd)).normalize();
+    // Palm plume: from the palm centre, out of the palm (the palm side is -pn on the left hand, +pn on the right).
+    const out = pn.clone().multiplyScalar(-sd), c = fd.clone().multiplyScalar(p('middle1').length() * 0.45).addScaledVector(out, 0.025);
+    const fl = flames.find((x) => x.f === arms[sd === 1 ? 0 : 1].f)!;
+    fl.f.position.copy(c); fl.f.quaternion.setFromUnitVectors(DOWN0, out);
+    fl.glow.position.copy(c).addScaledVector(out, 0.02);
+    return new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).transpose();
+  });
   [suit.JL, suit.JR].forEach((J, i) => {
     const a = arms[i];
     const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
@@ -1307,7 +1338,8 @@ function frame(now: number) {
         const tD = wAt.clone().sub(shoulder(sd)).applyQuaternion(inv).normalize();
         const corr = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(rd, tD), cw);
         dir = wp.ua[i].applyQuaternion(corr); foreT.copy(wp.fa[i].applyQuaternion(corr));
-        wpnOn[i] = true; wpnCurl[i] = wp.curl[i]; wpnCov[i] = wp.cov[i];
+        wpnOn[i] = true; wpnCov[i] = wp.cov[i];
+        wpnPalm[i] = wc[0].includes('Palm'); wpnClip[i] = [wc[0], wc[2] ? wc[1] : ((wc[1] % 1) + 1) % 1];
       }
     }
     const aw = aim || wpnOn[i] ? 30 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
@@ -1319,6 +1351,28 @@ function frame(now: number) {
     }
     a.pivot.quaternion.copy(chestQi).multiply(new THREE.Quaternion().setFromUnitVectors(DOWN, a.dir)); // shoulders ride the chest
     a.elbow.quaternion.setFromUnitVectors(DOWN, a.fore.clone().applyQuaternion(chestQ.clone().multiply(a.pivot.quaternion).invert()));
+    handCurl[i] = null;
+    if (anims && hand0) {
+      const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
+      const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'fall' || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
+      const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist ? 'fist' : 'thrust';
+      if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
+      let h;
+      if (hs.clip) {
+        const d = anims.clips[hs.clip].dur;
+        h = handFrame(hs.clip, (hs.t += real) / d, i);
+        if (hs.t >= d) { hs.state = hs.next; hs.clip = ''; }
+      } else if (wpnOn[i]) h = handFrame(wpnClip[i][0], wpnClip[i][1], i); // the weapon clip's own hand (palm on target, forearm bay)
+      else h = handFrame(hs.state === 'thrust' ? (suit.mode === 'cruise' ? 'Cruise_Hand_Open_Thrust' : 'Hand_Open_Thrust') + sfx
+        : hs.state === 'beam' ? 'Fist_To_Palm_Aim' + sfx : 'Hand_Close_Thrust' + sfx, 1, i);
+      const q1 = new THREE.Quaternion().setFromUnitVectors(h.fa, a.fore); // the clip's hand carried onto the real forearm
+      const fd = h.fd.applyQuaternion(q1), pn = h.pn.applyQuaternion(q1);
+      pn.addScaledVector(fd, -pn.dot(fd)).normalize();
+      const R = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).multiply(hand0[i]));
+      const qE = chestQ.clone().multiply(a.pivot.quaternion).multiply(a.elbow.quaternion).invert();
+      rig.hands[i].quaternion.slerp(qE.multiply(R), Math.min(1, real * 20));
+      handCurl[i] = h.curl;
+    }
     a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
@@ -1419,7 +1473,7 @@ function frame(now: number) {
     const k = sd > 0 ? 0 : 1, aiming = aims.some((x) => x.side === sd) || snipe?.side === sd;
     const t = aiming || (hardPose > 0 && sd < 0) ? 0 : chestPose > 0 ? 0.9 : suit.mode === 'ground' ? 0.35 + 0.65 * runS
       : suit.onGround ? 0.4 : 0.15;
-    const tc = wpnOn[k] ? wpnCurl[k] / fistMean[k] : apOn && !aiming ? t + (ap.curl[k] / fistMean[k] - t) * animW : t; // the weapon clip's hand, else the body clip's
+    const hc = handCurl[k], tc = hc !== null ? hc / fistMean[k] : apOn && !aiming ? t + (ap.curl[k] / fistMean[k] - t) * animW : t; // the hand layer's clip, else the body clip's
     curlS[k] += (THREE.MathUtils.clamp(tc, 0, 1) - curlS[k]) * Math.min(1, real * 10);
   }
   for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
