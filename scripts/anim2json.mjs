@@ -1,7 +1,7 @@
 // Bake the suit's motion clips (motion/suit_motions_all.glb: retargeted from Quaternius' Universal Animation Library,
 // CC0) into public/models/anims.json. The clips use the suit's own bone names. Per frame: limb directions in the
 // body frame (+Y up, +Z forward, +X left, as the sim), ankle pitch (+ = toes down, 0 = model rest), pelvis / chest
-// rotation, and the mean finger joint angle per hand (rad). Airborne clips carry the body attitude in the hips
+// rotation, the mean finger joint angle per hand (rad), and the forearm cover (weapon bay lid) opening per arm (rad). Airborne clips carry the body attitude in the hips
 // rotation; the sim's physics sets the attitude, so for them the hips rotation is taken out (limbs in the hips frame).
 // Usage: node scripts/anim2json.mjs motion/suit_motions_all.glb public/models/anims.json
 import fs from 'fs';
@@ -9,12 +9,11 @@ import * as THREE from 'three';
 import { load } from './gltfclip.mjs';
 const [SRC, OUT] = process.argv.slice(2);
 const L = load(SRC);
-// Not used (no matching sim state): the soft take-off and brake-to-landing scripts, palm aim (the aiming arm
-// points at its target procedurally).
-const SKIP = /^(Takeoff_Soft|Cruise_Brake_Land|Palm_)/;
+// Every clip in the file is baked (the motion folder is the source of truth for the suit's motion).
 // Clips that keep their pelvis rotation (feet on the ground, or a lean that is part of the pose).
 const KEEP_HIPS = new Set(['Jump_Start', 'Jump_Air', 'Jump_Land', 'Idle', 'Walk', 'Jog', 'Run', 'Turn_L', 'Turn_R', 'Launch_Charge', 'Launch', 'Land_Soft', 'Land_Hard',
-  'Brace', 'Stagger', 'Slam', 'Chest_Charge_Ground', 'Chest_Hold_Ground', 'Chest_Fire_Ground']);
+  'Brace', 'Stagger', 'Slam', 'Chest_Charge_Ground', 'Chest_Hold_Ground', 'Chest_Fire_Ground',
+  'Takeoff_Soft', 'Run_Takeoff_Hover', 'Recoil_Control_Hover_L', 'Recoil_Control_Hover_R']);
 const LOCO = ['Walk', 'Jog', 'Run'];
 const FPS = 20;
 const P = (W, n) => new THREE.Vector3().setFromMatrixPosition(W[L.id[n]]);
@@ -41,7 +40,6 @@ const legLen = P(R0, 'thigh_l').distanceTo(P(R0, 'shin_l')) + P(R0, 'shin_l').di
 const r3 = (v) => +v.toFixed(3);
 const out = { source: 'suit motion clips, retargeted from Quaternius Universal Animation Library (CC0)', legLen: r3(legLen), clips: {} };
 for (const name of Object.keys(L.clips)) {
-  if (SKIP.test(name)) continue;
   const dur = L.dur(name), n = Math.max(2, Math.round(dur * FPS)), frames = [];
   for (let k = 0; k < n; k++) {
     const W = L.pose(name, (k / n) * dur);
@@ -51,7 +49,8 @@ for (const name of Object.keys(L.clips)) {
     const f = [];
     for (const s of ['l', 'r']) f.push(...b(dir(W, 'upper_arm_' + s, 'forearm_' + s)), ...b(dir(W, 'forearm_' + s, 'hand_' + s)));
     for (const s of ['l', 'r']) f.push(...b(dir(W, 'thigh_' + s, 'shin_' + s)), ...b(dir(W, 'shin_' + s, 'foot_' + s)), ankle(W, s));
-    f.push(...hips.toArray(), ...chest.toArray(), curl(W, 'l'), curl(W, 'r'));
+    const cover = (s) => { const q = Q(W, 'forearm_' + s).invert().multiply(Q(W, 'forearm_cover_' + s)); return 2 * Math.acos(Math.min(1, Math.abs(q.w))); };
+    f.push(...hips.toArray(), ...chest.toArray(), curl(W, 'l'), curl(W, 'r'), cover('l'), cover('r'));
     frames.push(f.map(r3));
   }
   // Loops: phase 0 = left foot furthest forward; natural ground speed = 2 x the foot's travel under the hips per cycle.

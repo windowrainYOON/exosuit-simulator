@@ -97,6 +97,8 @@ export const cfg = {
   launchTime: 1, // s of that charge
   takeoffHold: 0.5, // ground: take-off button held this long then let go = launch; a quicker tap = jump
   jumpSpeed: 4, // m/s up on a jump (~0.8 m high)
+  runTakeoffSpeed: 25, // m/s along the run when a running take-off goes into cruise
+  runTakeoffClimbDeg: 15, // its climb angle
   launchSpeed: 45, // m/s up at launch
   launchBrakeG: 5, // g the hands may push down to stop the launch at launchAlt
   launchAlt: 20, // m above the take-off point where the launch settles into hover

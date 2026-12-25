@@ -95,7 +95,7 @@ Body moves opposite to the input.
 ## 6. Ground
 - Left stick walks in the heading frame, up to `walkSpeed` (4 km/h) at 90% throw; up to 90% is always a walk. Held past `runStick` (0.98) for `runHold` (0.3 s) it runs (`runSpeed`, 30.2 km/h); under 90% it walks again.
 - Right stick x turns. Right stick y tilts the view.
-- Take-off button (`TAKE OFF`, bottom right, shown only on the ground; keyboard Space; pad A / Cross). Hold it: the HUD ring fills over `takeoffHold` (0.5 s), and the suit crouches when standing. Let go after `takeoffHold` = launch (`launchSpeed`, brakes to `launchAlt`; arms kept spread = vertical climb, as before). A quicker tap = jump (`jumpSpeed` 4 m/s, about 0.8 m; no hard landing). Walking and running go on while it is held. The sticks no longer launch on the ground.
+- Take-off button (`TAKE OFF`, bottom right, shown only on the ground; keyboard Space; pad A / Cross). Hold it: the HUD ring fills over `takeoffHold` (0.5 s), and the suit crouches when standing. Let go after `takeoffHold` = launch; while running, straight into cruise along the run (`runTakeoffSpeed` 25 m/s, 15° up; pitch and wheel bank latched until the sticks return) (otherwise: `launchSpeed`, brakes to `launchAlt`; arms kept spread = vertical climb, as before). A quicker tap = jump (`jumpSpeed` 4 m/s, about 0.8 m; no hard landing). Walking and running go on while it is held. The sticks no longer launch on the ground.
 - Walking off a roof switches to hover.
 
 ## 7. Camera (by state)

@@ -72,6 +72,7 @@ export class Suit {
   launchT = 0; // seconds the take-off charge has been held (ground: the take-off button; hover in the air: arms out)
   jumping = false; // ground: in the air after a jump
   jumped = false; jumpLanded = false; // true for the step a jump starts / lands
+  launchKind: 'stand' | 'move' | 'run' = 'stand'; // ground launch: from standing, walking, or a run (a run takes off into cruise)
   launched = false; // true for the step the suit springs off the ground
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
   launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
@@ -356,7 +357,7 @@ export class Suit {
       // Wheel: differential y alone banks like turning a steering wheel, in proportion (full gap = diffBankMaxDeg),
       // rocking with the sticks and back to center with them; never a barrel roll (that needs the inward pull).
       const dd = Math.abs(diff) - cfg.diffBankDz, prevWheel = this.wheelBank;
-      const wheelT = rollThrow ? 0 : Math.sign(diff) * clamp(dd / (1 - cfg.diffBankDz), 0, 1) * cfg.diffBankMaxDeg * DEG * heavy;
+      const wheelT = rollThrow || this.pitchLatch ? 0 : Math.sign(diff) * clamp(dd / (1 - cfg.diffBankDz), 0, 1) * cfg.diffBankMaxDeg * DEG * heavy;
       this.wheelBank += (wheelT - this.wheelBank) * Math.min(1, cfg.diffBankFollow * dt);
       if (rollThrow) { /* barrel roll: integrated above */ }
       // Pulling: a diagonal stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
@@ -513,7 +514,17 @@ export class Suit {
       else { this.jumping = this.jumped = true; this.vel.y = cfg.jumpSpeed; }
       this.launchT = 0;
     }
-    if (launch) {
+    const hs = Math.hypot(this.vel.x, this.vel.z);
+    if (launch) this.launchKind = this.running ? 'run' : hs > 0.5 ? 'move' : 'stand';
+    if (launch && this.running) { // running take-off: lean into flight, straight into cruise along the run
+      const f = new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
+      this.mode = 'cruise';
+      this.vel.copy(f).multiplyScalar(cfg.runTakeoffSpeed).setY(cfg.runTakeoffSpeed * Math.tan(cfg.runTakeoffClimbDeg * DEG));
+      this.ref.set(0, 1, 0).addScaledVector(this.vel.clone().normalize(), -this.vel.y / this.vel.length()).normalize(); // wings level, belly down
+      this.pitchLatch = true; // the left stick is still pushed up from the run
+      this.rollAcc = this.inv = 0;
+      this.launched = true;
+    } else if (launch) {
       this.mode = 'hover';
       this.vsCmd = 0;
       this.vel.y = cfg.launchSpeed;

@@ -569,6 +569,25 @@ describe('ground (walking)', () => {
     expect(run(landed(), { lx: 1 }, 1).vel.x).toBeLessThan(-cfg.runSpeed + 0.5); // stick right = -X
     expect(run(landed(), { rx: 0.5 }, 0.5).heading).toBeLessThan(-0.3);
   });
+  it('take-off while running goes straight into cruise along the run, climbing; walking or standing launches into hover', () => {
+    const r = landed();
+    run(r, { ly: 1 }, 1); // running
+    expect(r.running).toBe(true);
+    run(r, { ly: 1, to: 1 }, cfg.takeoffHold + 0.05);
+    run(r, { ly: 1 }, DT);
+    expect(r.mode).toBe('cruise');
+    expect(r.launchKind).toBe('run');
+    run(r, { ly: 1 }, 1); // stick still pushed up from the run: pitch latched, no dive
+    expect(r.mode).toBe('cruise');
+    expect(r.vel.z).toBeGreaterThan(15);
+    expect(r.vel.y).toBeGreaterThan(-1);
+    expect(Math.abs(r.bank)).toBeLessThan(0.1); // the run's lone left stick is no wheel bank while latched
+    const w = landed();
+    run(w, { ly: 0.5, to: 1 }, cfg.takeoffHold + 0.05);
+    run(w, {}, DT);
+    expect(w.mode).toBe('hover');
+    expect(w.launchKind).toBe('move');
+  });
   it('take-off button tapped = jump (~0.8 m), lands back walking with no hard landing; sticks out no longer launch', () => {
     const s = landed(), y0 = s.pos.y;
     run(s, { to: 1 }, 0.1);
