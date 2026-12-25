@@ -1351,7 +1351,7 @@ function frame(now: number) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
       const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'fall' || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
       handThr[i] = jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
-      const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist || !handThr[i] ? 'fist' : 'thrust';
+      const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise') ? 'fist' : 'thrust'; // cruise: always open
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
       let h;
       if (hs.clip) {
