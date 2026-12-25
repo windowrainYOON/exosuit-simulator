@@ -175,7 +175,7 @@ const flame = (parent: THREE.Object3D, y: number, r: number) => {
 const DOWN0 = new THREE.Vector3(0, -1, 0);
 const arms = [0.3, -0.3].map((x, i) => { // left (+X), right (-X)
   const pivot = rig.pivots[i], elbow = rig.elbows[i]; // shoulder, elbow bones
-  const f = flame(rig.hands[i], -0.07, 0.05); // exhaust leaves the palm (placed on the palm once the hand loads)
+  const f = flame(elbow, -RIG.forearm - 0.07, 0.05); // exhaust leaves the palm along the forearm
   // Weapon bay on the outer side of the forearm: the lid swings open on a hinge along the forearm and a rack of
   // three mini rockets slides out (sniper aim), then folds back in.
   const sg = Math.sign(x), bay = new THREE.Group();
@@ -210,7 +210,7 @@ const armSfx = (side: number) => (side === 1 ? '_L' : '_R'), wpnPre = () => (sui
 // holds that clip's end frame. The clip hand is carried onto the real forearm (finger direction + palm normal).
 type HandState = 'fist' | 'thrust' | 'beam';
 const handS = [0, 1].map(() => ({ state: 'fist' as HandState, next: 'fist' as HandState, clip: '', t: 0 }));
-const handCurl: (number | null)[] = [null, null];
+const handCurl: (number | null)[] = [null, null], handThr = [false, false]; // handThr: this hand is thrusting (hysteresis)
 let hand0: THREE.Matrix4[] | null = null; // per hand: transpose of the rest basis (finger dir, palm normal, cross) in hand-local
 function handFrame(name: string, p: number, i: number) {
   const c = anims!.clips[name], n = c.frames.length, x = THREE.MathUtils.clamp(p, 0, 1) * (n - 1), k = Math.floor(x), f = x - k;
@@ -1274,11 +1274,6 @@ function frame(now: number) {
     const p = (n: string) => rig.fingers.find((f) => f.side === sd && f.name.startsWith(n))!.bone.position;
     const fd = p('middle1').clone().normalize(), pn = p('index1').clone().sub(p('pinky1')).cross(fd);
     pn.addScaledVector(fd, -pn.dot(fd)).normalize();
-    // Palm plume: from the palm centre, out of the palm (the palm side is -pn on the left hand, +pn on the right).
-    const out = pn.clone().multiplyScalar(-sd), c = fd.clone().multiplyScalar(p('middle1').length() * 0.45).addScaledVector(out, 0.025);
-    const fl = flames.find((x) => x.f === arms[sd === 1 ? 0 : 1].f)!;
-    fl.f.position.copy(c); fl.f.quaternion.setFromUnitVectors(DOWN0, out);
-    fl.glow.position.copy(c).addScaledVector(out, 0.02);
     return new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).transpose();
   });
   [suit.JL, suit.JR].forEach((J, i) => {
@@ -1355,7 +1350,8 @@ function frame(now: number) {
     if (anims && hand0) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
       const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'fall' || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
-      const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist ? 'fist' : 'thrust';
+      handThr[i] = jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
+      const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist || !handThr[i] ? 'fist' : 'thrust';
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
       let h;
       if (hs.clip) {
@@ -1374,6 +1370,7 @@ function frame(now: number) {
       handCurl[i] = h.curl;
     }
     a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
+    a.f.visible = !anims || !(handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist fires no palm plume
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
