@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 // @ts-ignore: plain .mjs node helper
 import { load } from '../scripts/gltfclip.mjs';
-import { Airbrake, AIRBRAKE, FLAPS, poseFlap } from './airbrake';
+import { Airbrake, AIRBRAKE, clearance, FLAPS, poseFlap } from './airbrake';
 import { Suit } from './physics';
 
 const DT = 1 / 60;
 
-const st = (o: object = {}) => ({ mode: 'cruise', onGround: false, slam: false, stun: 0, throttle: 0, vel: { x: 0, y: 0, z: 80 }, ...o });
+const st = (o: object = {}) => ({ mode: 'cruise', onGround: false, slam: false, stun: 0, throttle: 0, vel: { x: 0, y: 0, z: 80 }, pos: { x: 0, y: 200, z: 0 }, obstacles: [] as { x: number; z: number; hx: number; hz: number; h: number }[], ...o });
 /** Runs t seconds with a constant deceleration (m/s^2) and state; returns the lowest and highest opening. */
 function run(a: Airbrake, s: ReturnType<typeof st>, t: number, decel = 0) {
   let lo = 9, hi = -1;
@@ -74,6 +74,30 @@ describe('airbrake logic', () => {
     run(a, s, 1);
     expect(a.pose).toBeLessThan(0.05);
     expect(a.s).toBeGreaterThan(AIRBRAKE.minOpen);
+  });
+  it('flares just before a fast touchdown, on a roof too, and shuts on the ground', () => {
+    for (const h of [0, 30]) {
+      const a = new Airbrake(), roof = [{ x: 0, z: 0, hx: 10, hz: 10, h: 30 }];
+      const s = st({ mode: 'hover', vel: { x: 0, y: -14, z: 2 }, pos: { x: 0, y: h + 60, z: 0 }, obstacles: h ? roof : [] });
+      let first = -1, top = 0;
+      while (clearance(s) > 0) { s.pos.y -= 14 * DT; a.step(DT, s); if (a.open && first < 0) first = clearance(s); top = Math.max(top, a.s); }
+      expect(first).toBeGreaterThan(8);
+      expect(first).toBeLessThan(15);
+      expect(top).toBeGreaterThan(0.7);
+      s.onGround = true;
+      a.step(DT, s);
+      expect(a.open).toBe(false);
+      run(a, s, 1);
+      expect(a.s).toBe(0);
+    }
+  });
+  it('stays shut on a slow landing, on a fast low pass and while thrust is on', () => {
+    for (const o of [{ mode: 'hover', vel: { x: 0, y: -5, z: 0 } }, { vel: { x: 0, y: -3, z: 60 } }, { throttle: 0.5, vel: { x: 0, y: -20, z: 40 } }]) {
+      const a = new Airbrake(), s = st({ ...o, pos: { x: 0, y: 40, z: 0 } });
+      let top = 0;
+      while (clearance(s) > 0) { s.pos.y += s.vel.y * DT; a.step(DT, s); top = Math.max(top, a.s); }
+      expect(top).toBe(0);
+    }
   });
   it('changes nothing in the flight', () => {
     const inp = (k: number) => { const p = k < 300 ? 0 : k < 900 ? 1 : -1; return { lx: k > 700 ? p : 0, rx: k > 700 ? -p : 0, ly: k < 400 ? -1 : 0, ry: k < 400 ? -1 : 0, lt: 0, rt: 0 }; };

@@ -20,11 +20,39 @@ export const AIRBRAKE = {
   brakeLow: 0.08,
   minOpen: 0.35, // the smallest opening while open, so it reads
   hold: 0.4, // s: stays open at least this long (unless accelerating or too slow)
+  // Landing flare: open briefly when a fast descent is about to touch down (ground or roof), shut at the touchdown.
+  flareSink: 7, // m/s down; slower landings keep it shut ...
+  flareSinkLow: 4.5, // ... and it shuts again under this
+  flareTime: 1.0, // s left to the touchdown at the present sink rate
+  flareFull: 16, // m/s down: fully open
+};
+
+/** Chase camera while the airbrake is open: eases closer and a little higher so the flaps read. on: false = off. */
+export const BRAKE_CAM = {
+  on: true,
+  near: 0.4, // share of the camera distance taken off at full opening
+  nearWide: 0.52, // the same on a phone held sideways, where the suit is smallest
+  wideHeight: 500, // px: a landscape screen lower than this counts as that
+  up: 0.4, // m higher at full opening
+  low: 0.4, // m: the look point rises, so the suit sits lower and the way ahead stays clear
+  minDist: 2.2, // m: never brought closer than this
+  in: 4, out: 1.6, // 1/s: easing in and out
 };
 export type BrakeState = {
   mode: string; onGround: boolean; slam: boolean; stun: number; throttle: number;
   vel: { x: number; y: number; z: number };
+  pos?: { x: number; y: number; z: number };
+  obstacles?: ArrayLike<{ x: number; z: number; hx: number; hz: number; h: number }>;
 };
+
+/** Height of the feet over the ground or the roof straight below (m). */
+export function clearance(st: BrakeState, body = 1.44) {
+  if (!st.pos) return Infinity;
+  const { x, y, z } = st.pos, ob = st.obstacles;
+  let floor = 0;
+  if (ob) for (let i = 0; i < ob.length; i++) { const b = ob[i]; if (b.h > floor && b.h <= y && Math.abs(x - b.x) < b.hx && Math.abs(z - b.z) < b.hz) floor = b.h; }
+  return y - floor - body;
+}
 
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b);
 const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -33,6 +61,8 @@ export class Airbrake {
   /** Overall opening 0..1 (a touch over 1 in the overshoot). */
   s = 0;
   open = false;
+  /** Open for a fast landing. */
+  flare = false;
   /** Opening per flap, in the order of FLAPS: blade first, the low plate fans out, trapezius last; closing in reverse. */
   readonly u = [0, 0, 0];
   /** Weight of the full-body brake pose, 0..1 (strong braking in cruise only). */
@@ -52,14 +82,16 @@ export class Airbrake {
     this.t += dt;
     const air = !st.onGround && !st.slam && st.stun <= 0 && (st.mode === 'cruise' || st.mode === 'hover');
     const brake = st.mode === 'cruise' ? cl(-st.throttle / AIRBRAKE.brakeFull) : 0, speeding = st.throttle > 0.05;
+    const sink = -y;
+    this.flare = air && !speeding && sink > (this.flare ? AIRBRAKE.flareSinkLow : AIRBRAKE.flareSink) && clearance(st) < sink * AIRBRAKE.flareTime;
     if (this.open) {
       this.openT += dt;
-      if (!air || speeding || V < AIRBRAKE.vClose || (this.openT > AIRBRAKE.hold && this.decel < AIRBRAKE.decelLow && brake < AIRBRAKE.brakeLow)) this.open = false;
-    } else if (air && !speeding && V > AIRBRAKE.vOpen && (this.decel > AIRBRAKE.decelOpen || brake > AIRBRAKE.brakeOpen)) {
+      if (!air || speeding || (!this.flare && (V < AIRBRAKE.vClose || (this.openT > AIRBRAKE.hold && this.decel < AIRBRAKE.decelLow && brake < AIRBRAKE.brakeLow)))) this.open = false;
+    } else if (this.flare || (air && !speeding && V > AIRBRAKE.vOpen && (this.decel > AIRBRAKE.decelOpen || brake > AIRBRAKE.brakeOpen))) {
       this.open = true;
       this.openT = 0;
     }
-    const want = Math.max(cl((this.decel - AIRBRAKE.decelLow) / (AIRBRAKE.decelFull - AIRBRAKE.decelLow)), brake);
+    const want = Math.max(cl((this.decel - AIRBRAKE.decelLow) / (AIRBRAKE.decelFull - AIRBRAKE.decelLow)), brake, this.flare ? cl(sink / AIRBRAKE.flareFull) : 0);
     const target = this.open ? AIRBRAKE.minOpen + (1 - AIRBRAKE.minOpen) * want : 0;
     // Spring with a small overshoot: about 0.35 s to open.
     const w = 13, z2 = 2 * 0.72 * w;

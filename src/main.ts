@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { addClip, emptyPose, finish, loadAnims, type Anims } from './anims';
-import { Airbrake } from './airbrake';
+import { Airbrake, BRAKE_CAM } from './airbrake';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
@@ -246,6 +246,8 @@ scene.add(dbgGroup);
 
 // --- State & tools ---
 const suit = new Suit();
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches; // no extra camera moves when the system asks for calm
+let brakeCam = 0; // camera share of the airbrake, eased
 const airbrake = new Airbrake(); // back flaps: visual only, driven by the real slowdown and the brake input
 
 // Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
@@ -1504,8 +1506,12 @@ function frame(now: number) {
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   // Walking: thighs up in frame (~3 m); running: further out (~4.5 m).
-  const dist = cruise ? 7 * dolly : walk ? 3 + 1.5 * runS : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
-  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, cruise ? 1.5 * dolly : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0), 0)) // hover: eye level up close; free fall: above, looking down
+  const camB = BRAKE_CAM.on && !calmMotion && (cruise || suit.mode === 'hover') ? Math.min(airbrake.s, 1) * (1 - atkS) : 0; // airbrake open: closer and higher; the attack camera has its own framing
+  if (!paused) brakeCam += (camB - brakeCam) * Math.min(1, real * (camB > brakeCam ? BRAKE_CAM.in : BRAKE_CAM.out));
+  const dist0 = cruise ? 7 * dolly : walk ? 3 + 1.5 * runS : THREE.MathUtils.clamp((1.8 + 5.2 * Math.min(speed / 20, 1)) * dolly, 1.7, 7);
+  const bcNear = (innerWidth > innerHeight && innerHeight < BRAKE_CAM.wideHeight ? BRAKE_CAM.nearWide : BRAKE_CAM.near) * brakeCam;
+  const dist = Math.max(Math.min(dist0, BRAKE_CAM.minDist), dist0 * (1 - bcNear));
+  const want = back.clone().multiplyScalar(dist).add(new THREE.Vector3(0, BRAKE_CAM.up * brakeCam + (cruise ? 1.5 * dolly * (1 - bcNear) : 0.22 + Math.max(0, dist - 2) * 0.15 + (suit.mode === 'fall' ? 0.7 * dist : 0)), 0)) // hover: eye level up close; free fall: above, looking down
     .addScaledVector(rightV, cruise ? 0 : (walk ? 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) : 0) + 0.5 * dragS) // walking close in: over the right shoulder; drag turn: further aside
     // Steep climb, loop, vertical climb: one wingman spot ~3 m to the side, 1 m above (one target, so the hand-over is smooth).
     .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 3).addScaledVector(Y, 1), Math.max(climbS, vcS));
@@ -1547,7 +1553,7 @@ function frame(now: number) {
     const t = camTilt;
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  const lookP = suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, cruise ? 0 : 0.22, 0));
+  const lookP = suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22) + BRAKE_CAM.low * brakeCam, 0));
   if (atkS > 0.001) { // view held on the target
     const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkAt.clone().sub(camera.position).normalize();
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
