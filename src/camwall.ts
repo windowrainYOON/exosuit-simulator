@@ -143,11 +143,11 @@ export class CameraWalls {
     if (this.blind > C.peek || this.dist(cam.x, cam.y, cam.z) < Math.min(C.tight, Math.max(at, 0.05))) { this.pull = want; this.side.copy(T); cam.copy(pivot).addScaledVector(off, L).add(T); }
     return true;
   }
-  /** How much of the suit is drawn: it fades when the camera had to come close. a, b = the ends of the body. */
-  fade(dt: number, cam: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
+  /** How much of the suit is drawn: it fades when the camera had to come close. a, b = the ends of the body; scale = of the distances. */
+  fade(dt: number, cam: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, scale = 1) {
     const C = CAM_WALL, d = this.t.copy(b).sub(a), k = Math.min(1, Math.max(0, this.s.copy(cam).sub(a).dot(d) / Math.max(d.lengthSq(), 1e-6)));
     const moved = this.pull > 0.02 || this.side.lengthSq() > 0.01, l = this.s.addScaledVector(d, -k).length();
-    const to = moved ? Math.min(1, Math.max(0, (l - C.fadeNear) / (C.fadeFar - C.fadeNear))) : 1;
+    const to = moved ? Math.min(1, Math.max(0, (l / scale - C.fadeNear) / (C.fadeFar - C.fadeNear))) : 1;
     this.alpha += (to - this.alpha) * Math.min(1, dt * (to < this.alpha ? 25 : 8));
     if (this.alpha > 0.99) this.alpha = 1; else if (this.alpha < 0.02) this.alpha = 0;
     return this.alpha;

@@ -1680,7 +1680,7 @@ function frame(now: number) {
     gatherWalls(suit.pos, real);
     camWalls.floor = suit.water ? WATER_FLOOR : 0;
     if (camWalls.update(paused ? 0 : real, suit.pos, camera.position, (1 - snipeS) * (1 - atkS)) && Math.max(climbS, vcS) > 0.01) camera.lookAt(tmp.copy(lookP).lerp(suit.pos, Math.max(climbS, vcS)));
-    rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos)));
+    rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos), 1 - 0.55 * Math.max(snipeS, atkS))); // (the aiming cameras are close on purpose)
   } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
