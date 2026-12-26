@@ -9,7 +9,8 @@ import { ThrustAudio } from './thrustAudio';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
-import { armThrottle, Suit, WATER_FLOOR } from './physics';
+import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
+import { Training } from './onboarding';
 import { Effects, Nozzle, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
 import { nextStep, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
@@ -497,43 +498,24 @@ function explode(at: THREE.Vector3) {
   f.position.copy(at); scene.add(f); flashes.push({ m: f, age: 0, s: Math.max(3, at.distanceTo(camera.position) / 250) });
   fx.explode(at, { size: 8, floorY: 0 });
 }
-// Onboarding (first visit, or ?onboarding): one short mission at a time, checked every frame; Skip ends it for good.
-const obRef = new THREE.Vector3();
-let obStep = -1, obTurn = 0, obHead = 0, obKills = 0, obLaunched = false, obDone = 0;
+// Flight training (first visit, ?onboarding, G panel): missions, pictures and progress live in onboarding.ts.
 let kills = 0; // hostiles destroyed (kill() counts them)
-const flat = () => Math.hypot(suit.pos.x - obRef.x, suit.pos.z - obRef.z);
-const OB: { t: string; done: () => boolean }[] = [
-  { t: '양쪽 스틱을 함께 아래로 당기면 앞으로 기울며 나아갑니다. 15 m 이동해 보세요.', done: () => suit.mode === 'hover' && flat() > 15 },
-  { t: '왼손은 아래, 오른손은 위로 당기면 오른쪽으로 돕니다. 반 바퀴(180°) 돌아 보세요.', done: () => Math.abs(obTurn) > Math.PI },
-  { t: '양쪽 스틱을 바깥으로 벌리면 상승합니다. 15 m 올라가 보세요.', done: () => suit.pos.y - obRef.y > 15 },
-  { t: '양쪽 스틱을 안쪽으로 모으면 하강합니다. 땅에 내려앉으세요.', done: () => suit.mode === 'ground' },
-  { t: '왼쪽 스틱으로 걷고, 끝까지 밀면 달립니다. 오른쪽 스틱은 방향 전환. 10 m 이동해 보세요.', done: () => suit.mode === 'ground' && flat() > 10 },
-  { t: '오른쪽 아래 TAKE OFF 버튼을 0.5초 이상 눌렀다 떼면 땅을 박차고 이륙합니다. (짧게 누르면 점프)', done: () => obLaunched },
-  { t: '양손을 끝까지 아래로 당겨 앞으로 숙이세요. 속도가 붙으면 순항 모드로 바뀝니다.', done: () => suit.mode === 'cruise' },
-  { t: '순항 중 양쪽 스틱을 바깥으로 벌리면 가속합니다. 220 km/h를 넘겨 보세요.', done: () => suit.mode === 'cruise' && suit.vel.length() * 3.6 > 220 },
-  { t: '양손을 서로 반대로 당겨 롤한 뒤, 양손을 아래로 당기면 선회합니다. 90° 이상 돌아 보세요.', done: () => suit.mode === 'cruise' && Math.abs(obTurn) > Math.PI / 2 },
-  { t: '화면 가운데 에임을 노란 점 근처에 1초 두면 빨간 박스로 락온됩니다.', done: () => locked.size > 0 },
-  { t: 'FIRE 버튼으로 락온한 적을 맞혀 보세요. 왼쪽은 왼손, 오른쪽은 오른손입니다.', done: () => kills > obKills },
-];
-const obEl = document.createElement('div');
-obEl.id = 'ob';
-obEl.setAttribute('role', 'status');
-obEl.innerHTML = '<span class="n"></span><span class="t"></span><button type="button">Skip</button>';
-const obEnd = () => { obStep = -1; obEl.remove(); localStorage.setItem('onboarded', '1'); };
-obEl.querySelector('button')!.addEventListener('click', obEnd);
-function obGo(k: number) {
-  obStep = k; obRef.copy(suit.pos); obTurn = 0; obHead = suit.heading; obKills = kills; obLaunched = false;
-  obEl.querySelector('.n')!.textContent = k < OB.length ? `${k + 1}/${OB.length}` : '✓';
-  obEl.querySelector('.t')!.textContent = k < OB.length ? OB[k].t : '훈련 완료! 자유롭게 비행해 보세요.';
-}
-if (!localStorage.getItem('onboarded') || new URLSearchParams(location.search).has('onboarding')) { document.body.append(obEl); obGo(0); }
-function updateOnboarding(dt: number) {
-  if (obStep < 0) return;
-  obTurn += Math.atan2(Math.sin(suit.heading - obHead), Math.cos(suit.heading - obHead)); // net turn (jitter cancels)
-  obHead = suit.heading;
-  if (obStep >= OB.length) { if ((obDone += dt) > 4) obEnd(); return; }
-  if (OB[obStep].done()) { navigator.vibrate?.(40); obGo(obStep + 1); }
-}
+let simInput: Input = ZERO_INPUT, keyed = false;
+addEventListener('keydown', () => (keyed = true), { once: true });
+const training = new Training({
+  suit, input: () => simInput, kills: () => kills, store, calm: calmMotion,
+  device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
+  floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), suit.water ? WATER_FLOOR : 0),
+  lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
+  locks: () => locked.size,
+  near: () => {
+    let k = -1, d = Infinity;
+    enemies.forEach((e, i) => { const q = alive(i) ? e.distanceTo(suit.pos) : Infinity; if (q < d) d = q, k = i; });
+    if (k < 0) return null;
+    const f = camera.getWorldDirection(new THREE.Vector3()), dx = enemies[k].x - suit.pos.x, dz = enemies[k].z - suit.pos.z;
+    return { d, up: enemies[k].y - suit.pos.y, right: Math.atan2(-dx * f.z + dz * f.x, dx * f.x + dz * f.z) }; // same axes as the radar
+  },
+});
 // Vapor cone: accelerating through 300-310 km/h, a pale shell wraps the shoulders, apex forward along the velocity.
 const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rotateX(Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
@@ -774,6 +756,7 @@ function toggleGui() {
     store.set('gfx', v); store.set('gfxStep', '');
     const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
   });
+  gui.add({ go: () => { toggleGui(); training.restart(); } }, 'go').name('비행 훈련 다시 하기');
   for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
     const v = cfg[k];
     gui.add(cfg, k, 0, Math.max(1, v * 3));
@@ -1168,7 +1151,7 @@ function frame(now: number) {
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
       if (push) thrustOnset(push);
-      if (suit.launched) obLaunched = true;
+      if (suit.launched) training.launched();
       if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) startShot('Jump_Land');
       if (suit.launched) { // sprung off the ground (clip from the take-off: run = into cruise, on the move = into hover, standing = soft lift); in the air: launch kick
@@ -1190,10 +1173,10 @@ function frame(now: number) {
     }
   }
 
+  simInput = inp; training.update(real, paused);
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   if (!paused) {
     updateSpray(real * ts);
-    updateOnboarding(real);
     // Vapor cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
     const vaporOn = suit.mode === 'cruise' && suit.throttle > 0.05 && speed > lastSpeed && speed > 300 / 3.6 && speed < 310 / 3.6;
     lastSpeed = speed;
