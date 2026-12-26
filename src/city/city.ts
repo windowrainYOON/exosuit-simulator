@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { Solid } from '../camwall';
 import { SUN, TILE, TILE_SPAN, tileSlot } from './constants';
 import { tileKey, tileOf, type BuildingMesh } from './mesh';
 import * as S from './shaders';
@@ -43,7 +44,7 @@ export interface CityInput {
   /** The same as classes, for the workers: bit 0 park, bit 1 water. */
   mask: Uint8Array; mw: number; mh: number;
 }
-interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; tris: number }
+interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; tris: number; walls: Solid[] }
 interface FarTile { m: THREE.Mesh<THREE.InstancedBufferGeometry>; x: number; z: number; counts: number[] }
 
 export async function createCity(renderer: THREE.WebGLRenderer, scene: THREE.Scene, input: CityInput, quality: Quality) {
@@ -210,7 +211,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   const carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar'));
 
   // ---------------------------------------------------------------- near tiles
-  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array }[] = [];
+  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array; walls: Solid[] }[] = [];
   const workers: { w: Worker; jobs: number; ready: boolean }[] = []; undo.push(() => workers.forEach((s) => s.w.terminate()));
   workers.push(...Array.from({ length: Math.min(L.workers, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) }, () => ({ w: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }), jobs: 0, ready: false })));
   let carX = 1e9, carZ = 1e9, shadeBusy = false, shadeAt: [number, number] | null = null, shadeData: Uint16Array | null = null, poolsStale = false, err = '';
@@ -250,7 +251,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     g.setAttribute(n, b);
   };
   function install(d: (typeof ready)[number]) {
-    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, tris: 0 }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
+    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, tris: 0, walls: d.walls }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
     asked.delete(k);
     const add = (g: THREE.BufferGeometry, m: THREE.ShaderMaterial, index: Uint32Array, order: number) => {
       const small = g.attributes.position.count < 65536, ib = new THREE.BufferAttribute(small ? Uint16Array.from(index) : index, 1);
@@ -372,6 +373,15 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     /** Is the tile at (x, z) drawn in detail? (tests) */
     has: (x: number, z: number) => near.has(tileKey(tileOf(x), tileOf(z))),
     uniforms: U,
+    /** Is the tile with this slot (Facts.tile) drawn from its outlines? */
+    drawn: (slot: number) => tilesData[slot] > 0,
+    /** Outlines within r of (x, z), for the camera. */
+    walls(x: number, z: number, r: number, out: Solid[]) {
+      for (let i = tileOf(x) - 1; i <= tileOf(x) + 1; i++) for (let j = tileOf(z) - 1; j <= tileOf(z) + 1; j++) {
+        const t = near.get(tileKey(i, j)); if (!t || !t.fade) continue;
+        for (const w of t.walls) if (w.x0 < x + r && w.x1 > x - r && w.z0 < z + r && w.z1 > z - r) out.push(w);
+      }
+    },
   };
 }
 

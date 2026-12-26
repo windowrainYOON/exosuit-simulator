@@ -1,6 +1,7 @@
 // Meshes tiles and sweeps shadow maps off the main thread.
 import { TILE } from './constants';
-import { readTile, type TileData } from './data';
+import type { Solid } from '../camwall';
+import { readTile, type Piece, type TileData } from './data';
 import { asPiece, buildingMesh, edgeDistance, inside, tileKey, tileOf } from './mesh';
 import { shadeMap } from './shade';
 import type { Source } from './source';
@@ -35,6 +36,13 @@ const maskAt = (x: number, z: number) => {
   return i < 0 || j < 0 || i >= m.mw || j >= m.mh ? 0 : m.mask[j * m.mw + i];
 };
 const push = <T,>(map: Map<number, T[]>, k: number, v: T) => { const l = map.get(k); if (l) l.push(v); else map.set(k, [v]); };
+
+/** What the camera keeps out of: the outline up to the top of the parapet. */
+function prism(p: Piece): Solid {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0, r = p.rings[0]; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]); }
+  return { x0, x1, z0, z1, y0: p.min ? p.min - 0.4 : -1, y1: p.top + (p.roof ? 0 : 1.1), rings: p.rings };
+}
 
 /** Buildings within r of (x, z) (a square), by tile. */
 function* around(x: number, z: number, r: number) {
@@ -83,6 +91,7 @@ async function run(data: InitMsg | TileMsg | ShadeMsg) {
       type: 'tile', tx, tz, mapped: !!t, buildings: buildingMesh([...(t ? t.pieces : []), ...(bare.get(k) ?? []).map(asPiece)], covered, data.rich), roads: t ? mappedStreets(t, cx, cz) : roadMesh(st),
       trees: Float32Array.from([...streetTrees(st, near, (x, z) => water(x, z) || (t ? t.roads.some((r) => inside(x, z, r)) : false)), ...(green ? parkTrees(tx, tz, park, near, onRoad) : [])]),
       cars: Float32Array.from(data.cars ? cars(st) : []),
+      walls: t ? t.pieces.map(prism) : [],
     });
   } else {
     post({ type: 'shade', cx: data.cx, cz: data.cz, cell: data.cell, data: shadeMap(around(data.cx, data.cz, (data.n * data.cell) / 2 + 200), data.cx, data.cz, data.cell, data.n) });

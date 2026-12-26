@@ -51,7 +51,7 @@ export function buildRig() {
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
-  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {} };
+  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, fade: (_a: number) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
 
@@ -97,10 +97,14 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
   const model = gltf.scene;
   model.position.y = -SHIFT;
   const bone: Record<string, THREE.Object3D> = {};
+  const mats: THREE.Material[] = [];
   model.traverse((o) => {
     if (o.name) bone[o.name] = o;
-    if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false; // the bounds are the rest pose
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) { o.frustumCulled = false; mats.push((o as THREE.SkinnedMesh).material as THREE.Material); } // the bounds are the rest pose
   });
+  // Fades out as grain (no sorting, no second shader to compile in flight) when the camera has to come close.
+  for (const m of mats) m.alphaHash = true;
+  rig.fade = (a) => { for (const m of mats) { m.opacity = a; m.visible = a > 0; } };
   const order: THREE.Object3D[] = [];
   bone.hips.traverse((o) => order.push(o));
   const rest = new Map(order.map((o) => [o, o.position.clone()]));

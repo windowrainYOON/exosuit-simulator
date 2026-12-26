@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { addClip, emptyPose, finish, loadAnims, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
+import { CAM_WALL, CameraWalls, type Solid } from './camwall';
 import { FEEL, ThrustFeel } from './feel';
 import { ThrustAudio } from './thrustAudio';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
@@ -167,6 +168,25 @@ for (const b of buildings)
       const k = cellKey(i, j), list = grid.get(k);
       if (list) list.push(b); else grid.set(k, [b]);
     }
+// Solids for the chase camera (camwall.ts): the drawn outlines where the city has them, else these boxes. Gathered again
+// every few metres, kept in between.
+const camWalls = new CameraWalls(), boxSolid = new Map<Building, Solid>(), camAt = new THREE.Vector3(1e9, 0, 0);
+let camSlots = 0; // walls are gathered again when a tile comes or goes
+function gatherWalls(p: THREE.Vector3, dt: number) {
+  camSlots -= dt;
+  if (camSlots > 0 && camAt.distanceToSquared(p) < 9) return;
+  camSlots = 0.25; camAt.copy(p);
+  const r = CAM_WALL.reach, out = camWalls.solids; out.length = 0;
+  city?.walls(p.x, p.z, r, out);
+  for (let i = Math.floor((p.x - r) / CELL); i <= Math.floor((p.x + r) / CELL); i++)
+    for (let j = Math.floor((p.z - r) / CELL); j <= Math.floor((p.z + r) / CELL); j++) for (const b of grid.get(cellKey(i, j)) ?? []) {
+      if (Math.abs(b.x - p.x) > b.hx + r || Math.abs(b.z - p.z) > b.hz + r) continue;
+      const slot = (b as { facts?: { tile?: number } }).facts?.tile;
+      if (city && slot !== undefined && city.drawn(slot)) continue;
+      let s = boxSolid.get(b); if (!s) boxSolid.set(b, (s = { x0: b.x - b.hx, x1: b.x + b.hx, z0: b.z - b.hz, z1: b.z + b.hz, y0: -1, y1: b.h + (city ? 1.4 : 0.3), rings: null }));
+      if (!out.includes(s)) out.push(s);
+    }
+}
 /** Buildings in the cells within r of (x, z). */
 function nearBuildings(x: number, z: number, r: number): Building[] {
   const out = new Set<Building>();
@@ -1655,6 +1675,13 @@ function frame(now: number) {
     camera.lookAt(camera.position.clone().add(d));
     camera.rotateY(snipeYaw * snipeS); camera.rotateX(snipePitch * snipeS); // fine aim from the FIRE button drag
   }
+  // Out of the walls (camwall.ts): only the position moves, so the aim stays put; the climb camera looks back at the suit.
+  if (!fpv) {
+    gatherWalls(suit.pos, real);
+    camWalls.floor = suit.water ? WATER_FLOOR : 0;
+    if (camWalls.update(paused ? 0 : real, suit.pos, camera.position, (1 - snipeS) * (1 - atkS)) && Math.max(climbS, vcS) > 0.01) camera.lookAt(tmp.copy(lookP).lerp(suit.pos, Math.max(climbS, vcS)));
+    rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos)));
+  } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
