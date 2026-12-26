@@ -4,6 +4,7 @@
 // rotation, the mean finger joint angle per hand (rad), the forearm cover (weapon bay lid) opening per arm (rad), and
 // per hand the finger direction (wrist -> middle knuckle) and palm normal ((index - pinky knuckle) x finger direction). Airborne clips carry the body attitude in the hips
 // rotation; the sim's physics sets the attitude, so for them the hips rotation is taken out (limbs in the hips frame).
+// Also the fist pose: per finger joint, its local rotation at the most curled frame.
 // Usage: node scripts/anim2json.mjs motion/suit_motions_all.glb public/models/anims.json
 import fs from 'fs';
 import * as THREE from 'three';
@@ -37,9 +38,19 @@ const ankle = (W, s) => { // twist of the foot about its X axis in the shin fram
   return 2 * Math.atan2(sg * q.x, sg * q.w);
 };
 const R0 = L.pose('Idle', 0);
+// Fist pose per hand: each finger joint's local rotation at the frame with the most curl (the sim scales it by curl).
+const fist = {};
+for (const s of ['l', 'r']) {
+  let best = -1, BW = null;
+  for (const name of Object.keys(L.clips)) for (let k = 0; k <= 10; k++) { const W = L.pose(name, (k / 10) * L.dur(name)), c = curl(W, s); if (c > best) { best = c; BW = W; } }
+  for (const n of FINGERS[s]) {
+    const par = L.g.nodes.findIndex((x) => x.children?.includes(L.id[n]));
+    fist[n] = Q(BW, L.g.nodes[par].name).invert().multiply(Q(BW, n)).toArray().map((v) => +v.toFixed(4));
+  }
+}
 const legLen = P(R0, 'thigh_l').distanceTo(P(R0, 'shin_l')) + P(R0, 'shin_l').distanceTo(P(R0, 'foot_l'));
 const r3 = (v) => +v.toFixed(3);
-const out = { source: 'suit motion clips, retargeted from Quaternius Universal Animation Library (CC0)', legLen: r3(legLen), clips: {} };
+const out = { source: 'suit motion clips, retargeted from Quaternius Universal Animation Library (CC0)', legLen: r3(legLen), fist, clips: {} };
 for (const name of Object.keys(L.clips)) {
   const dur = L.dur(name), n = Math.max(2, Math.round(dur * FPS)), frames = [];
   for (let k = 0; k < n; k++) {

@@ -145,7 +145,8 @@ const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numb
 };
 const rig = buildRig();
 suitObj.add(rig.root);
-loadSuit(rig);
+const animsP = loadAnims();
+loadSuit(rig, animsP);
 const head = rig.head;
 // Thrust: additive outer plume + hot core (scale.y = length) and a nozzle glow sprite that does not stretch.
 const plumeTex = (() => {
@@ -197,7 +198,7 @@ const legs = [0, 1].map((i) => {
 let footIk = 0, footPar = 0;
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
 let anims: Anims | null = null;
-loadAnims().then((a) => (anims = a));
+animsP.then((a) => (anims = a));
 let locoPh = 0, animT = 0, animW = 0, gSpd = 0, shotW = 0, chestFireT = 0;
 const CRUISE_LEGS_IN = 0.11; // rad of hip roll toward the midline in cruise (feet together)
 let shot: { name: string; t: number; mode: string; rate: number } | null = null; // one-shot clip after an event (landing, launch, jump, ...)
@@ -1271,8 +1272,8 @@ function frame(now: number) {
   const wpnOn = [false, false], wpnCov = [0, 0], wpnPalm = [false, false]; // weapon arm clip on, its hand and bay lid, a palm (beam) clip
   const wpnClip: [string, number][] = [['', 0], ['', 0]];
   if (!hand0 && rig.fingers.length) hand0 = [1, -1].map((sd) => {
-    const p = (n: string) => rig.fingers.find((f) => f.side === sd && f.name.startsWith(n))!.bone.position;
-    const fd = p('middle1').clone().normalize(), pn = p('index1').clone().sub(p('pinky1')).cross(fd);
+    const p = (n: string) => rig.fingers.find((f) => f.side === sd && f.name.startsWith(n))!.pos;
+    const fd = p('middle_1').clone().normalize(), pn = p('index_1').clone().sub(p('pinky_1')).cross(fd);
     pn.addScaledVector(fd, -pn.dot(fd)).normalize();
     return new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).transpose();
   });
@@ -1493,6 +1494,7 @@ function frame(now: number) {
   hd.normalize();
   if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round
   head.quaternion.slerp(chestQi.clone().multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd)), Math.min(1, real * 7)); // look in the body frame; the head rides the chest
+  rig.sync(suit.onGround || suit.mode === 'ground' ? suit.pos.y - cfg.comHeight * suit.up().y : undefined); // the model's skeleton follows the rig
 
   // Trail from the feet.
   trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);

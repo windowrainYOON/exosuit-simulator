@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 type Clip = { dur: number; speed: number; frames: number[][] };
-export type Anims = { legLen: number; clips: Record<string, Clip> };
+export type Anims = { legLen: number; fist: Record<string, number[]>; clips: Record<string, Clip> };
 export type Pose = { ua: THREE.Vector3[]; fa: THREE.Vector3[]; th: THREE.Vector3[]; sn: THREE.Vector3[]; ank: number[]; hips: THREE.Quaternion; chest: THREE.Quaternion; curl: number[]; cov: number[] };
 
 export async function loadAnims(): Promise<Anims> {

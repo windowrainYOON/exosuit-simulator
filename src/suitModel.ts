@@ -1,26 +1,29 @@
-// Suit model: the user's own armor design (3D Builds artifact "도면 재현 장갑 슈트"), converted by
-// scripts/suit2bin.mjs into public/models/suit.bin: rigid parts per bone, limbs straightened to hang along -Y
-// (the sim's rest pose), shoulders at y 0, soles at -1.44 (cfg.comHeight), 1.80 m tall. Not a copy of any film suit.
+// Suit model: the user's own armor design (mobile model v3, modeling/README.md), one skinned mesh with a 71-bone
+// skeleton in public/models/suit.glb (copied from modeling/suit_mobile.glb). Not a copy of any film suit.
+// The sim poses a rig of plain bones (buildRig: limbs straightened to hang along -Y, shoulders at y 0, soles at
+// -1.44 = cfg.comHeight); syncSuit() carries that pose onto the model's skeleton each frame and drives the model's
+// helper bones (shoulder plate, plate slides, half-angle creases, wrist twist, toe) by the same rules its clips use.
 import * as THREE from 'three';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-/** Rest-pose rig sizes (m) printed by scripts/suit2bin.mjs. */
+/** Rest-pose rig sizes (m), measured on suit.glb (ground at y 0) moved down by SHIFT. */
 export const RIG = {
-  shoulder: [0.217, 0, -0.019], // left (+X); right mirrors x
-  upperArm: 0.2785, // shoulder -> elbow
-  forearm: 0.2631, // elbow -> wrist
-  hip: [0.122, -0.521, -0.002],
+  shoulder: [0.181, 0.006, -0.02], // left (+X); right mirrors x
+  upperArm: 0.2984, // shoulder -> elbow
+  forearm: 0.2619, // elbow -> wrist
+  hip: [0.122, -0.522, -0.002],
   thigh: 0.4073, // hip -> knee
-  shin: 0.5151, // knee -> sole
-  head: [0, 0.166, -0.008],
-  hinge: [0.0284, -0.124, -0.0333], // forearm cover hinge (left), elbow-local
-  hingeAxis: [0.1225, 0.9923, -0.0156],
-  waist: [0, -0.429, 0.008], // spine ball joint (pelvis -> waist)
-  chest: [0, -0.224, 0], // chest ball joint (waist -> chest); shoulders and head hang on the chest
+  shin: 0.5146, // knee -> sole
+  head: [0, 0.165, -0.008],
+  hinge: [0.0329, -0.2067, -0.0308], // forearm cover hinge (left), elbow-local
+  hingeAxis: [0.1215, 0.9921, -0.0304],
+  waist: [0, -0.43, 0.008], // spine ball joint (pelvis -> waist)
+  chest: [0, -0.225, 0], // chest ball joint (waist -> chest); shoulders and head hang on the chest
   ankle: 0.4144, // knee -> ankle
 };
+export const SHIFT = 1.44; // model ground (y 0) -> sim soles (y -1.44)
 
-/** Bones are plain objects: parts hang on them rigidly. Left = index 0 (+X), right = 1 (-X). */
+/** Bones are plain objects (the sim's pose). Left = index 0 (+X), right = 1 (-X). */
 export function buildRig() {
   const B = (p: number[], parent?: THREE.Object3D) => {
     const b = new THREE.Object3D();
@@ -41,51 +44,129 @@ export function buildRig() {
   const knees = hips.map((h) => B([0, -RIG.thigh, 0], h));
   const ankles = knees.map((k) => B([0, -RIG.ankle, 0], k));
   const kneecaps = hips.map((h) => B([0, -RIG.thigh, 0], h)); // turns half the knee angle, as on the model
-  // Finger bones arrive with the model (loadSuit): curl 0..1 = setFromAxisAngle(axis, curl * fist).
-  const fingers: { bone: THREE.Object3D; axis: THREE.Vector3; fist: number; side: number; name: string }[] = [];
+  // Finger bones are the model's own (loadSuit); curl 0..1 = setFromAxisAngle(axis, curl * fist). pos: the joint in
+  // the straightened hand frame (sim).
+  const fingers: { bone: THREE.Object3D; axis: THREE.Vector3; fist: number; side: number; name: string; pos: THREE.Vector3 }[] = [];
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
-  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers };
+  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, sync: (_floorY?: number) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
 
-const mats = {
-  silver: new THREE.MeshStandardMaterial({ color: 0xc3c6ca, metalness: 0.8, roughness: 0.3 }),
-  dark: new THREE.MeshStandardMaterial({ color: 0x6f7379, metalness: 0.6, roughness: 0.5 }),
+// Helper bone rules of the model (modeling/source.tar.gz: arm/pose.py bones(), suit/rig5.py), right arm, model axes
+// turned to glb (x, z, -y), metres. The left arm is mirrored in and out.
+const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const H = v3(-0.181, 1.446, -0.02), E = v3(-0.3063717, 1.1758407, -0.0376106), W = v3(-0.4005, 0.941, 0.03);
+const A0 = E.clone().sub(H).normalize(), FD = W.clone().sub(E).normalize();
+const EAX = v3(-0.9451, 0.32677, 0).normalize(), DS = v3(-0.75, -0.66, 0).normalize(), NS = v3(-0.66, 0.75, 0).normalize();
+const DEG = 180 / Math.PI, cl = THREE.MathUtils.clamp, ss = (x: number) => { const t = cl(x, 0, 1); return t * t * (3 - 2 * t); };
+const mirQ = (q: THREE.Quaternion) => new THREE.Quaternion(q.x, -q.y, -q.z, q.w);
+const rotvec = (q: THREE.Quaternion) => {
+  const s = q.w < 0 ? -1 : 1, n = Math.hypot(q.x, q.y, q.z);
+  return n < 1e-9 ? v3(0, 0, 0) : v3(q.x, q.y, q.z).multiplyScalar((s * 2 * Math.atan2(n, Math.abs(q.w))) / n);
+};
+/** Arm helper bones from the upper arm's rotation in the chest frame (T) and the elbow's (F), both local quaternions.
+ * side 1 = left. Returns pauldron rotation and offset, lip_up and slide_fore offsets (added to their rest offsets). */
+export function armHelpers(side: number, T: THREE.Quaternion, F: THREE.Quaternion) {
+  const t = side > 0 ? mirQ(T) : T, f = side > 0 ? mirQ(F) : F;
+  const a = A0.clone().applyQuaternion(t), C = new THREE.Quaternion().setFromUnitVectors(A0, a);
+  const r = Math.asin(cl(-a.x, -1, 1)) * DEG - Math.asin(-A0.x) * DEG;
+  let fw = (Math.atan2(a.z, -a.y) - Math.atan2(A0.z, -A0.y)) * DEG;
+  fw = (((fw + 180) % 360) + 360) % 360 - 180;
+  fw *= cl(Math.hypot(a.y, a.z) / 0.5, 0, 1);
+  const s = cl(0.31 * Math.max(0, r) + 0.26 * Math.abs(fw), 0, 20), ang = Math.acos(cl(A0.dot(a), -1, 1)) * DEG;
+  const pd = DS.clone().multiplyScalar(s).addScaledVector(NS, cl(0.16 * ang, 0, 3.2)).multiplyScalar(0.001).applyQuaternion(C);
+  const e = rotvec(f).dot(EAX) * DEG;
+  const lip = A0.clone().multiplyScalar(-0.046 * ss((e - 28) / 72)).add(v3(0, 0, -0.0056 * cl((e - 8) / 22, 0, 1)));
+  const sld = FD.clone().multiplyScalar(0.022 * ss((e - 62) / 40)).add(v3(0.45, 0, 0.89).multiplyScalar(0.0048 * cl((e - 38) / 22, 0, 1)));
+  if (side > 0) for (const v of [pd, lip, sld]) v.x = -v.x;
+  return { pq: side > 0 ? mirQ(C) : C, pp: pd, lip, sld };
+}
+
+const half = (q: THREE.Quaternion, k = 0.5) => new THREE.Quaternion().slerp(q, k);
+const twistOf = (q: THREE.Quaternion, ax: THREE.Vector3) => { // twist part of q about ax (unit)
+  const p = v3(q.x, q.y, q.z).projectOnVector(ax);
+  return new THREE.Quaternion(p.x, p.y, p.z, q.w).normalize();
 };
 
-/** Loads suit.bin and hangs each part group on its bone. The suit is invisible until it arrives. */
-export async function loadSuit(rig: Rig) {
-  const buf = await (await fetch(`${import.meta.env.BASE_URL}models/suit.bin`)).arrayBuffer();
-  const hl = new DataView(buf).getUint32(0, true);
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
-  const base = 4 + hl;
-  const bones: Record<string, THREE.Object3D> = {
-    root: rig.root, waist: rig.waist, chest: rig.chest, head: rig.head, shL: rig.pivots[0], shR: rig.pivots[1],
-    elL: rig.elbows[0], elR: rig.elbows[1], handL: rig.hands[0], handR: rig.hands[1], hipL: rig.hips[0], hipR: rig.hips[1],
-    knL: rig.knees[0], knR: rig.knees[1], anL: rig.ankles[0], anR: rig.ankles[1], kcL: rig.kneecaps[0], kcR: rig.kneecaps[1],
-    coverL: rig.covers[0], coverR: rig.covers[1],
+/** Loads suit.glb under the rig's parent and sets rig.sync; fingers take the fist pose from the motion bake. */
+export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, number[]> }>) {
+  const [gltf, { fist }] = await Promise.all([new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/suit.glb`), fistP]);
+  const model = gltf.scene;
+  model.position.y = -SHIFT;
+  const bone: Record<string, THREE.Object3D> = {};
+  model.traverse((o) => {
+    if (o.name) bone[o.name] = o;
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false; // the bounds are the rest pose
+  });
+  const order: THREE.Object3D[] = [];
+  bone.hips.traverse((o) => order.push(o));
+  const rest = new Map(order.map((o) => [o, o.position.clone()]));
+  const restW = (n: string) => { let p = v3(0, 0, 0), o: THREE.Object3D | null = bone[n]; while (o && o !== model) { p.add(rest.get(o) ?? o.position); o = o.parent; } return p; };
+  const DOWN = v3(0, -1, 0), unbend = (a: string, b: string) => new THREE.Quaternion().setFromUnitVectors(restW(b).sub(restW(a)).normalize(), DOWN);
+  // Model bone -> sim bone and the rotation that straightens its rest limb onto -Y (all model bones rest unrotated).
+  const drive = new Map<THREE.Object3D, { s: THREE.Object3D; u: THREE.Quaternion }>();
+  const I = new THREE.Quaternion();
+  for (const [n, s] of [['hips', rig.root], ['spine', rig.waist], ['chest', rig.chest], ['head', rig.head]] as const) drive.set(bone[n], { s, u: I });
+  ['l', 'r'].forEach((x, i) => {
+    const ua = unbend('upper_arm_' + x, 'forearm_' + x), fa = unbend('forearm_' + x, 'hand_' + x);
+    const th = unbend('thigh_' + x, 'shin_' + x), sh = unbend('shin_' + x, 'foot_' + x);
+    for (const [n, s, u] of [['upper_arm', rig.pivots[i], ua], ['forearm', rig.elbows[i], fa], ['hand', rig.hands[i], fa], ['forearm_cover', rig.covers[i], fa],
+      ['thigh', rig.hips[i], th], ['kneecap', rig.kneecaps[i], th], ['shin', rig.knees[i], sh], ['foot', rig.ankles[i], sh]] as const) drive.set(bone[n + '_' + x], { s, u });
+    for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) for (const k of [1, 2, 3]) {
+      const n = `${f}_${k}_${x}`, q = new THREE.Quaternion().fromArray(fist[n]), rv = rotvec(q), a = rv.length();
+      rig.fingers.push({ bone: bone[n], axis: a > 1e-6 ? rv.divideScalar(a) : v3(1, 0, 0), fist: a, side: i === 0 ? 1 : -1, name: n,
+        pos: restW(n).sub(restW('hand_' + x)).applyQuaternion(fa) });
+    }
+  });
+  const helpers = new Set(['pauldron', 'arm_half', 'elbow_half', 'lip_up', 'slide_fore', 'hip_half', 'knee_half', 'toe'].flatMap((n) => [bone[n + '_l'], bone[n + '_r']]));
+  const twistAx = (x: string) => restW('hand_' + x).sub(restW('forearm_' + x)).normalize();
+  const twAx = { l: twistAx('l'), r: twistAx('r') };
+  const simQ = new Map<THREE.Object3D, THREE.Quaternion>(); // sim bone rotation in the suit frame
+  const sq = (s: THREE.Object3D): THREE.Quaternion => {
+    let q = simQ.get(s);
+    if (!q) { q = s.parent === rig.root.parent ? s.quaternion.clone() : sq(s.parent!).clone().multiply(s.quaternion); simQ.set(s, q); }
+    return q;
   };
-  for (const f of header.rig as { name: string; parent: string; pos: number[]; axis: number[]; fist: number }[]) {
-    const b = new THREE.Object3D();
-    b.position.fromArray(f.pos);
-    bones[f.parent].add(b);
-    bones[f.name] = b;
-    rig.fingers.push({ bone: b, axis: new THREE.Vector3().fromArray(f.axis), fist: f.fist, side: f.name.endsWith('L') ? 1 : -1, name: f.name });
-  }
-  for (const g of header.groups as { bone: string; mat: 'silver' | 'dark'; v: number; i: number; big: boolean; min: number[]; max: number[]; offset: number }[]) {
-    const q = new Int16Array(buf, base + g.offset, g.v * 3);
-    const pos = new Float32Array(g.v * 3);
-    for (let i = 0; i < pos.length; i++) { const k = i % 3; pos[i] = g.min[k] + ((q[i] + 32767) / 65534) * (g.max[k] - g.min[k]); }
-    const ib = base + g.offset + Math.ceil((g.v * 6) / 4) * 4;
-    const idx = g.big ? new Uint32Array(buf, ib, g.i) : new Uint16Array(buf, ib, g.i);
-    let geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    const bone = bones[g.bone];
-    if (g.bone.startsWith('cover')) geo.translate(-bone.position.x, -bone.position.y, -bone.position.z); // hinge-local
-    geo = toCreasedNormals(geo, (40 * Math.PI) / 180); // smooth curves, sharp panel edges
-    bone.add(new THREE.Mesh(geo, mats[g.mat]));
-  }
+  const gq = new Map<THREE.Object3D, THREE.Quaternion>([[model, I]]);
+  const tmpQ = new THREE.Quaternion(), fw = v3(0, 0, 0), wp = v3(0, 0, 0);
+  rig.sync = (floorY?: number) => {
+    simQ.clear();
+    for (const o of order) {
+      if (helpers.has(o)) continue;
+      const pq = gq.get(o.parent!)!, d = drive.get(o), nm = o.name, x = nm.slice(-1) as 'l' | 'r';
+      if (d) o.quaternion.copy(pq).invert().multiply(sq(d.s)).multiply(d.u);
+      else if (nm === 'neck') o.quaternion.copy(half(pq.clone().invert().multiply(sq(rig.head))));
+      else if (nm.startsWith('forearm_twist')) { // the twist bone takes the hand's twist about the forearm, the hand the rest
+        const hd = drive.get(bone['hand_' + x])!;
+        o.quaternion.copy(twistOf(pq.clone().invert().multiply(sq(hd.s)).multiply(hd.u), twAx[x]));
+      } else if (nm.startsWith('shoulder_')) o.quaternion.identity(); // the sim has no clavicle: the upper arm takes it all
+      if (o === bone.hips) o.position.copy(rest.get(o)!).sub(v3(0, SHIFT, 0)).applyQuaternion(rig.root.quaternion).add(rig.root.position).add(v3(0, SHIFT, 0));
+      gq.set(o, pq.clone().multiply(o.quaternion));
+    }
+    for (const [i, x] of (['l', 'r'] as const).entries()) {
+      const side = i === 0 ? 1 : -1, b = (n: string) => bone[`${n}_${x}`];
+      const T = b('upper_arm').quaternion, F = b('forearm').quaternion, h = armHelpers(side, T, F);
+      b('pauldron').quaternion.copy(h.pq); b('pauldron').position.copy(rest.get(b('pauldron'))!).add(h.pp);
+      b('arm_half').quaternion.copy(half(T));
+      b('elbow_half').quaternion.copy(half(F));
+      b('lip_up').position.copy(rest.get(b('lip_up'))!).add(h.lip);
+      b('slide_fore').position.copy(rest.get(b('slide_fore'))!).add(h.sld);
+      b('hip_half').quaternion.copy(half(b('thigh').quaternion));
+      b('knee_half').quaternion.copy(half(b('shin').quaternion));
+      b('toe').quaternion.identity();
+    }
+    if (floorY === undefined) return;
+    // Toe (suit/rig5.py toe_track): the front of the foot stays flat on the ground while the heel lifts.
+    model.parent!.updateMatrixWorld(true);
+    for (const x of ['l', 'r']) {
+      const toe = bone['toe_' + x];
+      fw.set(0, 0, 1).applyQuaternion(bone['foot_' + x].getWorldQuaternion(tmpQ));
+      toe.getWorldPosition(wp);
+      const up = Math.atan2(-fw.y, Math.hypot(fw.x, fw.z)), near = cl((0.022 + 0.045 - (wp.y - floorY)) / 0.035, 0, 1);
+      toe.quaternion.setFromAxisAngle(v3(1, 0, 0), -cl(up, 0, 0.733) * near);
+    }
+  };
+  rig.root.parent!.add(model);
 }

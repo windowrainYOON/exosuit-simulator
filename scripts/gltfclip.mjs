@@ -17,7 +17,7 @@ export function load(path) {
   };
   const parent = [];
   g.nodes.forEach((n, i) => (n.children || []).forEach((c) => (parent[c] = i)));
-  const clips = Object.fromEntries(g.animations.map((a) => [a.name, a.channels.map((c) => {
+  const clips = Object.fromEntries((g.animations || []).map((a) => [a.name, a.channels.map((c) => {
     const s = a.samplers[c.sampler];
     return { node: c.target.node, path: c.target.path, t: acc(s.input), v: acc(s.output) };
   })]));
