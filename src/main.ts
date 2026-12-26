@@ -4,6 +4,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { addClip, emptyPose, finish, loadAnims, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
+import { FEEL, ThrustFeel } from './feel';
+import { ThrustAudio } from './thrustAudio';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
@@ -308,6 +310,7 @@ scene.add(dbgGroup);
 // --- State & tools ---
 const suit = new Suit();
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches; // no extra camera moves when the system asks for calm
+const thrustFeel = new ThrustFeel(); // weight of thrust (camera, flames, body, sound, rumble): FEEL in feel.ts
 let brakeCam = 0; // camera share of the airbrake, eased
 const airbrake = new Airbrake(); // back flaps: visual only, driven by the real slowdown and the brake input
 
@@ -758,6 +761,7 @@ function resetAll() {
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
   camYaw = 0;
+  thrustFeel.reset();
   fx.trails.clear();
 }
 resetAll();
@@ -814,32 +818,8 @@ addEventListener('resize', () => {
 });
 
 // --- Audio: synthesized thrust (noise + low saw), started on first gesture ---
-let audio: { ctx: AudioContext; gain: GainNode; filter: BiquadFilterNode; osc: OscillatorNode } | null = null;
-function startAudio() {
-  if (audio) return;
-  const ctx = new AudioContext();
-  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  const noise = ctx.createBufferSource();
-  noise.buffer = buf;
-  noise.loop = true;
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass';
-  filter.Q.value = 0.7;
-  const osc = ctx.createOscillator();
-  osc.type = 'sawtooth';
-  const oscGain = ctx.createGain();
-  oscGain.gain.value = 0.15;
-  const gain = ctx.createGain();
-  gain.gain.value = 0;
-  noise.connect(filter).connect(gain);
-  osc.connect(oscGain).connect(gain);
-  gain.connect(ctx.destination);
-  noise.start();
-  osc.start();
-  audio = { ctx, gain, filter, osc };
-}
+let audio: ThrustAudio | null = null; // thrustAudio.ts
+function startAudio() { audio ??= new ThrustAudio(new AudioContext()); }
 const firstGesture = () => {
   startAudio();
   if (mobile) {
@@ -851,13 +831,17 @@ addEventListener('pointerdown', firstGesture, { once: true });
 addEventListener('keydown', firstGesture, { once: true });
 
 let lastRumble = 0;
+/** A boost, launch or climb begins: flash at the nozzles, the body leans into it, a thump and a short pulse. */
+function thrustOnset(k: number) {
+  for (const n of nozzles) if (n.length > 0.06) n.kick(k);
+  leanV += FEEL.lean * k;
+  audio?.thump(k);
+  if (!suit.launched) navigator.vibrate?.(Math.round(15 + 25 * k)); // a launch has its own
+  gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 130, strongMagnitude: Math.min(0.35 + 0.6 * k, 1), weakMagnitude: 0.3 });
+  lastRumble = performance.now() + 40; // the steady rumble waits for the pulse
+}
 function feel(now: number, ratio: number, speed: number) {
-  if (audio) {
-    const t = audio.ctx.currentTime;
-    audio.gain.gain.setTargetAtTime(paused ? 0 : 0.05 + 0.25 * Math.min(ratio / 2, 1), t, 0.05);
-    audio.filter.frequency.setTargetAtTime(300 + 1500 * Math.min(ratio / 2, 1) + speed * 10, t, 0.05);
-    audio.osc.frequency.setTargetAtTime(40 + 30 * ratio, t, 0.05);
-  }
+  audio?.update(ratio, speed, paused);
   const act = gamepad()?.vibrationActuator;
   if (suit.braked) {
     act?.playEffect('dual-rumble', { duration: 150, strongMagnitude: 0.8, weakMagnitude: 0.4 });
@@ -1182,6 +1166,8 @@ function frame(now: number) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y; // vy0: the fall speed before a touchdown
       suit.step(inp);
       airbrake.step(DT, suit);
+      const push = thrustFeel.step(DT, suit);
+      if (push) thrustOnset(push);
       if (suit.launched) obLaunched = true;
       if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) startShot('Jump_Land');
@@ -1444,7 +1430,7 @@ function frame(now: number) {
       handCurl[i] = h.curl;
     }
     const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist fires no palm plume
-    a.f.set(fistNow ? 0 : 0.05 + Math.min(jb.length(), 2) * 0.6);
+    a.f.set(fistNow ? 0 : (0.05 + Math.min(jb.length(), 2) * 0.6) * thrustFeel.plume);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
@@ -1485,7 +1471,7 @@ function frame(now: number) {
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : 0.3 + Math.min(ratio, 4) * 0.4); // no feet flame while walking
+    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1) * (1 - animW);
@@ -1553,7 +1539,11 @@ function frame(now: number) {
   const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : suit.water ? WATER_FLOOR : 0;
   for (const nz of nozzles) { nz.wind.copy(suit.vel).negate(); nz.floorY = floorN; }
   // Thrust buzz: the airframe shivers a little with the feet thrust (not on the ground).
-  if (!suit.onGround && suit.mode !== 'fall') suitObj.position.add(tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.006 * Math.min(ratio, 3)));
+  // At an onset it also sinks against the push for a moment.
+  if (!suit.onGround && suit.mode !== 'fall') {
+    if (FEEL.on) suitObj.position.add(thrustFeel.vib(tmp, ratio, 3).multiplyScalar(FEEL.bodyVib * (mobile ? FEEL.phone : 1))).addScaledVector(suit.up(), -thrustFeel.dip);
+    else suitObj.position.add(tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.006 * Math.min(ratio, 3)));
+  }
   // Head look (body frame, on a spring): toward the newest aim, else ahead along the path in cruise, else into the turn.
   const aimH = aims[aims.length - 1], hd = new THREE.Vector3();
   if (aimH) hd.copy(aimH.at).sub(suit.pos).applyQuaternion(inv);
@@ -1665,6 +1655,15 @@ function frame(now: number) {
   }
   if (Math.max(climbS, vcS) > 0.01) lookP.lerp(suit.pos, Math.max(climbS, vcS)); // wingman: look straight at the suit
   camera.lookAt(lookP);
+  // Weight of thrust: the camera lags the suit's acceleration. It moves along its own axes after the look-at, so the view
+  // direction (and with it the aim) does not change. Off for calm motion and wherever another camera frames the shot.
+  const feelGate = calmMotion || settling || fpv || suit.mode === 'ground' ? 0 : (1 - atkS) * (1 - snipeS) * (1 - Math.max(climbS, vcS)) * (stance > 0 ? 0 : 1);
+  if (!paused) thrustFeel.camera(real * ts, camera.quaternion, camOff.length(), feelGate, brakeCam);
+  if (feelGate > 0 || Math.abs(thrustFeel.back) > 1e-3) {
+    const e = tmp.set(thrustFeel.side, thrustFeel.up, thrustFeel.back).add(thrustFeel.vib(tmp2, ratio).multiplyScalar(suit.onGround ? 0 : feelGate * FEEL.camVib * (mobile ? FEEL.phone : 1))).applyQuaternion(camera.quaternion);
+    e.y = Math.max(e.y, Math.min(0, floorN + 0.35 - camera.position.y)); // never sinks into the floor
+    camera.position.add(e);
+  }
   if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction: body cam behind and above the aiming shoulder,
     // a little outside it, so the aiming arm and the open bay on its outer side sit low at the side of the frame.
     const d = camera.getWorldDirection(new THREE.Vector3()), at = attitude();
@@ -1683,7 +1682,7 @@ function frame(now: number) {
   if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
   else if (lookId === -1 && !snipe && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
-  camera.fov = fovView;
+  camera.fov = fovView + thrustFeel.fov * feelGate * (1 - man); // the kick of an onset; hard g narrows the view instead
   // Hover: the suit sits at the left third of the screen (view window shifted by 1/6 of the width).
   if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 : 0) - sideS) * Math.min(1, real * 3);
   if (sideS > 0.001) camera.setViewOffset(innerWidth, innerHeight, (innerWidth / 6) * sideS, 0, innerWidth, innerHeight); else camera.clearViewOffset();

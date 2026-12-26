@@ -146,6 +146,9 @@ export class Nozzle implements Fx {
   /** Flame length in metres; 0 = off. */
   set(length: number) { this.want = Math.max(0, length); }
 
+  /** Flash at the throat, as at ignition (0..1). */
+  kick(k = 1) { this.flash = Math.max(this.flash, Math.min(k, 1)); }
+
   update(dt: number, camera: THREE.Camera) {
     const { u, r } = this, h = step(dt), lit = this.length > 0.06;
     this.time = (this.time + h) % 1000;
