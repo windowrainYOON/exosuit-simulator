@@ -6,7 +6,8 @@ import { addClip, emptyPose, finish, loadAnims, type Anims } from './anims';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
-import { armThrottle, Suit } from './physics';
+import { armThrottle, Suit, WATER_FLOOR } from './physics';
+import { Effects, Nozzle, vapourStrength } from '../effect';
 import './style.css';
 
 const mobile = matchMedia('(pointer: coarse)').matches;
@@ -29,6 +30,8 @@ scene.add(sun);
 // Studio reflections for the suit's metal (Lambert world materials ignore it).
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.add(camera); // camera children (speed streaks) render
+// Effect pack (effect/): thrust nozzles, beams, vapour trails, landing dust, explosions; fx.update runs just before render.
+const fx = new Effects(scene, { quality: mobile ? 'low' : 'high', seed: 1 });
 
 // World: 4 km ground, grid, instanced box buildings (collide: roofs are floors, walls scrape or crash).
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x5d6b55 }));
@@ -148,28 +151,13 @@ suitObj.add(rig.root);
 const animsP = loadAnims();
 loadSuit(rig, animsP);
 const head = rig.head;
-// Thrust: additive outer plume + hot core (scale.y = length) and a nozzle glow sprite that does not stretch.
-const plumeTex = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const x = c.getContext('2d')!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(120,220,255,0.6)'); g.addColorStop(1, 'rgba(60,160,255,0)');
-  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-})();
-const add = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
-const outerMat = new THREE.MeshBasicMaterial({ color: 0x3aa8ff, opacity: 0.45, ...add });
-const coreMat = new THREE.MeshBasicMaterial({ color: 0xe8fbff, opacity: 0.9, ...add });
-const flames: { f: THREE.Group; glow: THREE.Sprite }[] = [];
+// Thrust: one nozzle (effect pack) per hand and foot; the flame leaves the bone's -Y from y below it. set(length m).
+const nozzles: Nozzle[] = [];
 const flame = (parent: THREE.Object3D, y: number, r: number) => {
-  const f = new THREE.Group();
-  f.position.y = y;
-  f.add(new THREE.Mesh(new THREE.ConeGeometry(r, 1, 10, 1, true).rotateX(Math.PI).translate(0, -0.5, 0), outerMat));
-  f.add(new THREE.Mesh(new THREE.ConeGeometry(r * 0.45, 0.55, 8, 1, true).rotateX(Math.PI).translate(0, -0.275, 0), coreMat));
-  const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: plumeTex, color: 0x9fe8ff, ...add }));
-  g.position.y = y - 0.02;
-  parent.add(f, g);
-  flames.push({ f, glow: g });
-  return f; // wide at the nozzle, extends along -Y; scale.y = length
+  const n = fx.nozzle(parent, { radius: r });
+  n.group.position.y = y;
+  nozzles.push(n);
+  return n;
 };
 // Jointed limbs: shoulder -> elbow -> hand, hip -> knee -> foot. Poses are springs, so a released
 // stick lets the arm swing back and settle instead of snapping; the forearm trails the upper arm.
@@ -246,11 +234,6 @@ function spring(p: number, v: number, target: number, w: number, dt: number): [n
 }
 scene.add(suitObj);
 
-// Feet trail.
-const TRAIL = 300;
-const trailPos = new Float32Array(TRAIL * 3);
-const trailGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
-scene.add(new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })));
 
 // Debug vectors (V): exhaust J orange, reaction F blue, feet red, velocity green.
 const arrow = (c: number) => new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 1, c);
@@ -382,10 +365,9 @@ scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vert
 const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
 // Puffs that fly, fall and fade into the sky color: spray / dust (world-size) and explosion debris (pixel-size).
 type Puff = { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number; c: THREE.Color };
-const spray: Puff[] = [], debris: Puff[] = [];
-const sprayGeo = pool(3000, true), debrisGeo = pool(1000, true);
+const spray: Puff[] = [];
+const sprayGeo = pool(3000, true);
 scene.add(points(sprayGeo, new THREE.PointsMaterial({ size: 1.7, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
-scene.add(points(debrisGeo, new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, vertexColors: true, fog: false })));
 const WHITE = new THREE.Color(0xffffff), DUST = new THREE.Color(0xcfc6b4), FIRE = new THREE.Color(0xffa040);
 function stepPuffs(list: Puff[], geo: THREE.BufferGeometry, dt: number) {
   for (let j = list.length - 1; j >= 0; j--) {
@@ -440,14 +422,12 @@ function updateSpray(dt: number) {
     }
   }
   stepPuffs(spray, sprayGeo, dt);
-  stepPuffs(debris, debrisGeo, dt);
 }
-/** Rocket hit: a big flash, burning debris flung out, a smoke cloud. */
+/** Rocket hit: the effect pack's explosion, plus a fog-free flash that still reads far away (sniper hits out to 5 km). */
 function explode(at: THREE.Vector3) {
   const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, fog: false }));
-  f.position.copy(at); scene.add(f); flashes.push({ m: f, age: 0, s: Math.max(3, at.distanceTo(camera.position) / 250) }); // still reads far away
-  for (let q = 0; q < 120; q++) debris.push({ p: at.clone(), v: new THREE.Vector3().randomDirection().multiplyScalar(20 + 60 * Math.random()), age: 0, life: 0.8 + Math.random(), c: FIRE });
-  for (let q = 0; q < 40; q++) smoke.push({ p: at.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(8 * Math.random())), age: 0 });
+  f.position.copy(at); scene.add(f); flashes.push({ m: f, age: 0, s: Math.max(3, at.distanceTo(camera.position) / 250) });
+  fx.explode(at, { size: 8, floorY: 0 });
 }
 // Onboarding (first visit, or ?onboarding): one short mission at a time, checked every frame; Skip ends it for good.
 const obRef = new THREE.Vector3();
@@ -514,12 +494,11 @@ const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
 const CHEST_AIM = 0.3, CHEST_T = CHEST_AIM + 0.8, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
 const held: Record<number, boolean> = { 1: false, [-1]: false };
 let chestT = 0, chestFired = false, chestPose = 0, chestAt: THREE.Vector3 | null = null;
-// Gathering light: sparks drawn in toward a charging palm or the chest reactor.
-const sparks: { o: THREE.Vector3; c: THREE.Object3D }[] = [], sparkGeo = pool(600);
-scene.add(points(sparkGeo, new THREE.PointsMaterial({ color: 0xbffaff, size: 3, sizeAttenuation: false })));
-const chestGlow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xbffaff }));
-chestGlow.visible = false;
-scene.add(chestGlow);
+// Beams (effect pack): one per hand (0 = left) and one for the chest reactor; each charges, fires, fades.
+const palmBeams = [fx.beam({ radius: 0.035 }), fx.beam({ radius: 0.035 })], chestBeam = fx.beam({ radius: 0.075 });
+const palmTo = [new THREE.Vector3(), new THREE.Vector3()], chestTo = new THREE.Vector3();
+const palmPos = (k: number) => rig.hands[k].localToWorld(new THREE.Vector3(0, -0.09, 0)); // palm centre
+const chestPos = () => CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
 function fireChest() {
   const from = CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
   const dir = chestAt ? chestAt.clone().sub(from).normalize() : camera.getWorldDirection(new THREE.Vector3());
@@ -529,10 +508,8 @@ function fireChest() {
     const t = e.clone().sub(from).dot(dir);
     if (t > 0 && t < len && e.clone().sub(from).addScaledVector(dir, -t).length() < CHEST_R) kill(i);
   });
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, len, 10, 1, true).translate(0, len / 2, 0).rotateX(Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xbffaff, transparent: true, side: THREE.DoubleSide }));
-  m.position.copy(from); m.lookAt(from.clone().add(dir));
-  scene.add(m); beams.push({ l: m, age: 0, life: 0.45 });
+  chestTo.copy(from).addScaledVector(dir, len);
+  chestBeam.aim(from, chestTo); chestBeam.fire(0.45);
   suit.vel.addScaledVector(dir, -CHEST_RECOIL);
   leanV -= 6; // chest kicked back, the brace pushes it forward again
   landShake = Math.max(landShake, 0.3);
@@ -546,7 +523,6 @@ const RECOIL = 2, STANCE_T = 2.5;
 let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 0; // runS: 0 walk .. 1 run
 const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
 const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
-const charges = [0, 1].map(() => { const g = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7ff3ff })); g.visible = false; scene.add(g); return g; });
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number) {
   kills++;
@@ -570,8 +546,8 @@ function fire(side: 1 | -1) {
 /** Hand repulsor shot from that hand to `to`: short cyan beam, recoil, torso jolt, braced stance; kills hostile i. */
 function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
   const from = shoulder(side).addScaledVector(to.clone().sub(shoulder(side)).normalize(), 0.65);
-  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true }));
-  scene.add(l); beams.push({ l, age: 0 });
+  const k = side === 1 ? 0 : 1;
+  palmTo[k].copy(to); palmBeams[k].aim(palmPos(k), to, true); palmBeams[k].fire(0.25);
   suit.vel.addScaledVector(to.clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
   atkAt.copy(to);
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Palm_Fire' + armSfx(side), wpnPre() + 'Palm_Lower' + armSfx(side)], t: 0, at: to.clone() };
@@ -663,14 +639,11 @@ function updateMissiles(dt: number) {
     }
     if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1);
   }
-  // Palm glow while charging: grows over the last CHARGE_T s before the shot.
-  charges.forEach((g, k) => {
+  // Palm charge: grows over the last CHARGE_T s before the shot; a firing beam keeps leaving the palm.
+  palmBeams.forEach((b, k) => {
     const a = aims.filter((x) => x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
-    g.visible = !!a && alive(a.i);
-    if (!a || !g.visible) return;
-    const sh = shoulder(a.side);
-    g.position.copy(sh).addScaledVector(a.at.clone().sub(sh).normalize(), 0.62);
-    g.scale.setScalar(0.02 + 0.09 * THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1));
+    if (a && alive(a.i)) { palmTo[k].copy(a.at); b.charge(THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1)); } else b.charge(0);
+    if (b.state !== 'idle') b.aim(palmPos(k), palmTo[k], true);
   });
   for (let j = beams.length - 1; j >= 0; j--) {
     const b = beams[j], life = b.life ?? 0.15; b.age += dt;
@@ -687,22 +660,10 @@ function updateMissiles(dt: number) {
     chestT += dt;
   } else chestT = 0, chestFired = false; // hover / ground only
   if (chestT >= CHEST_T && !chestFired) { chestFired = true; fireChest(); }
-  chestGlow.visible = chestT > 0 && !chestFired;
-  chestGlow.position.copy(CHEST).applyQuaternion(suit.q).add(suit.pos);
-  chestGlow.visible &&= chestT > CHEST_AIM;
-  chestGlow.scale.setScalar(0.03 + 0.17 * THREE.MathUtils.clamp((chestT - CHEST_AIM) / (CHEST_T - CHEST_AIM), 0, 1));
-  // Sparks spawn on a shell around each charging glow and are drawn in to it.
-  for (const [g, r, rate] of [[charges[0], 0.5, 50], [charges[1], 0.5, 50], [chestGlow, 1.2, 140]] as const) {
-    if (!g.visible) continue;
-    for (let q = Math.random() < (rate * dt) % 1 ? 1 : 0, n = Math.floor(rate * dt) + q; n > 0; n--)
-      sparks.push({ o: new THREE.Vector3().randomDirection().multiplyScalar(r), c: g });
-  }
-  for (let j = sparks.length - 1; j >= 0; j--) {
-    const sp = sparks[j];
-    sp.o.multiplyScalar(Math.max(0, 1 - dt * 5));
-    if (!sp.c.visible || sp.o.lengthSq() < 0.003) sparks.splice(j, 1);
-  }
-  fill(sparkGeo, sparks.map((sp) => sp.c.position.clone().add(sp.o)));
+  // Chest charge over the last CHEST_T - CHEST_AIM s (toward the lock, else straight ahead); the beam follows the chest.
+  chestBeam.charge(chestT > CHEST_AIM && !chestFired ? (chestT - CHEST_AIM) / (CHEST_T - CHEST_AIM) : 0);
+  if (chestBeam.state === 'charge') chestTo.copy(chestAt ?? chestPos().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 50));
+  if (chestBeam.state !== 'idle') chestBeam.aim(chestPos(), chestTo);
   chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
   for (let j = flashes.length - 1; j >= 0; j--) {
     const f = flashes[j]; f.age += dt;
@@ -732,7 +693,7 @@ function resetAll() {
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
   camYaw = 0;
-  for (let i = 0; i < TRAIL; i++) trailPos.set([0, 10 - cfg.comHeight, 0], i * 3);
+  fx.trails.clear();
 }
 resetAll();
 
@@ -1109,7 +1070,7 @@ function frame(now: number) {
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
     suit.water = waterAt(suit.pos.x, suit.pos.z);
     for (let n = 0; acc >= DT && n < 8; n++) {
-      const wasVClimb = suit.vClimb, wasMode = suit.mode;
+      const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y; // vy0: the fall speed before a touchdown
       suit.step(inp);
       if (suit.launched) obLaunched = true;
       if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
@@ -1125,6 +1086,7 @@ function frame(now: number) {
       else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) startShot('Relight');
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
+      if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel });
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3, startShot('Land_Hard');
       if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
       if (suit.softLanded) softDip = 0.45, startShot('Land_Soft');
@@ -1370,8 +1332,8 @@ function frame(now: number) {
       rig.hands[i].quaternion.slerp(qE.multiply(R), Math.min(1, real * 20));
       handCurl[i] = h.curl;
     }
-    a.f.scale.set(1, 0.05 + Math.min(jb.length(), 2) * 0.6, 1);
-    a.f.visible = !anims || !(handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist fires no palm plume
+    const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist fires no palm plume
+    a.f.set(fistNow ? 0 : 0.05 + Math.min(jb.length(), 2) * 0.6);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
@@ -1412,7 +1374,7 @@ function frame(now: number) {
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.scale.set(1, suit.mode === 'ground' || suit.mode === 'fall' ? 0.01 : 0.3 + Math.min(ratio, 4) * 0.4, 1); // no feet flame while walking
+    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : 0.3 + Math.min(ratio, 4) * 0.4); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1) * (1 - animW);
@@ -1453,7 +1415,7 @@ function frame(now: number) {
   }
   // Cruise: both feet turn (about the shin) so their soles, and the two plumes, face the same way (the mean of the shins).
   footPar += ((suit.mode === 'cruise' ? 1 : 0) - footPar) * Math.min(1, real * 6);
-  for (const l of legs) l.f.quaternion.identity();
+  for (const l of legs) l.f.group.quaternion.identity();
   if (footPar > 0.01) {
     suitObj.updateMatrixWorld(true);
     const kq = legs.map((l) => l.knee.getWorldQuaternion(new THREE.Quaternion()));
@@ -1461,7 +1423,7 @@ function frame(now: number) {
     legs.forEach((l, li) => {
       const loc = kq[li].clone().invert().multiply(new THREE.Quaternion().setFromUnitVectors(dw[li], avg)).multiply(kq[li]); // in the knee frame
       const c = new THREE.Quaternion().slerp(loc, footPar);
-      l.f.quaternion.copy(c);
+      l.f.group.quaternion.copy(c);
       rig.ankles[li].quaternion.premultiply(c);
     });
   }
@@ -1476,14 +1438,9 @@ function frame(now: number) {
   }
   for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
 
-  // Thrust flicker; the nozzle glow grows with the plume length.
-  for (const { f, glow: gl } of flames) {
-    const L = f.scale.y, k = 0.85 + 0.3 * Math.random();
-    f.scale.set(k, L * (0.88 + 0.24 * Math.random()), k);
-    gl.visible = f.visible && L > 0.06;
-    gl.scale.setScalar(0.1 + 0.16 * Math.min(L, 1.5));
-    (gl.material as THREE.SpriteMaterial).opacity = Math.min(1, 0.4 + L);
-  }
+  // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
+  const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : suit.water ? WATER_FLOOR : 0;
+  for (const nz of nozzles) { nz.wind.copy(suit.vel).negate(); nz.floorY = floorN; }
   // Thrust buzz: the airframe shivers a little with the feet thrust (not on the ground).
   if (!suit.onGround && suit.mode !== 'fall') suitObj.position.add(tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.006 * Math.min(ratio, 3)));
   // Head look (body frame, on a spring): toward the newest aim, else ahead along the path in cruise, else into the turn.
@@ -1497,11 +1454,10 @@ function frame(now: number) {
   rig.sync(suit.onGround || suit.mode === 'ground' ? suit.pos.y - cfg.comHeight * suit.up().y : undefined); // the model's skeleton follows the rig
 
   // Trail from the feet.
-  trailPos.copyWithin(3, 0, (TRAIL - 1) * 3);
-  const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos);
-  trailPos.set([feet.x, feet.y, feet.z], 0);
-  trailGeo.attributes.position.needsUpdate = true;
-  trailGeo.computeBoundingSphere();
+  const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos).clone();
+  // Vapour trails off both hands and feet, in cruise only (strength by speed and load).
+  const vap = suit.mode === 'cruise' ? vapourStrength(speed, Math.abs(suit.pullG)) : 0;
+  [...rig.hands, ...rig.ankles].forEach((b, k) => fx.trails.set(k, b.getWorldPosition(tmp), vap));
 
   // Chase camera: spring-damper on the offset from the suit, so speed adds no lag distance.
   // Hover: the body turns first, the camera swings after it (trails the body's facing). Cruise follows velocity.
@@ -1648,6 +1604,7 @@ function frame(now: number) {
     pa.needsUpdate = true;
   }
   speedFx.style.opacity = String(0.6 * sp);
+  fx.update(paused ? 0 : real * (slow ? 0.25 : 1) * (snipe ? 0.25 : 1), camera);
   renderer.render(scene, camera);
 
   frames++;

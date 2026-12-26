@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>이펙트 미리보기</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b1018;font:15px system-ui,sans-serif}
+  canvas{position:fixed;inset:0;touch-action:none}
+  nav{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom));justify-content:center}
+  button{min-height:44px;padding:0 14px;border:1px solid #ffffff40;border-radius:10px;background:#101722d9;color:#fff;font:inherit}
+  output{position:fixed;left:12px;top:max(12px,env(safe-area-inset-top));padding:4px 8px;border-radius:6px;background:#101722b0;color:#fff}
+</style>
+<output id="stat"></output><nav id="bar"></nav>
+<script type="module" src="./demo.ts"></script>
+</html>
