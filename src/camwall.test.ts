@@ -1,12 +1,15 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
 
 const box = (x0: number, x1: number, z0: number, z1: number, y1 = 50): Solid => ({ x0, x1, z0, z1, y0: -1, y1, rings: null });
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const near = (w: CameraWalls, p: THREE.Vector3) => w.dist(p.x, p.y, p.z);
 
+const SEE = CAM_WALL.through;
 describe('camera walls', () => {
+  beforeEach(() => { CAM_WALL.through = 0; }); // (its own test below)
+  afterAll(() => { CAM_WALL.through = SEE; });
   it('measures distance to boxes, outlines, roofs and the floor', () => {
     const w = new CameraWalls(); w.solids.push(box(0, 10, 0, 10, 20));
     const ring: Solid = { ...box(0, 10, 0, 10, 20), rings: [Float32Array.of(0, 0, 10, 0, 10, 10, 0, 10)] }, v = new CameraWalls(); v.solids.push(ring);
@@ -52,6 +55,18 @@ describe('camera walls', () => {
       }
     }
     expect(n).toBeGreaterThan(1500); expect(bad).toBe(0);
+  });
+  it('looks through a wall square behind the suit, not through a slanting one or into another', () => {
+    CAM_WALL.through = SEE;
+    const w = new CameraWalls(), go = (off: THREE.Vector3, n = 120) => { let c = off; for (let i = 0; i < n; i++) { c = V(0, 10, 0).add(off); w.update(1 / 60, V(0, 10, 0), c); } return c; };
+    w.solids.push(box(-50, 50, -60, -0.7));
+    expect(go(V(0, 0.2, -2)).z).toBeCloseTo(-SEE, 1);
+    w.reset(); expect(go(V(1.6, 0.2, -1.2)).z).toBeGreaterThan(-0.7); // 53 degrees off
+    w.reset(); w.solids.push(box(-3, 3, -1.1, -0.3, 12)); expect(go(V(0, 0.2, -2)).z).toBeGreaterThan(-0.3); // another wall in between
+    // backing up to it: no jump
+    w.solids.length = 0; w.solids.push(box(-50, 50, -60, -5)); w.reset(); let last = -2, step = 0;
+    for (let z = 4; z > -4.4; z -= 0.03) { const c = V(0, 10.2, z - 2); w.update(1 / 60, V(0, 10, z), c); step = Math.max(step, Math.abs(c.z - z - last)); last = c.z - z; }
+    expect(step).toBeLessThan(0.1); expect(last).toBeLessThan(-1.4);
   });
   it('fades the suit only when the walls bring the camera close', () => {
     const w = new CameraWalls(); w.solids.push(box(-50, 50, -60, -0.8));

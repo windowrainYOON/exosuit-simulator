@@ -16,6 +16,8 @@ export const CAM_WALL = {
   swing: 0.45, rise: 0.24, // rad: around a corner or a roof edge it swings aside this far instead of coming in
   peek: 0.12, // s the suit may be hidden while it swings
   fadeFar: 0.72, fadeNear: 0.42, // m from the body where the suit starts to fade, and is gone
+  through: 1.6, // m: with a wall right behind the suit the camera stays this far back, in the wall: walls are drawn on their
+  // outside only, so it looks through it. Only square to the view and with nothing else in the picture.
   reach: 16, // m around the suit that are looked at
 };
 
@@ -43,7 +45,7 @@ export class CameraWalls {
   pull = 0; readonly side = new THREE.Vector3(); alpha = 1;
   /** Pivot, wanted offset, target. */
   private readonly t = new THREE.Vector3(); private readonly s = new THREE.Vector3(); private readonly g = new THREE.Vector3();
-  private readonly p = new THREE.Vector3(); private readonly n = new THREE.Vector3(); private readonly best = new THREE.Vector3(); private wait = 0; private blind = 0; private way = 0;
+  private readonly p = new THREE.Vector3(); private readonly n = new THREE.Vector3(); private readonly best = new THREE.Vector3(); private wait = 0; private blind = 0; private way = 0; private thru = 0;
 
   /** Signed distance to the nearest solid or the floor; nothing closer than `far` counts. */
   dist(x: number, y: number, z: number, far = 4): number {
@@ -85,6 +87,25 @@ export class CameraWalls {
     return this.free(pivot, d.divideScalar(l), l, w) >= l;
   }
 
+  private in(s: Solid, x: number, y: number, z: number) { return y > s.y0 && y < s.y1 && x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1 && (!s.rings || planar(x, z, s.rings) < 0); }
+  /** 0..1: may the camera stand in the wall behind the suit? `got` = where the line meets it. */
+  private clear(pivot: THREE.Vector3, off: THREE.Vector3, got: number, D: number): number {
+    const e = 0.02, n = this.n.copy(pivot).addScaledVector(off, got), x = n.x, y = n.y, z = n.z;
+    const gx = this.dist(x + e, y, z) - this.dist(x - e, y, z), gy = this.dist(x, y + e, z) - this.dist(x, y - e, z), gz = this.dist(x, y, z + e) - this.dist(x, y, z - e), l = Math.hypot(gx, gy, gz);
+    if (l < 1e-6 || Math.abs(gy) > 0.3 * l) return 0;
+    const k = Math.min(1, Math.max(0, (-(gx * off.x + gy * off.y + gz * off.z) / l - 0.79) / 0.12)); if (!k) return 0;
+    // From there to the suit and to the corners of the picture beside it: nothing may be entered on the way.
+    const qx = pivot.x + off.x * D, qy = pivot.y + off.y * D, qz = pivot.z + off.z * D, h = Math.hypot(off.x, off.z) || 1, rx = off.z / h, rz = -off.x / h;
+    if (qy < this.floor + CAM_WALL.tight) return 0;
+    for (const s of this.solids) {
+      if (s.x0 > Math.max(qx, pivot.x) + 2 || s.x1 < Math.min(qx, pivot.x) - 2 || s.z0 > Math.max(qz, pivot.z) + 2 || s.z1 < Math.min(qz, pivot.z) - 2) continue;
+      for (let r = 0; r < 5; r++) {
+        const a = r ? (r & 1 ? 1.7 : -1.7) : 0, b = r ? (r > 2 ? 0.8 : -0.9) : 0; let was = this.in(s, qx, qy, qz);
+        for (let i = 1; i <= 10; i++) { const t = i / 10, now = this.in(s, qx + (pivot.x + rx * a - qx) * t, qy + (pivot.y + b - qy) * t, qz + (pivot.z + rz * a - qz) * t); if (now && !was) return 0; was = now; }
+      }
+    }
+    return k;
+  }
   /** The least turn of `off` (to the left, right or up) that sees the suit past a corner; into `best`. */
   private swing(pivot: THREE.Vector3, off: THREE.Vector3, len: number, w: number): boolean {
     const C = CAM_WALL, W = w + 0.12, n = this.n;
@@ -116,15 +137,19 @@ export class CameraWalls {
     const lost = at < 0.02; // the suit itself is in a drawn wall (its box is a little smaller): only the camera counts then
     const got = lost ? len : this.free(pivot, off, len, w); let L = got < len ? Math.max(0, got - C.gap) : len, want = 1 - L / len;
     const swung = got < len && this.dist(cam.x, cam.y, cam.z) >= C.tight && this.swing(pivot, off, len, w); // (hidden by a corner, not inside something)
+    const D = Math.min(C.through, len), may = !lost && !swung && L < D - 0.01 ? this.clear(pivot, off, got, D) : 0;
+    this.thru += (may - this.thru) * (1 - Math.exp(-dt * 9)); if (this.thru < 0.02 && !may) this.thru = 0;
+    const through = this.thru > 0 && L < D;
+    if (through) { L += (D - L) * this.thru; want = 1 - L / len; }
     if (swung) { L = len; want = 0; } else if (got >= len) this.way = 0;
     const T = this.s.copy(pivot).addScaledVector(off, L), tx = T.x, ty = T.y, tz = T.z;
     if (swung) T.copy(pivot).addScaledVector(this.best, len);
     else if (L < len && lift > 0 && L < C.liftFrom) {
-      const up = this.t.set(0, 1, 0), h = lift * C.lift * Math.min(1, ((C.liftFrom - L) / C.liftFrom) * 1.4);
+      const up = this.t.set(0, 1, 0), h = (1 - this.thru) * lift * C.lift * Math.min(1, ((C.liftFrom - L) / C.liftFrom) * 1.4);
       T.y += Math.max(0, Math.min(h, this.free(T, up, h + C.gap, w) - C.gap));
     }
-    this.push(T, C.gap);
-    if (!lost && !this.safe(pivot, T, C.tight, w)) { // a corner: back along the line until it fits
+    if (!through) this.push(T, C.gap);
+    if (!lost && !through && !this.safe(pivot, T, C.tight, w)) { // a corner: back along the line until it fits
       let l = L;
       for (let i = 0; i < 8; i++) { l *= 0.7; T.copy(pivot).addScaledVector(off, l); this.push(T, Math.min(C.gap, Math.max(at, C.tight))); if (this.safe(pivot, T, Math.min(C.tight, at), w)) break; }
       T.sub(pivot).addScaledVector(off, -L);
@@ -139,8 +164,8 @@ export class CameraWalls {
     this.t.copy(this.side); this.side.lerp(T, near ? a : b);
     if (oldPull < 1e-4 && want === 0 && T.lengthSq() < 1e-10 && this.side.lengthSq() < 1e-6) { this.pull = 0; this.side.set(0, 0, 0); return false; }
     cam.copy(pivot).addScaledVector(off, len * (1 - this.pull)).add(this.side);
-    this.blind = lost || this.safe(pivot, cam, 0, w) ? 0 : this.blind + dt;
-    if (this.blind > C.peek || this.dist(cam.x, cam.y, cam.z) < Math.min(C.tight, Math.max(at, 0.05))) { this.pull = want; this.side.copy(T); cam.copy(pivot).addScaledVector(off, L).add(T); }
+    this.blind = lost || through || this.safe(pivot, cam, 0, w) ? 0 : this.blind + dt;
+    if (this.blind > C.peek || (!through || len * (1 - this.pull) > D + 0.02) && this.dist(cam.x, cam.y, cam.z) < Math.min(C.tight, Math.max(at, 0.05))) { this.pull = want; this.side.copy(T); cam.copy(pivot).addScaledVector(off, L).add(T); }
     return true;
   }
   /** How much of the suit is drawn: it fades when the camera had to come close. a, b = the ends of the body; scale = of the distances. */
@@ -152,5 +177,5 @@ export class CameraWalls {
     if (this.alpha > 0.99) this.alpha = 1; else if (this.alpha < 0.02) this.alpha = 0;
     return this.alpha;
   }
-  reset() { this.pull = this.wait = this.blind = this.way = 0; this.side.set(0, 0, 0); this.alpha = 1; }
+  reset() { this.pull = this.wait = this.blind = this.way = this.thru = 0; this.side.set(0, 0, 0); this.alpha = 1; }
 }
