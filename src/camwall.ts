@@ -17,7 +17,7 @@ export const CAM_WALL = {
   peek: 0.12, // s the suit may be hidden while it swings
   fadeFar: 0.72, fadeNear: 0.42, // m from the body where the suit starts to fade, and is gone
   through: 1.6, // m: with a wall right behind the suit the camera stays this far back, in the wall: walls are drawn on their
-  // outside only, so it looks through it. Only square to the view and with nothing else in the picture.
+  // outside only, so it looks through it. Not along a wall, and only with nothing else in the picture.
   reach: 16, // m around the suit that are looked at
 };
 
@@ -93,7 +93,7 @@ export class CameraWalls {
     const e = 0.02, n = this.n.copy(pivot).addScaledVector(off, got), x = n.x, y = n.y, z = n.z;
     const gx = this.dist(x + e, y, z) - this.dist(x - e, y, z), gy = this.dist(x, y + e, z) - this.dist(x, y - e, z), gz = this.dist(x, y, z + e) - this.dist(x, y, z - e), l = Math.hypot(gx, gy, gz);
     if (l < 1e-6 || Math.abs(gy) > 0.3 * l) return 0;
-    const k = Math.min(1, Math.max(0, (-(gx * off.x + gy * off.y + gz * off.z) / l - 0.79) / 0.12)); if (!k) return 0;
+    const k = Math.min(1, Math.max(0, (-(gx * off.x + gy * off.y + gz * off.z) / l - 0.35) / 0.15)); if (!k) return 0;
     // From there to the suit and to the corners of the picture beside it: nothing may be entered on the way.
     const qx = pivot.x + off.x * D, qy = pivot.y + off.y * D, qz = pivot.z + off.z * D, h = Math.hypot(off.x, off.z) || 1, rx = off.z / h, rz = -off.x / h;
     if (qy < this.floor + CAM_WALL.tight) return 0;

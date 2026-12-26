@@ -56,12 +56,12 @@ describe('camera walls', () => {
     }
     expect(n).toBeGreaterThan(1500); expect(bad).toBe(0);
   });
-  it('looks through a wall square behind the suit, not through a slanting one or into another', () => {
+  it('looks through a wall behind the suit, not along one or into another', () => {
     CAM_WALL.through = SEE;
     const w = new CameraWalls(), go = (off: THREE.Vector3, n = 120) => { let c = off; for (let i = 0; i < n; i++) { c = V(0, 10, 0).add(off); w.update(1 / 60, V(0, 10, 0), c); } return c; };
     w.solids.push(box(-50, 50, -60, -0.7));
     expect(go(V(0, 0.2, -2)).z).toBeCloseTo(-SEE, 1);
-    w.reset(); expect(go(V(1.6, 0.2, -1.2)).z).toBeGreaterThan(-0.7); // 53 degrees off
+    w.reset(); expect(go(V(3, 0.2, -0.95)).z).toBeGreaterThan(-0.7); // 72 degrees off
     w.reset(); w.solids.push(box(-3, 3, -1.1, -0.3, 12)); expect(go(V(0, 0.2, -2)).z).toBeGreaterThan(-0.3); // another wall in between
     // backing up to it: no jump
     w.solids.length = 0; w.solids.push(box(-50, 50, -60, -5)); w.reset(); let last = -2, step = 0;
