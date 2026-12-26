@@ -1,10 +1,11 @@
-// Suit model: the user's own armor design (mobile model v3, modeling/README.md), one skinned mesh with a 71-bone
+// Suit model: the user's own armor design (mobile model v3, modeling/README.md), one skinned mesh with a 77-bone
 // skeleton in public/models/suit.glb (copied from modeling/suit_mobile.glb). Not a copy of any film suit.
 // The sim poses a rig of plain bones (buildRig: limbs straightened to hang along -Y, shoulders at y 0, soles at
 // -1.44 = cfg.comHeight); syncSuit() carries that pose onto the model's skeleton each frame and drives the model's
 // helper bones (shoulder plate, plate slides, half-angle creases, wrist twist, toe) by the same rules its clips use.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { FLAPS, poseFlap } from './airbrake';
 
 /** Rest-pose rig sizes (m), measured on suit.glb (ground at y 0) moved down by SHIFT. */
 export const RIG = {
@@ -50,7 +51,7 @@ export function buildRig() {
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
-  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, sync: (_floorY?: number) => {} };
+  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
 
@@ -121,6 +122,16 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
     }
   });
   const helpers = new Set(['pauldron', 'arm_half', 'elbow_half', 'lip_up', 'slide_fore', 'hip_half', 'knee_half', 'toe'].flatMap((n) => [bone[n + '_l'], bone[n + '_r']]));
+  // Back airbrake flaps: their own layer, on top of any pose.
+  const flapB = FLAPS.flatMap((f, k) => [1, -1].map((side) => ({ k, side, b: bone[f.bone + (side > 0 ? '_l' : '_r')] }))).filter((f) => f.b);
+  for (const f of flapB) helpers.add(f.b);
+  let flapsMoved = false;
+  rig.flaps = (u) => {
+    const on = u[0] > 0 || u[1] > 0 || u[2] > 0;
+    if (!on && !flapsMoved) return;
+    flapsMoved = on;
+    for (const f of flapB) poseFlap(f.b, rest.get(f.b)!, f.k, u[f.k], f.side);
+  };
   const twistAx = (x: string) => restW('hand_' + x).sub(restW('forearm_' + x)).normalize();
   const twAx = { l: twistAx('l'), r: twistAx('r') };
   const simQ = new Map<THREE.Object3D, THREE.Quaternion>(); // sim bone rotation in the suit frame

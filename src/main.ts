@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { addClip, emptyPose, finish, loadAnims, type Anims } from './anims';
+import { Airbrake } from './airbrake';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
@@ -245,6 +246,7 @@ scene.add(dbgGroup);
 
 // --- State & tools ---
 const suit = new Suit();
+const airbrake = new Airbrake(); // back flaps: visual only, driven by the real slowdown and the brake input
 
 // Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
 // for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the lock closest to the aim (repulsor under
@@ -1072,6 +1074,7 @@ function frame(now: number) {
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y; // vy0: the fall speed before a touchdown
       suit.step(inp);
+      airbrake.step(DT, suit);
       if (suit.launched) obLaunched = true;
       if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) startShot('Jump_Land');
@@ -1131,7 +1134,7 @@ function frame(now: number) {
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
-  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, (0.2 * brace + 0.15 * chestPose) * (1 - animW), 12, real / m); // clips carry their own lean
+  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, (0.2 * brace + 0.15 * chestPose) * (1 - animW) - 0.45 * airbrake.pose, 12, real / m); // clips carry their own lean; hard braking in cruise rears the body up into the air
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)
   const vLoc = suit.vel.clone().applyQuaternion(suit.q.clone().invert()).setY(0);
   // Clip pose. Layers, top first: tumble / slam, a one-shot after an event, the chest beam, the braced stance, then the
@@ -1201,7 +1204,8 @@ function frame(now: number) {
         else if (suit.rollArmed) add(inp.ly - inp.ry > 0 ? 'Barrel_Roll_R' : 'Barrel_Roll_L', loop('Barrel_Roll_R'), rem); // left up + right down = roll right
         else {
           const b = suit.bank / (Math.PI / 2), pull = suit.gcas || suit.looping ? 1 : suit.pullG / 5;
-          blend('Cruise_Idle', [['Cruise_Boost', suit.throttle], ['Cruise_Airbrake', -suit.throttle], ['Cruise_Bank_R', b], ['Cruise_Bank_L', -b],
+          const bp = airbrake.pose; // strong braking: the full brake pose takes over from the light airbrake one, and eases out as the thrust comes back
+          blend('Cruise_Idle', [['Cruise_Boost', suit.throttle * (1 - bp)], ['Cruise_Airbrake', -suit.throttle * (1 - bp)], ['Cruise_Brake_Loop', 0.8 * bp], ['Cruise_Bank_R', b], ['Cruise_Bank_L', -b],
             ['Cruise_Turn_L', sx], ['Cruise_Turn_R', -sx], ['Cruise_Pull', pull], ['Cruise_Push', -suit.pullG / 2]], rem);
         }
       } else if (rem > 0.001 && suit.mode === 'fall') blend('Fall_Arch', [['Fall_Dive', suit.diveS]], rem);
@@ -1452,6 +1456,7 @@ function frame(now: number) {
   if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round
   head.quaternion.slerp(chestQi.clone().multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd)), Math.min(1, real * 7)); // look in the body frame; the head rides the chest
   rig.sync(suit.onGround || suit.mode === 'ground' ? suit.pos.y - cfg.comHeight * suit.up().y : undefined); // the model's skeleton follows the rig
+  rig.flaps(airbrake.u);
 
   // Trail from the feet.
   const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos).clone();
