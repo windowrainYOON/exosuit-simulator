@@ -200,7 +200,7 @@ let footIk = 0, footPar = 0;
 let anims: Anims | null = null;
 animsP.then((a) => (anims = a));
 let locoPh = 0, animT = 0, animW = 0, gSpd = 0, shotW = 0, chestFireT = 0;
-const CRUISE_LEGS_IN = 0.11; // rad of hip roll toward the midline in cruise (feet together)
+const CRUISE_LEGS_OUT = 0.025; // rad of hip roll away from the midline in cruise: the clip's soles are 2.3 cm apart, this makes ~6.5 cm (legs ~3 cm)
 let shot: { name: string; t: number; mode: string; rate: number } | null = null; // one-shot clip after an event (landing, launch, jump, ...)
 const startShot = (name: string, rate = 1, t0 = 0) => { shot = { name, t: t0, mode: suit.mode, rate }; };
 // Weapon arm clips after a shot, per arm (0 = left): the fire, recoil and lower clips play in turn, the arm still on `at`.
@@ -1406,7 +1406,7 @@ function frame(now: number) {
       const sl = ap.sn[li].clone().applyQuaternion(hq).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(hp, 0, hr)).invert());
       const kb = Math.max(0, Math.atan2(-sl.z, -sl.y));
       for (const [j, x] of [hp, hr, kb].entries()) t[j] += (x - t[j]) * animW;
-      if (suit.mode === 'cruise') t[1] += (li === 0 ? -1 : 1) * CRUISE_LEGS_IN * animW; // cruise: legs drawn in so the feet meet
+      if (suit.mode === 'cruise') t[1] += (li === 0 ? 1 : -1) * CRUISE_LEGS_OUT * animW; // cruise: the clip's legs, spread a little so they do not touch
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
