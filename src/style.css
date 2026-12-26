@@ -51,3 +51,4 @@ body.nohud #hudc { display: none; }
 #ob .t { flex: 1; }
 #ob button { pointer-events: auto; flex: none; }
 #speedfx { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(220, 235, 255, 0.55) 100%); }
+.credit a { color: inherit; }

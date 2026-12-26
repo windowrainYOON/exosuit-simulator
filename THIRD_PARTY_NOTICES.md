@@ -1,0 +1,39 @@
+# Third-party notices
+
+What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scripts/nyc/`) take from others.
+
+## Map data
+
+- **OpenStreetMap**: © OpenStreetMap contributors, Open Database License 1.0 (https://www.openstreetmap.org/copyright). `public/city/nyc.bin`, `public/city/t/` and `public/maps/` are databases derived from it and stay under the ODbL.
+- **NYC Open Data**: Building Footprints, Planimetric Database roadbed and sidewalk (https://opendata.cityofnewyork.us), City of New York. Provided for informational purposes, without warranty.
+
+## Code
+
+- **Procedural New York** (aiaal03), after **Procedural Tokyo** (Yong Su). Taken and changed: the building mesher (`src/city/mesh.ts`), window / wall / paving / grass / water shaders (`shaders.ts`), palettes (`source.ts`), car shapes (`city.ts`), the data reader (`scripts/nyc/read.mjs`). The brand names, advertising and film parts are not used.
+- **ez-tree** (MIT): its tree models, baked to `public/city/tree-*.webp` with `scripts/city/trees.html`. Copyright (c) 2024 Daniel Greenheck
+
+Copyright (c) 2026 Yong Su (Procedural Tokyo)
+Copyright (c) 2026 aiaal03 (Procedural New York)
+Copyright (c) 2024 Daniel Greenheck
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Textures
+
+- `public/city/surfaces.webp`: made from ambientCG textures (https://ambientcg.com) as packaged by OSM2World-default-style, both CC0 1.0.

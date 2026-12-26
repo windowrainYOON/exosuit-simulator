@@ -1,0 +1,32 @@
+<!doctype html><body></body><script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/":"./node_modules/three/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { Tree } from './node_modules/@dgreenheck/ez-tree/build/ez-tree.es.js';
+const DEF=[['Oak Medium',5,0x9fb87f,1.35],['Oak Large',42,0x8fae78,1.4],['Oak Medium',17,0xaebf86,1.5],['Ash Medium',11,0xb5c890,2.0]];
+const S=256,R=new THREE.WebGLRenderer({alpha:true,preserveDrawingBuffer:true,antialias:false});R.setSize(S*4,S*4);R.setClearColor(0,0);
+R.outputColorSpace=THREE.SRGBColorSpace;const meta=[];
+const trees=DEF.map(([p,seed,tint,ls])=>{const t=new Tree();t.loadPreset(p);t.options.seed=seed;t.options.leaves.size*=ls;t.generate();t.tint=tint;return t});
+await new Promise(r=>setTimeout(r,6000));
+window.go=(mode)=>{ // 'color' | 'nx' | ...
+ R.setScissorTest(true);
+ trees.forEach((t,i)=>{
+  const bb=new THREE.Box3().setFromObject(t),sz=bb.getSize(new THREE.Vector3()),w=Math.max(sz.x,sz.z)*1.0,h=sz.y,ext=Math.max(w,h);
+  meta[i]={w,h,tris:0};
+  const sc=new THREE.Scene();sc.add(t);
+  t.traverse(o=>{if(!o.isMesh)return;const leaf=o===t.leavesMesh;const m0=o.userData.m0??=o.material;
+   if(mode==='color'){o.material=new THREE.MeshBasicMaterial({map:m0.map,alphaTest:leaf?.5:0,side:2,color:leaf?t.tint:0xffffff});}
+   else{ // object normal: for leaves a mix with the direction from the crown centre (soft, round shading)
+    const c=new THREE.Vector3((bb.min.x+bb.max.x)/2,bb.min.y+h*.55,(bb.min.z+bb.max.z)/2);
+    o.material=new THREE.ShaderMaterial({side:2,uniforms:{map:{value:m0.map},c:{value:c},leaf:{value:leaf?1:0},s:{value:new THREE.Vector3(sz.x/2,h*.5,sz.z/2)}},
+     vertexShader:'varying vec2 u;varying vec3 n,p;void main(){u=uv;n=normal;p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+     fragmentShader:'uniform sampler2D map;uniform vec3 c,s;uniform float leaf;varying vec2 u;varying vec3 n,p;void main(){if(leaf>.5&&texture2D(map,u).a<.5)discard;vec3 r=(p-c)/s;vec3 N=leaf>.5?normalize(normalize(r)*1.0+normalize(n)*.35):normalize(n);float ao=leaf>.5?clamp(length(r)*.75+.25+r.y*.25,.25,1.):.7;gl_FragColor=vec4(N.x*.5+.5,N.y*.5+.5,ao,1.);}'});}
+  });
+  [4,40,82].forEach((el,j)=>{const a=el*Math.PI/180,cam=new THREE.OrthographicCamera(-ext/2,ext/2,ext/2,-ext/2,.1,ext*10);
+   const c=new THREE.Vector3((bb.min.x+bb.max.x)/2,bb.min.y+h/2,(bb.min.z+bb.max.z)/2);
+   if(el<20){cam.top=h/2;cam.bottom=-h/2;cam.left=-w/2;cam.right=w/2} else if(el>60){cam.top=w/2;cam.bottom=-w/2;cam.left=-w/2;cam.right=w/2} else {const v=h*Math.cos(a)+w*Math.sin(a);cam.top=v/2;cam.bottom=-v/2;cam.left=-w/2;cam.right=w/2}
+   cam.position.copy(c).add(new THREE.Vector3(0,Math.sin(a),Math.cos(a)).multiplyScalar(ext*4));cam.up.set(0,1,0);cam.lookAt(c);cam.updateProjectionMatrix();
+   R.setViewport(i*S,(2-j)*S+S,S,S);R.setScissor(i*S,(2-j)*S+S,S,S);R.render(sc,cam);});
+  t.traverse(o=>{if(o.isMesh)meta[i].tris+=o.geometry.index?o.geometry.index.count/3:0});
+ });return JSON.stringify(meta)};
+document.body.append(R.domElement);window.ready=true;
+</script>

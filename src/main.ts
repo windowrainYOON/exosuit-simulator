@@ -9,22 +9,46 @@ import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
 import { armThrottle, Suit, WATER_FLOOR } from './physics';
 import { Effects, Nozzle, vapourStrength } from '../effect';
+import { createCity, softToneMapping, type CityInput } from './city/city';
+import { nextStep, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
+import { readCity } from './city/data';
 import './style.css';
 
 const mobile = matchMedia('(pointer: coarse)').matches;
+
+// Look of the Manhattan map: 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
+// 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
+const params = new URLSearchParams(location.search);
+const mapName = params.get('map') === 'blocks' ? 'blocks' : 'manhattan';
+const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['low', 'high', 'old'].includes(gfxAsked);
+let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep'), Date.now()) ?? (mobile ? PHONE : 0);
+// If the browser itself died within seconds of the last start (out of memory on a small phone), start a step lower.
+if (gfxAuto && STEPS[gfxStep].look !== 'old') {
+  if (store.get('gfxBoot') === '1') { gfxStep = nextStep(gfxStep, devicePixelRatio); store.set('gfxStep', `${gfxStep}:${Date.now()}`); }
+  store.set('gfxBoot', '1');
+  addEventListener('pagehide', () => store.set('gfxBoot', ''));
+}
+/** The old look, chosen or fallen back to. */
+let old = STEPS[gfxStep].look === 'old';
+const pixels = () => Math.min(devicePixelRatio, mapName === 'blocks' || gfxAsked === 'old' ? 2 : STEPS[gfxStep].px);
 
 // --- Scene ---
 // Log depth: with a 0.1 m near plane the plain depth buffer could not separate the map from the base ground 0.3 m below
 // (or overlapping building boxes) past ~700 m, so they flickered.
 const renderer = new THREE.WebGLRenderer({ antialias: !mobile, logarithmicDepthBuffer: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(pixels());
+if (!old) softToneMapping(renderer); // rolls off the sun and its glints, leaves other colors as they are
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fb4c8);
-scene.fog = new THREE.Fog(0x9fb4c8, 200, 1800);
+/** Color of the far air: fog, and what smoke, spray and dust fade into. */
+const sky = new THREE.Color(0x9fb4c8);
+scene.background = sky;
+scene.fog = new THREE.Fog(sky, 200, 1800);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 6000); // far: sniper locks out to 5 km
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445544, 2.5));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x445544, 2.5);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(100, 200, 50);
 scene.add(sun);
@@ -43,47 +67,82 @@ type Building = { x: number; z: number; hx: number; hz: number; h: number };
 const buildings: Building[] = [];
 // Map: Manhattan (OpenStreetMap buildings as boxes, roads / parks / water on the ground texture; scripts/osm2bin.py, osm2ground.py),
 // or ?map=blocks (procedural). M toggles.
-const mapName = new URLSearchParams(location.search).get('map') === 'blocks' ? 'blocks' : 'manhattan';
 /** Road graph for ground targets (Manhattan only): node x / z, neighbours. */
 const road = { x: [] as number[], z: [] as number[], adj: [] as number[][] };
 let waterAt = (_x: number, _z: number) => false;
+let city: Awaited<ReturnType<typeof createCity>> | null = null, buildCity = async () => {}, oldLook = () => {};
 if (mapName === 'manhattan') {
-  // Int16 LE, 5 per building in 0.5 m: centre x / z, half sizes x / z, height. Frame turned to the street grid, origin Sheep Meadow.
-  const d = new Int16Array(await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan.bin`)).arrayBuffer());
-  for (let i = 0; i < d.length; i += 5) buildings.push({ x: d[i] / 2, z: d[i + 1] / 2, hx: d[i + 2] / 2, hz: d[i + 3] / 2, h: d[i + 4] / 2 });
-  ground.scale.setScalar(8); // 32 km of plain land past the texture
-  ground.position.y = -0.3;
-  ground.renderOrder = -1; // drawn first without depth, so the map always covers it
-  (ground.material as THREE.MeshLambertMaterial).depthWrite = false;
-  (ground.material as THREE.MeshLambertMaterial).color.set(0x6c7068);
+  const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
+  // The city's boxes, fitted to the outlines that are drawn (src/city/data.ts); without them the old map.
+  let tiles = new Int16Array(0);
+  if (!old) try {
+    const [b, t] = await Promise.all([load('city/nyc.bin').then((r) => r.arrayBuffer()), load('city/tiles.json').then((r) => r.json() as Promise<number[][]>)]);
+    for (const q of readCity(b)) buildings.push(q);
+    tiles = Int16Array.from(t.flat());
+  } catch (e) { console.error('city data:', e); old = true; buildings.length = 0; }
+  if (old) {
+    // Int16 LE, 5 per building in 0.5 m: centre x / z, half sizes x / z, height. Frame turned to the street grid, origin Sheep Meadow.
+    const d = new Int16Array(await (await load('maps/manhattan.bin')).arrayBuffer());
+    for (let i = 0; i < d.length; i += 5) buildings.push({ x: d[i] / 2, z: d[i + 1] / 2, hx: d[i + 2] / 2, hz: d[i + 3] / 2, h: d[i + 4] / 2 });
+  }
+  ground.visible = false;
   gridLines.visible = false;
   // Ground texture: x -5..5 km, z -15..11 km; image top row = -z (uptown).
   const tex = await new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}maps/manhattan-ground.png`);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const land = new THREE.Mesh(new THREE.PlaneGeometry(10000, 26000), new THREE.MeshLambertMaterial({ map: tex }));
-  land.rotation.x = -Math.PI / 2;
-  land.position.set(0, 0, -2000);
-  scene.add(land);
   // Water mask from the same image (water is the blue (52, 84, 110); ~10 m cells): the suit skims over it.
   const MW = 1024, MH = 2048, cv = document.createElement('canvas');
   cv.width = MW; cv.height = MH;
   const g = cv.getContext('2d', { willReadFrequently: true })!;
   g.drawImage(tex.image as CanvasImageSource, 0, 0, MW, MH);
   const px = g.getImageData(0, 0, MW, MH).data, mask = new Uint8Array(MW * MH);
-  for (let k = 0; k < mask.length; k++) mask[k] = px[k * 4 + 2] - px[k * 4] > 30 ? 1 : 0;
+  for (let k = 0; k < mask.length; k++) mask[k] = px[k * 4 + 2] - px[k * 4] > 30 ? 2 : px[k * 4 + 1] - px[k * 4] > 15 && px[k * 4 + 1] - px[k * 4 + 2] > 20 ? 1 : 0; // 2 water, 1 park
   waterAt = (x, z) => {
     const c = Math.floor(((x + 5000) / 10000) * MW), r = Math.floor(((z + 15000) / 26000) * MH);
-    return c >= 0 && c < MW && r >= 0 && r < MH && mask[r * MW + c] === 1;
+    return c >= 0 && c < MW && r >= 0 && r < MH && mask[r * MW + c] === 2;
   };
   // Road graph: Uint32 node count, Int16 x / z per node (0.5 m), Uint32 node pairs per edge.
   const rb = await (await fetch(`${import.meta.env.BASE_URL}maps/manhattan-roads.bin`)).arrayBuffer();
   const n = new Uint32Array(rb, 0, 1)[0], nd = new Int16Array(rb, 4, n * 2), ed = new Uint32Array(rb, 4 + n * 4);
   for (let i = 0; i < n; i++) { road.x.push(nd[i * 2] / 2); road.z.push(nd[i * 2 + 1] / 2); road.adj.push([]); }
   for (let i = 0; i < ed.length; i += 2) { road.adj[ed[i]].push(ed[i + 1]); road.adj[ed[i + 1]].push(ed[i]); }
+  const plain = { near: 200, far: 1800, env: scene.environment };
+  oldLook = () => {
+    old = true;
+    ground.visible = true; ground.scale.setScalar(8); // 32 km of plain land past the texture
+    ground.position.y = -0.3;
+    ground.renderOrder = -1; // drawn first without depth, so the map always covers it
+    (ground.material as THREE.MeshLambertMaterial).depthWrite = false;
+    (ground.material as THREE.MeshLambertMaterial).color.set(0x6c7068);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+    const land = new THREE.Mesh(new THREE.PlaneGeometry(10000, 26000), new THREE.MeshLambertMaterial({ map: tex }));
+    land.rotation.x = -Math.PI / 2;
+    land.position.set(0, 0, -2000);
+    scene.add(land);
+    plainBoxes();
+    renderer.toneMapping = THREE.NoToneMapping;
+    sky.set(0x9fb4c8); scene.background = sky; (scene.fog as THREE.Fog).near = plain.near; (scene.fog as THREE.Fog).far = plain.far;
+    scene.environment = plain.env; scene.environmentIntensity = 1;
+    sun.position.set(100, 200, 50); sun.color.set(0xffffff); sun.intensity = 1.5; hemi.color.set(0xffffff); hemi.groundColor.set(0x445544); hemi.intensity = 2.5;
+  };
+  const input: CityInput = { buildings, tiles, nodeX: Float32Array.from(road.x), nodeZ: Float32Array.from(road.z), edges: ed.slice(), image: tex, rect: [-5000, -15000, 10000, 26000], mask, mw: MW, mh: MH };
+  buildCity = async () => { // (again after a lost graphics context, or for another level)
+    const { look } = STEPS[gfxStep], c = await createCity(renderer, scene, input, look === 'high' ? 'high' : 'low');
+    city?.dispose(); city = c;
+    if (look === 'lite') c.lite();
+    // The light on the suit and everything else that is not the city.
+    scene.background = c.background; sky.copy(c.horizon);
+    (scene.fog as THREE.Fog).near = 700; (scene.fog as THREE.Fog).far = 6500;
+    scene.environment = c.environment; scene.environmentIntensity = 0.9;
+    sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(1, 0.78, 0.52);
+    hemi.color.setRGB(0.72, 0.84, 1); hemi.groundColor.setRGB(0.42, 0.36, 0.3);
+  };
+  if (!old) try { await buildCity(); } catch (e) { console.error('city:', e); old = true; }
   const credit = document.createElement('div');
-  credit.textContent = '© OpenStreetMap contributors';
-  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.6;pointer-events:none;z-index:5';
+  credit.innerHTML = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' + (old ? '' : ' · <a href="https://opendata.cityofnewyork.us" target="_blank" rel="noopener">NYC Open Data</a>');
+  credit.className = 'credit';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5';
   document.body.append(credit);
 } else {
   let seed = 7;
@@ -113,7 +172,7 @@ function nearBuildings(x: number, z: number, r: number): Building[] {
   return [...out];
 }
 const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // tiles past the fog are hidden each frame
-{
+function plainBoxes() {
   // One instanced mesh per 1 km tile, so tiles off screen or past the far plane are culled.
   const tiles = new Map<number, Building[]>();
   for (const b of buildings) {
@@ -136,6 +195,8 @@ const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // ti
     tileMeshes.push({ m: box, x: (Math.floor(t[0].x / 1000) + 0.5) * 1000, z: (Math.floor(t[0].z / 1000) + 0.5) * 1000 });
   }
 }
+
+if (mapName === 'blocks') plainBoxes(); else if (old) oldLook();
 
 // Suit: skinned low-poly humanoid on a bone rig (src/suitModel.ts), origin at the CoM (shoulders), feet at -comHeight.
 // The pose code below drives the bones (shoulder pivots, elbows, hips, knees, head) exactly as it drove the old groups.
@@ -341,13 +402,13 @@ const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number }[]
 const pool = (n: number, color = false) => {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
-  if (color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  if (color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage));
   g.setDrawRange(0, 0);
   return g;
 };
-const fill = (g: THREE.BufferGeometry, ps: THREE.Vector3[], cs?: THREE.Color[]) => {
+const fill = (g: THREE.BufferGeometry, ps: THREE.Vector3[], cs?: THREE.Color[], alpha?: number[]) => {
   const pa = g.getAttribute('position') as THREE.BufferAttribute, n = Math.min(ps.length, pa.count);
-  for (let i = 0; i < n; i++) { pa.setXYZ(i, ps[i].x, ps[i].y, ps[i].z); if (cs) (g.getAttribute('color') as THREE.BufferAttribute).setXYZ(i, cs[i].r, cs[i].g, cs[i].b); }
+  for (let i = 0; i < n; i++) { pa.setXYZ(i, ps[i].x, ps[i].y, ps[i].z); if (cs) (g.getAttribute('color') as THREE.BufferAttribute).setXYZW(i, cs[i].r, cs[i].g, cs[i].b, alpha ? alpha[i] : 1); }
   pa.needsUpdate = true;
   if (cs) g.getAttribute('color').needsUpdate = true;
   g.setDrawRange(0, n);
@@ -366,13 +427,13 @@ const puff = (() => { // soft round sprite so near puffs are not big squares
   return new THREE.CanvasTexture(cv);
 })();
 scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
-const smokeNew = new THREE.Color(0xe8e8e8), sky = scene.background as THREE.Color;
+const smokeNew = new THREE.Color(0xe8e8e8);
 // Puffs that fly, fall and fade into the sky color: spray / dust (world-size) and explosion debris (pixel-size).
 type Puff = { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number; c: THREE.Color };
 const spray: Puff[] = [];
 const sprayGeo = pool(3000, true);
 scene.add(points(sprayGeo, new THREE.PointsMaterial({ size: 1.7, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
-const WHITE = new THREE.Color(0xffffff), DUST = new THREE.Color(0xcfc6b4), FIRE = new THREE.Color(0xffa040);
+const WHITE = new THREE.Color(0xffffff), DUST = new THREE.Color(old ? 0xcfc6b4 : 0x8f8674), FIRE = new THREE.Color(0xffa040);
 function stepPuffs(list: Puff[], geo: THREE.BufferGeometry, dt: number) {
   for (let j = list.length - 1; j >= 0; j--) {
     const f = list[j];
@@ -384,7 +445,7 @@ function stepPuffs(list: Puff[], geo: THREE.BufferGeometry, dt: number) {
   }
   const max = (geo.getAttribute('position') as THREE.BufferAttribute).count;
   if (list.length > max) list.splice(0, list.length - max);
-  fill(geo, list.map((f) => f.p), list.map((f) => f.c.clone().lerp(sky, f.age / f.life)));
+  fill(geo, list.map((f) => f.p), list.map((f) => f.c.clone().lerp(sky, old || f.c !== DUST ? f.age / f.life : 0)), old ? undefined : list.map((f) => (f.c === DUST ? 0.32 : 0.6) * (1 - f.age / f.life)));
 }
 // Hover downwash within 20 m: over water, rings spread out from under the suit at a steady beat; on land, dust blows out.
 // A low, fast cruise pass over water throws a wake of spray out to both sides (a V behind the suit) and up.
@@ -704,6 +765,11 @@ resetAll();
 function toggleGui() {
   if (gui) { gui.destroy(); gui = null; return; }
   gui = new GUI({ title: 'Tuning (G)' });
+  // Kept for the next visit; changing it loads the page again. Auto forgets the steps it had taken.
+  if (mapName === 'manhattan') gui.add({ gfx: gfxAuto ? 'auto' : gfxAsked }, 'gfx', { [`자동 (지금 ${{ high: '높음', low: '낮음', lite: '최소', old: '이전 그래픽' }[old ? 'old' : STEPS[gfxStep].look]})`]: 'auto', 낮음: 'low', 높음: 'high', '이전 그래픽': 'old' }).name('그래픽 품질').onChange((v: string) => {
+    store.set('gfx', v); store.set('gfxStep', '');
+    const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
+  });
   for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
     const v = cfg[k];
     gui.add(cfg, k, 0, Math.max(1, v * 3));
@@ -811,11 +877,23 @@ function feel(now: number, ratio: number, speed: number) {
 }
 
 // --- Loop ---
+let sunK = 1;
 const Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 const hud = document.getElementById('hud')!;
 const hudc = document.getElementById('hudc') as HTMLCanvasElement, hctx = hudc.getContext('2d')!;
 const hudDpr = Math.min(devicePixelRatio, 2);
+// Over a bright city the thin green lines need a dark edge: every stroke and text is drawn twice, the first time wider and dark.
+if (!old) {
+  const stroke = hctx.stroke.bind(hctx) as () => void, text = hctx.fillText.bind(hctx);
+  const edge = (draw: () => void) => {
+    const { strokeStyle, lineWidth, globalAlpha } = hctx;
+    hctx.strokeStyle = 'rgba(0,20,10,.5)'; hctx.lineWidth = lineWidth + 2; draw();
+    hctx.strokeStyle = strokeStyle; hctx.lineWidth = lineWidth; hctx.globalAlpha = globalAlpha;
+  };
+  hctx.stroke = () => { edge(stroke); stroke(); };
+  hctx.fillText = (t: string, x: number, y: number) => { edge(() => hctx.strokeText(t, x, y)); text(t, x, y); };
+}
 const sizeHud = () => { hudc.width = innerWidth * hudDpr; hudc.height = innerHeight * hudDpr; };
 sizeHud();
 addEventListener('resize', sizeHud);
@@ -1026,7 +1104,34 @@ function drawTargets() {
   });
 }
 
+// Automatic quality, and the look itself if it cannot be drawn.
+const watch = new SlowWatch();
+if (gfxAuto) setTimeout(() => store.set('gfxBoot', ''), 8000);
+let changing = false;
+/** Goes to a step without a reload; the flight goes on. If the city cannot be built: the old look. */
+async function takeStep(i: number) {
+  if (changing || old) return;
+  changing = true;
+  const was = STEPS[gfxStep].look, { look } = STEPS[i];
+  gfxStep = i; if (gfxAuto) store.set('gfxStep', `${i}:${Date.now()}`);
+  renderer.setPixelRatio(pixels());
+  try {
+    if (look === 'old') { city?.dispose(); city = null; oldLook(); }
+    else if (look === 'lite') city?.lite();
+    else if (look !== was) await buildCity();
+  } catch (e) { console.error('city:', e); city?.dispose(); city = null; oldLook(); }
+  changing = false; watch.reset();
+}
+renderer.domElement.addEventListener('webglcontextrestored', async () => { // everything on the graphics card is gone; three brings back only what it still has
+  if (old || changing) return;
+  changing = true;
+  try { await buildCity(); } catch (e) { console.error('city:', e); city?.dispose(); city = null; oldLook(); }
+  changing = false; watch.reset();
+});
+document.addEventListener('visibilitychange', () => watch.reset(2000));
+
 function frame(now: number) {
+  if (gfxAuto && !old && !changing) { const n = nextStep(gfxStep, devicePixelRatio); if (watch.add(now - last, n === OLD)) void takeStep(n); }
   requestAnimationFrame(frame);
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
@@ -1616,6 +1721,14 @@ function frame(now: number) {
   }
   speedFx.style.opacity = String(0.6 * sp);
   fx.update(paused ? 0 : real * (slow ? 0.25 : 1) * (snipe ? 0.25 : 1), camera);
+  if (city) {
+    // Sun on the suit: dimmed in the shadow of a building, over ~0.15 s.
+    const lit = city.sunAt(suit.pos);
+    sunK += (lit - sunK) * Math.min(1, real * 7);
+    sun.intensity = 0.35 + 2.75 * sunK; hemi.intensity = 0.75 + 0.35 * sunK;
+    const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
+    city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
+  }
   renderer.render(scene, camera);
 
   frames++;

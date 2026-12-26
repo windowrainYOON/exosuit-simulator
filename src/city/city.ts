@@ -1,0 +1,441 @@
+// The city around the suit: buildings, streets, water, trees and cars, sky and light. Looks only: collision, targets and
+// line of sight stay with main.ts, which owns the same boxes.
+//   far   every building as one instanced box with a window-grid shader (one mesh per km tile, small ones left out far off)
+//   near  256 m tiles meshed in workers around the flight path; they fade in while their far boxes fade out
+// See CLAUDE.md (City) and THIRD_PARTY_NOTICES.md for what comes from Procedural New York.
+import * as THREE from 'three';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { SUN, TILE, TILE_SPAN, tileSlot } from './constants';
+import { tileKey, tileOf, type BuildingMesh } from './mesh';
+import * as S from './shaders';
+import { finishOf, jitter, type Source } from './source';
+import type { RoadMesh } from './streets';
+
+export type Quality = 'low' | 'high';
+interface Level { near: number; park: number; far: number; detail: 1 | 2; shade: number; cell: number; sky: number; env: number; surf: number; cars: number; trees: number; workers: number; lod: number[] }
+const LEVEL: Record<Quality, Level> = {
+  low: { near: 340, park: 720, far: 3200, detail: 1, shade: 512, cell: 4.5, sky: 512, env: 128, surf: 256, cars: 130, trees: 720, workers: 1, lod: [100, 450, 950, 1700] },
+  high: { near: 780, park: 1250, far: 4600, detail: 2, shade: 768, cell: 3.5, sky: 1024, env: 256, surf: 512, cars: 300, trees: 1250, workers: 2, lod: [450, 1200, 2100, 3100] },
+};
+/** Light of the late afternoon (linear). */
+const SUN_COL = [3.3, 2.1, 1.08], SKY_COL = [0.53, 0.55, 0.64], BOUNCE = [0.48, 0.37, 0.27], HAZE = 1 / 6800, SKY_GAIN = 0.6;
+
+/** Colors up to 0.72 stay as they are, brighter ones roll off and fade to white (three's Neutral without its darker darks). */
+export function softToneMapping(renderer: THREE.WebGLRenderer) {
+  THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
+    vec3 CustomToneMapping( vec3 color ) {
+      color *= toneMappingExposure;
+      float peak = max( color.r, max( color.g, color.b ) ); const float start = 0.72, d = 1.0 - start;
+      if ( peak < start ) return color;
+      float to = 1.0 - d * d / ( peak + d - start );
+      return mix( color * to / peak, vec3( to ), 1.0 - 1.0 / ( 0.15 * ( peak - to ) + 1.0 ) );
+    }`);
+  renderer.toneMapping = THREE.CustomToneMapping;
+}
+
+export interface CityInput {
+  /** All boxes (readCity: those with facts first), and the tiles that hold their exact outlines (x, z pairs). */
+  buildings: Source[]; tiles: Int16Array;
+  nodeX: Float32Array; nodeZ: Float32Array; edges: Uint32Array;
+  /** The map picture (land, parks, water, roads) and its rectangle: min x, min z, size x, size z. */
+  image: THREE.Texture; rect: [number, number, number, number];
+  /** The same as classes, for the workers: bit 0 park, bit 1 water. */
+  mask: Uint8Array; mw: number; mh: number;
+}
+interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; tris: number }
+interface FarTile { m: THREE.Mesh<THREE.InstancedBufferGeometry>; x: number; z: number; counts: number[] }
+
+export async function createCity(renderer: THREE.WebGLRenderer, scene: THREE.Scene, input: CityInput, quality: Quality) {
+  const root = new THREE.Group(), undo: (() => void)[] = []; root.matrixAutoUpdate = false;
+  const dispose = () => {
+    scene.remove(root); undo.forEach((f) => f());
+    root.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); if (m.material) (m.material as THREE.Material).dispose(); });
+  };
+  scene.add(root);
+  try { return { ...(await build(renderer, scene, root, undo, input, quality)), dispose }; } catch (e) { renderer.setRenderTarget(null); dispose(); throw e; }
+}
+async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Group, undo: (() => void)[], input: CityInput, quality: Quality) {
+  const L = { ...LEVEL[quality] }, base = `${import.meta.env.BASE_URL}city/`, sunDir = new THREE.Vector3(...SUN);
+  const img = async (n: string) => { const r = await fetch(base + n); if (!r.ok) throw new Error(`${n}: ${r.status}`); return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none' }); };
+  const [surfImg, treeImg, treeNImg] = await Promise.all([quality === 'low' ? 'surfaces-low.webp' : 'surfaces.webp', 'tree-color.webp', 'tree-normal.webp'].map(img));
+
+  // ---------------------------------------------------------------- textures
+  const tilesData = new Uint8Array(TILE_SPAN * TILE_SPAN), tilesTex = new THREE.DataTexture(tilesData, TILE_SPAN, TILE_SPAN, THREE.RedFormat);
+  tilesTex.needsUpdate = true;
+  const shadeTex = (n: number) => { const t = new THREE.DataTexture(new Uint16Array(n * n * 2), n, n, THREE.RGFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; return t; };
+  const shade = shadeTex(L.shade);
+  // Surfaces: grey tiles of normal x, normal y, detail -> RGBA layers.
+  const surf = (() => {
+    const N = L.surf, layers = 10, c = new OffscreenCanvas(N * 3, N * layers), g = c.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(surfImg, 0, 0, N * 3, N * layers);
+    const px = g.getImageData(0, 0, N * 3, N * layers).data, d = new Uint8Array(N * N * 4 * layers);
+    for (let y = 0; y < N * layers; y++) for (let x = 0; x < N; x++) {
+      const o = (y * N + x) * 4, i = (y * N * 3 + x) * 4;
+      d[o] = px[i]; d[o + 1] = px[i + N * 4]; d[o + 2] = px[i + N * 8]; d[o + 3] = 255;
+    }
+    const t = new THREE.DataArrayTexture(d, N, N, layers);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
+    t.anisotropy = Math.min(quality === 'high' ? 8 : 2, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true;
+    t.onUpdate = () => { t.image.data = null as unknown as Uint8Array; }; // on the graphics card now
+    return t;
+  })();
+  const pic = (b: ImageBitmap) => { const t = new THREE.Texture(b); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; };
+  const treeTex = pic(treeImg), treeNTex = pic(treeNImg);
+  // Map picture -> classes (park, water, road), so that they can be blended and mipmapped.
+  const maskRT = new THREE.WebGLRenderTarget(2048, 4096, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  maskRT.texture.anisotropy = 4;
+  input.image.colorSpace = THREE.NoColorSpace; input.image.needsUpdate = true;
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { t: { value: input.image } }, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 v; void main() { v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D t; varying vec2 v; void main() { vec3 c = texture2D(t, v).rgb * 255.0;
+      gl_FragColor = vec4(step(15.0, c.g - c.r) * step(20.0, c.g - c.b), step(30.0, c.b - c.r), step(abs(c.r - 58.0) + abs(c.g - 60.0), 12.0), 1.0); }`,
+  }));
+  quad.frustumCulled = false;
+  renderer.setRenderTarget(maskRT); renderer.render(quad, new THREE.Camera()); renderer.setRenderTarget(null);
+  quad.geometry.dispose(); quad.material.dispose(); input.image.dispose();
+
+  // ---------------------------------------------------------------- sky: three's own, with its clouds, drawn once into a cube
+  const sky = new Sky(), su = sky.material.uniforms;
+  sky.scale.setScalar(1000);
+  su.rayleigh.value = 2.5; su.mieCoefficient.value = 0.013; su.mieDirectionalG.value = 0.82; su.sunPosition.value.copy(sunDir); su.showSunDisc.value = 0;
+  su.cloudCoverage.value = 0.42; su.cloudDensity.value = 0.45; su.cloudElevation.value = 0.55; su.time.value = 400;
+  sky.material.fragmentShader = sky.material.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 )', `gl_FragColor = vec4( texColor * ${SKY_GAIN.toFixed(3)}, 1.0 )`);
+  const cube = (n: number) => new THREE.WebGLCubeRenderTarget(n, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  const skyRT = cube(L.sky), envRT = cube(L.env);
+  const skyScene = new THREE.Scene(); skyScene.add(sky);
+  new THREE.CubeCamera(0.1, 2000, skyRT).update(renderer, skyScene);
+  sky.dispose();
+  // colour of the air at the horizon, all round, for things that only know one fog colour
+  const horizon = new THREE.Color(0, 0, 0);
+  {
+    const buf = new Uint16Array(L.sky * 4), row = Math.floor(L.sky * 0.47);
+    let n = 0;
+    for (const f of [0, 1, 4, 5]) {
+      renderer.readRenderTargetPixels(skyRT, 0, row, L.sky, 1, buf, f);
+      for (let i = 0; i < buf.length; i += 32) { horizon.r += THREE.DataUtils.fromHalfFloat(buf[i]); horizon.g += THREE.DataUtils.fromHalfFloat(buf[i + 1]); horizon.b += THREE.DataUtils.fromHalfFloat(buf[i + 2]); n++; }
+    }
+    horizon.multiplyScalar(1 / n);
+  }
+
+  // ---------------------------------------------------------------- materials
+  const v3 = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
+  const suitCam = new THREE.OrthographicCamera(-2.4, 2.4, 2.4, -2.4, 0.1, 40), blob = blobTexture();
+  const suitRT = quality === 'high' ? new THREE.WebGLRenderTarget(256, 256, { generateMipmaps: false }) : null;
+  const U = {
+    uSun: { value: sunDir }, uSunCol: { value: v3(SUN_COL) }, uSkyCol: { value: v3(SKY_COL) }, uBounce: { value: v3(BOUNCE) },
+    uEnv: { value: skyRT.texture as THREE.Texture }, uSky: { value: skyRT.texture as THREE.Texture }, uShade: { value: shade as THREE.Texture }, uShadeRect: { value: new THREE.Vector4(0, 0, 1, 0) },
+    uHaze: { value: HAZE }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf },
+    uSuitMap: { value: suitRT ? suitRT.texture : blob }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uMask: { value: maskRT.texture }, uMaskRect: { value: new THREE.Vector4(...input.rect) },
+    uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars },
+    uPaint: { value: PAINT.map((c) => new THREE.Color(c)) },
+  };
+  const mat = (name: string, vertexShader: string, fragmentShader: string, extra: THREE.ShaderMaterialParameters = {}) =>
+    new THREE.ShaderMaterial({ name, uniforms: { ...U, uFade: { value: 1 } }, vertexShader, fragmentShader, ...extra });
+  const farMat = mat('city-far', S.FAR_VERT, S.facadeFrag(0), { side: THREE.DoubleSide }), nearMat = mat('city-near', S.NEAR_VERT, S.facadeFrag(L.detail));
+  const groundMat = mat('city-ground', S.GROUND_VERT, S.groundFrag(quality === 'high'));
+  const roadMat = mat('city-road', S.ROAD_VERT, S.ROAD_FRAG), mappedMat = mat('city-streets', S.ROAD_VERT, S.ROAD_FRAG, { defines: { MAPPED: 1 } }), treeMat = mat('city-trees', S.TREE_VERT, S.TREE_FRAG, { side: THREE.DoubleSide }), carMat = mat('city-cars', S.CAR_VERT, S.CAR_FRAG);
+
+  // ---------------------------------------------------------------- ground and far buildings
+  const ground = new THREE.Mesh(fan(), groundMat);
+  ground.renderOrder = 4; ground.frustumCulled = false; // after everything that hides most of it
+  root.add(ground);
+  const boxGeo = new THREE.BoxGeometry(2, 1, 2).translate(0, 0.5, 0), idx: number[] = [];
+  boxGeo.groups.forEach((g) => { if ([0, 2, 4].includes(g.materialIndex!)) for (let i = g.start; i < g.start + g.count; i++) idx.push(boxGeo.index!.getX(i)); }); // roof and two walls: the shader turns them to the camera
+  const far: FarTile[] = [], byKm = new Map<number, Source[]>();
+  for (const b of input.buildings) { const k = tileKey(Math.floor(b.x / 1000), Math.floor(b.z / 1000)), l = byKm.get(k); if (l) l.push(b); else byKm.set(k, [b]); }
+  // Further and further off (LEVEL.lod, m) only boxes that stand out this much: height, less for slivers of an outline.
+  const LOD = [0, 7, 15, 27, 42], out = (b: Source) => b.h * Math.min(1, (4 * b.hx * b.hz) / 90);
+  for (const l of byKm.values()) {
+    l.sort((a, b) => out(b) - out(a));
+    const high = l.reduce((m, b) => Math.max(m, b.h), 0), n = l.length, box = new Float32Array(n * 4), top = new Float32Array(n * 2), wall = new Uint8Array(n * 4), roof = new Uint8Array(n * 4), info = new Uint8Array(n * 4);
+    l.forEach((b, i) => {
+      const f = finishOf(b), j = jitter(b), e = (c: number) => Math.round(Math.sqrt(c) * 255);
+      box.set([b.x, b.z, j.hx, j.hz], i * 4); top.set([j.h, b.facts?.tile ?? tileSlot(tileOf(b.x), tileOf(b.z))], i * 2);
+      wall.set([e(f.wall[0]), e(f.wall[1]), e(f.wall[2]), f.layer], i * 4); roof.set([e(f.roof[0]), e(f.roof[1]), e(f.roof[2]), 0], i * 4);
+      info.set([f.cat + (f.old ? 8 : 0), Math.min(255, f.storeys), f.seed & 255, f.seed >> 8], i * 4);
+    });
+    const g = new THREE.InstancedBufferGeometry();
+    g.setIndex(idx); g.setAttribute('position', boxGeo.attributes.position); g.setAttribute('normal', boxGeo.attributes.normal);
+    const add = (name: string, a: Float32Array | Uint8Array, size: number, norm = false) => g.setAttribute(name, new THREE.InstancedBufferAttribute(a, size, norm));
+    add('iBox', box, 4); add('iTop', top, 2); add('iWall', wall, 4, true); add('iRoof', roof, 4, true); add('iInfo', info, 4);
+    g.instanceCount = n;
+    const x = (Math.floor(l[0].x / 1000) + 0.5) * 1000, z = (Math.floor(l[0].z / 1000) + 0.5) * 1000;
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, high / 2, z), Math.hypot(760, high / 2) + 60);
+    const m = new THREE.Mesh(g, farMat);
+    m.matrixAutoUpdate = false; m.renderOrder = 1; // after the near ones, which hide many
+    root.add(m);
+    far.push({ m, x, z, counts: LOD.map((h) => { const k = l.findIndex((b) => out(b) < h); return k < 0 ? n : k; }) });
+  }
+  // What glass and metal mirror: the city itself, seen once from 60 m over 57th Street, sky above.
+  {
+    const cam = new THREE.CubeCamera(1, 5000, envRT); cam.position.set(-420, 70, 620);
+    const hidden = [...scene.children, ...root.children].filter((o) => o.visible && o !== root && o !== ground && !far.some((t) => t.m === o)); hidden.forEach((o) => { o.visible = false; });
+    cam.updateMatrixWorld(); cam.update(renderer, scene);
+    hidden.forEach((o) => { o.visible = true; });
+    U.uEnv.value = envRT.texture;
+  }
+  const pm = new THREE.PMREMGenerator(renderer), pmRT = pm.fromCubemap(envRT.texture as THREE.CubeTexture), environment = pmRT.texture;
+  pm.dispose();
+  // the sun itself
+  const disc = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({ map: sunTexture(), color: new THREE.Color(1.6, 1.25, 0.85), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+  disc.renderOrder = 1; disc.frustumCulled = false; root.add(disc);
+
+  // ---------------------------------------------------------------- pools: trees and cars of all near tiles in one mesh per model
+  const pool = (geo: THREE.BufferGeometry, m: THREE.Material, name: string) => {
+    const g = new THREE.InstancedBufferGeometry();
+    if (geo.index) g.setIndex(geo.index);
+    for (const [k, a] of Object.entries(geo.attributes)) g.setAttribute(k, a);
+    g.instanceCount = 0;
+    const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.visible = false; root.add(mesh);
+    let room = 0, data = new Float32Array(0);
+    return {
+      mesh,
+      /** Refills from the tiles' lists of 4 numbers each (`pick`: which of them, changed in place). */
+      fill(lists: Iterable<Float32Array>, total: number, pick?: (v: Float32Array, o: number) => boolean) {
+        if (total * 4 > room) {
+          room = Math.ceil(total * 1.5) * 4; data = new Float32Array(room);
+          g.deleteAttribute(name); g.dispose(); g.setAttribute(name, new THREE.InstancedBufferAttribute(data, 4).setUsage(THREE.DynamicDrawUsage));
+        }
+        let o = 0;
+        for (const a of lists) for (let i = 0; i < a.length && o < room; i += 4) { data[o] = a[i]; data[o + 1] = a[i + 1]; data[o + 2] = a[i + 2]; data[o + 3] = a[i + 3]; if (!pick || pick(data, o)) o += 4; }
+        g.instanceCount = o / 4; mesh.visible = o > 0;
+        const at = g.getAttribute(name) as THREE.InstancedBufferAttribute | undefined;
+        if (at) { at.clearUpdateRanges(); at.addUpdateRange(0, o); at.needsUpdate = true; }
+      },
+    };
+  };
+  const trees = pool(new THREE.PlaneGeometry(2, 2), treeMat, 'iTree');
+  const carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar'));
+
+  // ---------------------------------------------------------------- near tiles
+  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array }[] = [];
+  const workers: { w: Worker; jobs: number; ready: boolean }[] = []; undo.push(() => workers.forEach((s) => s.w.terminate()));
+  workers.push(...Array.from({ length: Math.min(L.workers, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) }, () => ({ w: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }), jobs: 0, ready: false })));
+  let carX = 1e9, carZ = 1e9, shadeBusy = false, shadeAt: [number, number] | null = null, shadeData: Uint16Array | null = null, poolsStale = false, err = '';
+  const parkCells = new Map<number, boolean>();
+  const isPark = (tx: number, tz: number) => {
+    const k = tileKey(tx, tz); let v = parkCells.get(k);
+    if (v === undefined) {
+      let n = 0;
+      for (let i = 0; i < 16; i++) {
+        const x = (tx + ((i % 4) + 0.5) / 4) * TILE, z = (tz + (Math.floor(i / 4) + 0.5) / 4) * TILE, c = Math.floor(((x - input.rect[0]) / input.rect[2]) * input.mw), r = Math.floor(((z - input.rect[1]) / input.rect[3]) * input.mh);
+        if (c >= 0 && r >= 0 && c < input.mw && r < input.mh && (input.mask[r * input.mw + c] & 3) === 1) n++;
+      }
+      parkCells.set(k, (v = n > 3));
+    }
+    return v;
+  };
+  const boxes = new Float32Array(input.buildings.length * 5), mapped = input.buildings.findIndex((b) => !b.facts);
+  input.buildings.forEach((b, i) => { const o = i * 5; boxes[o] = b.x; boxes[o + 1] = b.z; boxes[o + 2] = b.hx; boxes[o + 3] = b.hz; boxes[o + 4] = b.h; });
+  for (const s of workers) {
+    // A broken worker is left out; with none left the far boxes stay, which are the whole city already.
+    s.w.onerror = (e) => { err = e.message || 'worker failed'; console.error('city worker:', err); s.ready = false; asked.clear(); if (s === workers[0]) shadeBusy = true; };
+    s.w.onmessage = ({ data }) => {
+      if (data.type === 'ready') { s.ready = true; return; }
+      s.jobs--;
+      if (data.type === 'shade') {
+        shadeData = data.data; shadeAt = [data.cx, data.cz]; shadeBusy = false;
+        shade.image.data = data.data; shade.needsUpdate = true;
+        const w = L.shade * data.cell; U.uShadeRect.value.set(data.cx - w / 2, data.cz - w / 2, 1 / w, U.uShadeRect.value.w);
+      } else if (data.type === 'failed') setTimeout(() => asked.delete(tileKey(data.tx, data.tz)), 5000);
+      else ready.push(data);
+    };
+    s.w.postMessage({ type: 'init', boxes, mapped: mapped < 0 ? input.buildings.length : mapped, url: new URL(base, location.href).href, list: input.tiles, nodeX: input.nodeX, nodeZ: input.nodeZ, edges: input.edges, mask: input.mask, mw: input.mw, mh: input.mh, rect: input.rect });
+  }
+  const attr = (g: THREE.BufferGeometry, n: string, a: THREE.TypedArray, size: number, norm = false) => {
+    const b = new THREE.BufferAttribute(a, size, norm);
+    b.onUploadCallback = function (this: THREE.BufferAttribute) { (this as { array: unknown }).array = new (a.constructor as new (n: number) => THREE.TypedArray)(0); }; // kept by the graphics card only
+    g.setAttribute(n, b);
+  };
+  function install(d: (typeof ready)[number]) {
+    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, tris: 0 }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
+    asked.delete(k);
+    const add = (g: THREE.BufferGeometry, m: THREE.ShaderMaterial, index: Uint32Array, order: number) => {
+      const small = g.attributes.position.count < 65536, ib = new THREE.BufferAttribute(small ? Uint16Array.from(index) : index, 1);
+      g.setIndex(ib); t.tris += index.length / 3;
+      const mesh = new THREE.Mesh(g, m); mesh.matrixAutoUpdate = false; mesh.renderOrder = order;
+      mesh.onBeforeRender = () => { if (m.uniforms.uFade.value !== t.fade) { m.uniforms.uFade.value = t.fade; m.uniformsNeedUpdate = true; } };
+      root.add(mesh); t.group.push(mesh);
+    };
+    const b = d.buildings;
+    if (b.index.length) {
+      const g = new THREE.BufferGeometry(); let r = 0, h = 0; const p = b.position;
+      for (let i = 0; i < p.length; i += 3) { r = Math.max(r, Math.abs(p[i] - c.x), Math.abs(p[i + 2] - c.z)); h = Math.max(h, p[i + 1]); }
+      g.boundingSphere = new THREE.Sphere(c.clone().setY(h / 2), Math.hypot(r, r, h / 2));
+      attr(g, 'position', b.position, 3); attr(g, 'aN', b.normal, 4, true); attr(g, 'aCol', b.color, 4, true); attr(g, 'aUv', b.uv, 2); attr(g, 'aDims', b.dims, 4); attr(g, 'aCode', b.code, 4);
+      add(g, nearMat, b.index, 0);
+    }
+    if (d.roads.index.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.roads.position, 3)); g.computeBoundingSphere();
+      attr(g, 'aUv', d.roads.uv, 2); attr(g, 'aWay', d.roads.way, 2);
+      add(g, d.mapped ? mappedMat : roadMat, d.roads.index, 3);
+    }
+    near.set(k, t); poolsStale = true;
+  }
+  const lead = new THREE.Vector3(), q = new THREE.Matrix4(), order: { tx: number; tz: number; d: number }[] = [];
+  const keyXZ = (k: number): [number, number] => [Math.floor(k / 1024) - 512, (k % 1024) - 512];
+  let scanT = 0;
+  const dist = (tx: number, tz: number, x: number, z: number) => Math.hypot(Math.max(0, Math.abs((tx + 0.5) * TILE - x) - TILE / 2), Math.max(0, Math.abs((tz + 0.5) * TILE - z) - TILE / 2));
+  const reach = (tx: number, tz: number) => (isPark(tx, tz) ? L.park : L.near) - TILE * 0.35;
+
+  /** Is a point in the sun (1) or in a building's shadow (0)? */
+  function sunAt(p: THREE.Vector3) {
+    if (!shadeData || !shadeAt) return 1;
+    const n = L.shade, i = Math.floor((p.x - shadeAt[0]) / L.cell + n / 2), j = Math.floor((p.z - shadeAt[1]) / L.cell + n / 2);
+    if (i < 0 || j < 0 || i >= n || j >= n) return 1;
+    return THREE.MathUtils.clamp((p.y - THREE.DataUtils.fromHalfFloat(shadeData[(j * n + i) * 2])) / 2 + 0.5, 0, 1);
+  }
+
+  function update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }, above: number, model?: THREE.Object3D | null) {
+    U.uTime.value += dt;
+    disc.position.copy(camera.position).addScaledVector(sunDir, 5400); disc.quaternion.copy(camera.quaternion);
+    const cx = camera.position.x, cz = camera.position.z, cy = Math.max(0, camera.position.y - 150);
+    for (const t of far) {
+      const d = Math.hypot(Math.max(0, Math.abs(t.x - cx) - 500), Math.max(0, Math.abs(t.z - cz) - 500)), i = L.lod.findIndex((r) => d < r + cy * 0.5), n = t.counts[i < 0 ? 4 : i];
+      t.m.visible = d < L.far && n > 0; t.m.geometry.instanceCount = n;
+    }
+    // ---- streaming
+    lead.copy(suit.pos).addScaledVector(suit.vel, 1.4);
+    if (ready.length) install(ready.shift()!); // one a frame
+    else if (poolsStale) {
+      poolsStale = false;
+      let n = 0; for (const t of near.values()) n += t.trees.length / 4;
+      trees.fill(treesOf(), n); carX = 1e9;
+    } else if (Math.hypot(carX - lead.x, carZ - lead.z) > 60) {
+      carX = lead.x; carZ = lead.z;
+      const R = (L.cars + 80) ** 2; let m = 0;
+      for (const t of near.values()) for (let i = 0; i < t.cars.length; i += 4) if ((t.cars[i] - carX) ** 2 + (t.cars[i + 1] - carZ) ** 2 < R) m++;
+      carPools.forEach((p, i) => p.fill(carsOf(), m, (v, o) => { const code = v[o + 3]; v[o + 3] = code % 16; return Math.floor(code / 16) === i && (v[o] - carX) ** 2 + (v[o + 1] - carZ) ** 2 < R; }));
+    }
+    if ((scanT -= dt) <= 0) {
+      scanT = 0.1; order.length = 0;
+      const R = Math.max(L.near, L.park), t0 = tileOf(lead.x - R), t1 = tileOf(lead.x + R), u0 = tileOf(lead.z - R), u1 = tileOf(lead.z + R);
+      for (let tx = t0; tx <= t1; tx++) for (let tz = u0; tz <= u1; tz++) {
+        const d = Math.min(dist(tx, tz, lead.x, lead.z), dist(tx, tz, suit.pos.x, suit.pos.z)), k = tileKey(tx, tz);
+        if (d < reach(tx, tz) && !near.has(k) && !asked.has(k) && Math.abs(tx) < 62 && Math.abs(tz) < 62) order.push({ tx, tz, d });
+      }
+      for (const [k, t] of near) {
+        const [tx, tz] = keyXZ(k);
+        if (Math.min(dist(tx, tz, lead.x, lead.z), dist(tx, tz, suit.pos.x, suit.pos.z)) > reach(tx, tz) + 200) {
+          for (const m of t.group) { root.remove(m); (m.geometry as THREE.BufferGeometry).dispose(); }
+          near.delete(k); tilesData[tileSlot(tx, tz)] = 0; tilesTex.needsUpdate = true; poolsStale = true;
+        }
+      }
+      order.sort((a, b) => a.d - b.d);
+    }
+    if (!shadeBusy && workers[0].ready && (!shadeAt || Math.hypot(shadeAt[0] - lead.x, shadeAt[1] - lead.z) > L.shade * L.cell * 0.14)) {
+      shadeBusy = true; workers[0].jobs++;
+      workers[0].w.postMessage({ type: 'shade', cx: Math.round(lead.x / L.cell) * L.cell, cz: Math.round(lead.z / L.cell) * L.cell, cell: L.cell, n: L.shade });
+    }
+    for (const s of workers) while (s.ready && s.jobs < 2 && order.length && ready.length < 4) {
+      const o = order.shift()!; asked.add(tileKey(o.tx, o.tz)); s.jobs++;
+      s.w.postMessage({ type: 'tile', tx: o.tx, tz: o.tz, cars: L.cars > 0, rich: quality === 'high' });
+    }
+    // ---- fades
+    for (const [k, t] of near) if (t.fade < 1) {
+      t.fade = Math.min(1, t.fade + dt / 0.5 + 0.004);
+      const [tx, tz] = keyXZ(k); tilesData[tileSlot(tx, tz)] = Math.round(t.fade * 255); tilesTex.needsUpdate = true;
+    }
+    if (shadeAt) U.uShadeRect.value.w = Math.min(1, U.uShadeRect.value.w + dt * 1.5);
+    // ---- the suit's own shadow, near the ground or a roof
+    const s = THREE.MathUtils.clamp(1.4 - above / 40, 0, 1) * 0.92;
+    U.uSuit.value.set(suit.pos.x, suit.pos.y - 0.7, suit.pos.z, s);
+    if (s > 0) {
+      suitCam.position.set(suit.pos.x, suit.pos.y - 0.6, suit.pos.z).addScaledVector(sunDir, 15); suitCam.up.set(0, 1, 0); suitCam.lookAt(suit.pos.x, suit.pos.y - 0.6, suit.pos.z); suitCam.updateMatrixWorld();
+      if (suitRT && model) {
+        const old = renderer.getRenderTarget(), a = renderer.getClearAlpha(); renderer.getClearColor(clear);
+        renderer.setRenderTarget(suitRT); renderer.setClearColor(0, 0); renderer.clear();
+        const swaps: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+        model.traverseVisible((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) { swaps.push([o as THREE.Mesh, (o as THREE.Mesh).material]); (o as THREE.Mesh).material = flat; } });
+        for (const [m] of swaps) renderer.render(m, suitCam);
+        for (const [m, o] of swaps) m.material = o;
+        renderer.setRenderTarget(old); renderer.setClearColor(clear, a);
+      }
+      U.uSuitMat.value.copy(q.multiplyMatrices(suitCam.projectionMatrix, suitCam.matrixWorldInverse));
+    }
+  }
+  const clear = new THREE.Color(), flat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  function* treesOf() { for (const t of near.values()) yield t.trees; }
+  function* carsOf() { for (const t of near.values()) yield t.cars; }
+  undo.push(() => { [tilesTex, shade, surf, treeTex, treeNTex, blob, maskRT, skyRT, envRT, pmRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); });
+  /** Last resort before the old look: a short reach, few trees and cars. */
+  function lite() {
+    Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
+    U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9;
+  }
+  return {
+    lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, environment, sunDir,
+    /** For tests and the tuning panel. */
+    stats: () => ({ cars: carPools.map((p) => p.mesh.geometry.instanceCount), far: far.reduce((a, t) => a + (t.m.visible ? t.m.geometry.instanceCount * 6 : 0), 0), farMeshes: far.filter((t) => t.m.visible).length, near: near.size, asked: asked.size, queued: ready.length, tris: [...near.values()].reduce((a, t) => a + t.tris, 0), trees: trees.mesh.geometry.instanceCount, error: err }),
+    /** Is the tile at (x, z) drawn in detail? (tests) */
+    has: (x: number, z: number) => near.has(tileKey(tileOf(x), tileOf(z))),
+    uniforms: U,
+  };
+}
+
+/** Ground around the camera: rings that grow with the distance, so that their depth can be worked out per vertex. */
+function fan() {
+  const N = 48, pos = [0, 0, 0], idx: number[] = [];
+  let r = 0.5, k = 0;
+  for (; r < 30000; r *= 1.16, k++) for (let i = 0; i < N; i++) {
+    const a = ((i + (k % 2) / 2) / N) * Math.PI * 2, c = 1 + k * N + i, d = 1 + k * N + ((i + 1) % N), e = c - N, f = d - N;
+    pos.push(Math.sin(a) * r, 0, Math.cos(a) * r);
+    if (!k) idx.push(0, c, d); else if (k % 2) idx.push(e, c, f, f, c, d); else idx.push(e, c, d, e, d, f);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return g;
+}
+
+// ---------------------------------------------------------------- small textures
+function radial(stops: [number, string][], n = 128, sy = 1) {
+  const c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d')!, r = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+  stops.forEach(([a, s]) => r.addColorStop(a, s)); g.translate(0, (n / 2) * (1 - sy)); g.scale(1, sy); g.fillStyle = r; g.fillRect(0, 0, n, n);
+  const t = new THREE.CanvasTexture(c); return t;
+}
+const sunTexture = () => radial([[0, 'rgba(255,255,255,1)'], [0.045, 'rgba(255,255,255,1)'], [0.075, 'rgba(255,240,220,.45)'], [0.25, 'rgba(255,220,180,.13)'], [0.6, 'rgba(255,200,150,.035)'], [1, 'rgba(255,190,140,0)']], 256);
+/** Stand-in for the suit's shadow on low quality: an upright soft oval. */
+function blobTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d')!; g.translate(32, 32); g.scale(0.36, 0.8);
+  const r = g.createRadialGradient(0, 0, 0, 0, 0, 14); r.addColorStop(0, 'rgba(0,0,0,.95)'); r.addColorStop(0.6, 'rgba(0,0,0,.75)'); r.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = r; g.fillRect(-90, -40, 180, 80);
+  return new THREE.CanvasTexture(c);
+}
+
+// ---------------------------------------------------------------- cars: the engine's vehicle(), with fewer parts
+const PAINT = [0xc9c9c5, 0xc9c9c5, 0x141518, 0x141518, 0x9a9da1, 0x9a9da1, 0x63686e, 0x1f3a6e, 0x7c1a1a, 0xb0a27c, 0xe0a010];
+// Cars are drawn through stations along their length (m from the middle, front positive): height of the shoulder, height and half width of the top.
+const CARS: { w: number; wheels: number; at: [number, number, number, number][] }[] = [
+  { w: 0.92, wheels: 1.42, at: [[-2.36, 0.62, 0.66, 0.6], [-2.28, 0.86, 0.94, 0.72], [-1.62, 0.94, 1.02, 0.74], [-0.9, 0.95, 1.4, 0.6], [-0.2, 0.93, 1.46, 0.6], [0.35, 0.92, 1.4, 0.6], [1.15, 0.9, 0.98, 0.74], [2.0, 0.78, 0.84, 0.72], [2.32, 0.6, 0.66, 0.6]] },
+  { w: 0.95, wheels: 1.4, at: [[-2.26, 0.7, 0.8, 0.66], [-2.2, 1.0, 1.1, 0.72], [-1.85, 1.04, 1.6, 0.62], [-0.8, 1.04, 1.7, 0.63], [0.1, 1.02, 1.67, 0.63], [0.45, 1.02, 1.58, 0.63], [1.12, 1.0, 1.1, 0.76], [2.0, 0.9, 0.98, 0.74], [2.24, 0.66, 0.74, 0.62]] },
+  { w: 1.0, wheels: 1.75, at: [[-2.75, 1.1, 2.0, 0.8], [-2.7, 1.12, 2.26, 0.82], [-1.5, 1.14, 2.36, 0.82], [0, 1.14, 2.36, 0.82], [0.95, 1.13, 2.3, 0.8], [1.25, 1.12, 2.15, 0.78], [1.95, 1.1, 1.24, 0.8], [2.55, 0.96, 1.05, 0.76], [2.74, 0.66, 0.74, 0.66]] },
+];
+function vehicle({ w, wheels, at }: (typeof CARS)[number]) {
+  const body = [1, 1, 1], glass = [0.03, 0.04, 0.05], black = [0.03, 0.03, 0.032], lamp = [0.7, 0.7, 0.66], M = 10;
+  const pos: number[] = [], idx: number[] = [], tint: number[][] = [];
+  for (const [z, sh, top, tw] of at) {
+    const end = z === at[0][0] || z === at[at.length - 1][0] ? 0.93 : 1, cabin = top - sh > 0.25, half = [[0.86 * w, 0.24], [w, 0.5], [w * 0.985, sh], [cabin ? tw * 1.08 : tw * 1.12, cabin ? top - 0.1 : (sh + top) / 2 + 0.02], [tw * 0.8, top]];
+    for (const [x, y] of half) pos.push(x * end, y, z);
+    for (const [x, y] of half.slice().reverse()) pos.push(-x * end, y, z);
+  }
+  const high = (i: number) => at[i][2] - at[i][1] > 0.25;
+  for (let i = 0; i + 1 < at.length; i++) for (let j = 0; j < M; j++) { // j: 0 sill, 1 door, 2 side window, 3 roof edge, 4 top, then mirrored; 9 floor
+    const a = i * M + j, b = i * M + ((j + 1) % M), c = a + M, d = b + M, s = j < 5 ? j : 8 - j, both = high(i) && high(i + 1), one = high(i) !== high(i + 1);
+    if (j === M - 1) continue;
+    idx.push(a, b, c, b, d, c);
+    const col = s === 0 ? black : s === 2 && (both || one) ? glass : s > 2 && one ? glass : body; tint.push(col, col);
+  }
+  for (const [i, f] of [[0, 1], [at.length - 1, -1]]) for (let k = 1; k < M - 1; k++) { idx.push(i * M, i * M + (f > 0 ? k + 1 : k), i * M + (f > 0 ? k : k + 1)); tint.push(k === 1 || k === 8 ? black : body); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const o = g.toNonIndexed(), rgb = new Float32Array(o.attributes.position.count * 3); tint.forEach((c, t) => { for (let k = 0; k < 3; k++) rgb.set(c, (t * 3 + k) * 3); });
+  o.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+  const add = (p: THREE.BufferGeometry, c: number[]) => { const q = p.index ? p.toNonIndexed() : p, n = q.attributes.position.count, v = new Float32Array(n * 3); for (let i = 0; i < n; i++) v.set(c, i * 3); q.setAttribute('color', new THREE.BufferAttribute(v, 3)); q.deleteAttribute('uv'); return q; };
+  const parts = [o], front = at[at.length - 1], back = at[0];
+  for (const sx of [-1, 1]) {
+    for (const z of [wheels, -wheels]) parts.push(add(new THREE.CircleGeometry(0.36, 10).rotateY((sx * Math.PI) / 2).translate(sx * (w + 0.012), 0.36, z), [0.012, 0.012, 0.012]), add(new THREE.CircleGeometry(0.2, 8).rotateY((sx * Math.PI) / 2).translate(sx * (w + 0.02), 0.36, z), [0.3, 0.3, 0.31]));
+    parts.push(add(new THREE.PlaneGeometry(0.36, 0.13).rotateX(-0.25).translate(sx * w * 0.66, front[1] + 0.01, front[0] + 0.03), lamp), add(new THREE.PlaneGeometry(0.32, 0.13).rotateY(Math.PI).translate(sx * w * 0.68, back[1] - 0.02, back[0] - 0.03), [0.35, 0.02, 0.02]));
+  }
+  return mergeGeometries(parts);
+}

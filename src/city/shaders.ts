@@ -1,0 +1,492 @@
+// Shaders of the city. The window grid, frames, blinds, rooms behind the glass, weathering, sun in the panes, paving,
+// turf and ripples are those of Procedural New York's materials.js (Yong Su, aiaal03; MIT, see THIRD_PARTY_NOTICES.md),
+// with its night, photo and abstract-model parts left out. The light is computed here instead of by three's standard
+// material: one sun, sky and bounce light, the city's shadow texture (shade.ts) and one cube map, to stay light on phones.
+import { LAYER_DETAIL, LAYER_SCALE, TILE, TILE_SPAN } from './constants';
+
+const f = (v: number) => v.toFixed(4);
+const NOISE = /* glsl */ `
+float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// Anti-aliased box [a, b] in x with filter width w.
+float box(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x); }
+`;
+/** Whether a tile is drawn in detail (0..1 while it fades in). */
+const TILES = /* glsl */ `
+uniform sampler2D uTiles;
+float tileFade(vec2 xz) { return texelFetch(uTiles, clamp(ivec2(floor(xz / ${f(TILE)})) + ${TILE_SPAN / 2}, 0, ${TILE_SPAN - 1}), 0).r; }
+`;
+export const LIGHT = /* glsl */ `
+uniform vec3 uSun, uSunCol, uSkyCol, uBounce;
+uniform samplerCube uEnv, uSky;
+uniform sampler2D uShade;
+uniform vec4 uShadeRect; // min x, min z, 1 / size, how much of it there is
+uniform float uHaze;
+uniform sampler2D uSuitMap; uniform mat4 uSuitMat; uniform vec4 uSuit; // position, strength
+vec2 shadeAt(vec2 p) {
+  vec2 uv = (p - uShadeRect.xy) * uShadeRect.z, e = smoothstep(vec2(0.0), vec2(0.06), uv) * (1.0 - smoothstep(vec2(0.94), vec2(1.0), uv));
+  float in01 = e.x * e.y * uShadeRect.w;
+  return mix(vec2(0.0, 14.0), texture2D(uShade, uv).rg, in01);
+}
+// Share of the sun and of the sky a surface point gets.
+vec2 lightAt(vec3 p, vec3 n) {
+  vec2 s = shadeAt(p.xz + n.xz * 3.2);
+  float sun = smoothstep(-0.9, 0.7, p.y + 0.5 * n.y - s.x), sky = mix(0.42, 1.0, exp(-max(s.y * 1.35 - p.y, 0.0) / 30.0));
+  return vec2(sun, sky);
+}
+float suitShadow(vec3 p) {
+  if (uSuit.w <= 0.0) return 1.0;
+  vec4 q = uSuitMat * vec4(p, 1.0);
+  if (any(greaterThan(abs(q.xy), vec2(1.0))) || dot(p - uSuit.xyz, uSun) > 0.0) return 1.0;
+  return 1.0 - uSuit.w * texture2D(uSuitMap, q.xy * 0.5 + 0.5).a;
+}
+vec3 lit(vec3 albedo, vec3 n, vec2 l) {
+  vec3 amb = (uSkyCol * (0.55 + 0.45 * n.y) + uBounce * (0.5 - 0.35 * n.y)) * l.y;
+  return albedo * (uSunCol * max(dot(n, uSun), 0.0) * l.x + amb);
+}
+// Air between the eye and the point: it takes on the sky just above the horizon in that direction.
+vec3 hazed(vec3 c, vec3 p) {
+  vec3 v = p - cameraPosition; float d = length(v); v /= d;
+  float low = exp(-max(0.5 * (p.y + cameraPosition.y), 0.0) / 1100.0), a = 1.0 - exp(-pow(d * uHaze * mix(0.6, 1.0, low), 1.5));
+  a = max(a, smoothstep(3600.0, 5900.0, d));
+  float k = smoothstep(2500.0, 5800.0, d); // at the edge of sight exactly the sky behind it
+  vec3 air = textureLod(uSky, vec3(v.x, clamp(v.y, mix(0.05, 0.008, k), 0.4), v.z), 4.0 - 3.5 * k).rgb * mix(vec3(1.0, 0.965, 0.92), vec3(1.0), k);
+  return mix(c, air, min(a, 1.0));
+}
+`;
+// Depth. The scene uses a logarithmic depth buffer, which three writes per pixel; that keeps the graphics card from skipping
+// what is hidden before it shades it. Things made of small enough triangles for their distance get the same depth per
+// vertex instead (far buildings, trees, cars, and the ground, which is a fan around the camera pushed back by a hair).
+const VDEPTH = (behind = '0.0') => /* glsl */ `gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w * (1.0 + ${behind}))) * logDepthBufFC - 1.0) * gl_Position.w;`;
+const VDEPTH_PARS = 'uniform float logDepthBufFC;';
+const OUT = /* glsl */ `
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+`;
+const SURF = /* glsl */ `
+uniform sampler2DArray uSurf;
+const float SCALE[10] = float[10](${LAYER_SCALE.map(f).join(', ')});
+const float DETAIL_OF[10] = float[10](${LAYER_DETAIL.map(f).join(', ')});
+`;
+
+// ---------------------------------------------------------------- facade
+const FACADE_VARYINGS = (io: string) => /* glsl */ `
+${io} vec3 vPos;
+${io} vec2 vUv2;
+flat ${io} vec3 vN;
+flat ${io} vec3 vCol;
+flat ${io} vec4 vDims; // height, floor height, bay width (m), seed 0..4095
+flat ${io} vec4 vCode; // category, layer, kind, old
+flat ${io} float vFade;
+`;
+/** Near buildings: meshed by the worker (mesh.ts). */
+export const NEAR_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${TILES}
+attribute vec2 aUv; attribute vec4 aDims; attribute vec4 aCode; attribute vec3 aCol; attribute vec3 aN;
+uniform float uFade;
+${FACADE_VARYINGS('varying')}
+void main() {
+  vPos = position; vUv2 = aUv; vN = aN; vCol = aCol * aCol;
+  vDims = vec4(aDims.x * 0.1, aDims.y * 0.01, aDims.z * 0.01, aDims.w);
+  vCode = vec4(mod(aCode.x, 8.0), aCode.y, aCode.z, step(8.0, aCode.x));
+  vFade = uFade;
+  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+/** Far buildings: one box per building, its walls laid out as in mesh.ts. */
+export const FAR_VERT = /* glsl */ `
+#include <common>
+${VDEPTH_PARS}
+${TILES}
+attribute vec4 iBox; attribute vec2 iTop; attribute vec4 iWall; attribute vec4 iRoof; attribute vec4 iInfo;
+${FACADE_VARYINGS('varying')}
+const float BAYS[6] = float[6](3.4, 3.3, 3.2, 3.0, 3.4, 1.5);
+void main() {
+  int slot = int(iTop.y + 0.5); // the tile that draws its building, which may not be the one it stands in
+  float fade = texelFetch(uTiles, ivec2(slot % ${TILE_SPAN}, slot / ${TILE_SPAN}), 0).r;
+  vFade = -fade;
+  if (fade > 0.995) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // drawn in detail
+  vec3 to = vec3(cameraPosition.x > iBox.x ? 1.0 : -1.0, 1.0, cameraPosition.z > iBox.y ? 1.0 : -1.0), q = position * to, nn = normal * to; // the sides that can be seen
+  bool roof = normal.y > 0.5;
+  float cat = mod(iInfo.x, 8.0), old = step(8.0, iInfo.x), h = iTop.x, up = roof ? h : h + (cat < 0.5 ? 0.3 : h > 30.0 ? 1.1 : 0.7);
+  vec3 p = vec3(iBox.x + q.x * iBox.z, q.y * up, iBox.y + q.z * iBox.w);
+  vec2 d = vec2(nn.z, -nn.x);
+  float halfLen = abs(nn.x) > 0.5 ? iBox.w : iBox.z, len = halfLen * 2.0, n = len < 1.8 ? 0.0 : max(1.0, floor(len / BAYS[int(cat)] + 0.5));
+  vPos = p; vN = nn;
+  vUv2 = vec2((dot(vec2(q.x, q.z), d) * 0.5 + 0.5) * n, p.y);
+  vCol = roof ? iRoof.rgb * iRoof.rgb : iWall.rgb * iWall.rgb;
+  vDims = vec4(h, clamp(h / iInfo.y, 2.5, 6.0), roof || n < 0.5 ? 0.0 : len / n, iInfo.z + iInfo.w * 256.0);
+  vCode = vec4(cat, roof ? 5.0 : iWall.a * 255.0, roof ? 1.0 : 0.0, old);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  ${VDEPTH()}
+}`;
+/** `detail`: 2 textures, reliefs and rooms behind the windows; 1 textures; 0 far away. */
+export const facadeFrag = (detail: 0 | 1 | 2) => /* glsl */ `
+#define DETAIL ${detail}
+#include <common>
+${detail ? '#include <logdepthbuf_pars_fragment>' : ''}
+${NOISE}${LIGHT}
+${detail ? SURF : ''}
+${FACADE_VARYINGS('varying')}
+void main() {
+  // tiles fade in as the far boxes fade out: complementary dots
+  if (vFade < 0.995 && vFade > -0.995 && vFade != 0.0) {
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (vFade > 0.0 ? ign >= vFade : ign < -vFade) discard;
+  }
+${detail ? '  #include <logdepthbuf_fragment>' : ''}
+  vec3 gN = vN, gT = abs(gN.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), gN)), gB = cross(gN, gT);
+  float height = vDims.x, floorH = vDims.y, cellW = vDims.z, sid = floor(vDims.w + 0.5), seed = sid / 4096.0, cat = floor(vCode.x + 0.5), kind = floor(vCode.z + 0.5);
+  int layer = int(vCode.y + 0.5);
+  float u = vUv2.x, v = vUv2.y;
+  vec2 st = vec2(dot(vPos, gT), dot(vPos, gB));
+  vec3 V = normalize(vPos - cameraPosition), n = gN;
+  vec3 wall = vCol;
+
+  // ---- an old building: stone base, bands, lighter top storey under the cornice
+  if (kind < 0.5 && vCode.w > 0.5) {
+    float w = max(fwidth(v), 0.01), base = min(2.0, floor(height / floorH * 0.3 + 0.7)) * floorH;
+    vec3 stone = mix(vec3(0.42, 0.38, 0.31), vec3(0.36, 0.34, 0.31), fract(seed * 7.7));
+    float b1 = 1.0 - smoothstep(base - w, base + w, v), b2 = box(v, base - 0.1, base + 0.45, w) + box(v, height - floorH - 0.25, height - floorH + 0.15, w);
+    if (height > 16.0) wall = mix(wall, stone, b1 * 0.85);
+    wall = mix(wall, stone * 1.1, clamp(b2, 0.0, 1.0) * 0.8 * (1.0 - smoothstep(0.4, 2.0, w)));
+  }
+#if DETAIL > 0
+  vec3 tx = texture(uSurf, vec3(st / SCALE[layer], float(layer))).rgb;
+  wall *= mix(1.0, tx.b * 2.0, DETAIL_OF[layer]);
+#endif
+  wall *= 0.9 + 0.2 * vnoise(st * 0.11 + seed * 50.0);
+  float rough = 0.0; // unused by plain walls: they are matt
+  // weathering: rain streaks, a dirty base, run-off under the roofline
+  if (kind < 0.5) {
+    float streak = vnoise(vec2(st.x * 2.2, st.y * 0.13 + seed * 40.0));
+    wall *= 1.0 - (smoothstep(0.55, 0.95, streak) * 0.1 + (1.0 - smoothstep(0.0, 1.6, v)) * 0.12 + smoothstep(height - 2.5, height, v) * streak * 0.14);
+  } else if (kind < 1.5) wall *= 0.82 + 0.36 * vnoise(st * 0.35 + seed * 90.0);   // patched roofs
+#if DETAIL > 1
+  vec2 tn = tx.rg * 2.0 - 1.0; tn.y = -tn.y;
+  n = normalize(gN + (gT * tn.x + gB * tn.y) * 0.7 * (1.0 - smoothstep(60.0, 160.0, distance(cameraPosition, vPos))));
+#endif
+  vec3 albedo = wall, emis = vec3(0.0), glassTint = vec3(0.0);
+#if DETAIL > 0
+  if (kind < 0.5 && cat < 4.5 && v < floorH) { // the ground storey: a plinth and, on masonry, grooves between the courses
+    float gw = max(fwidth(v), 0.004), cut = (1.0 - smoothstep(0.02, 0.02 + gw, abs(fract(v / 0.62) - 0.5) * 0.62)) * (1.0 - smoothstep(0.05, 0.3, gw)) * step(1.0, v);
+    albedo *= 1.0 - 0.4 * cut * vCode.w; albedo = mix(albedo, vec3(0.2, 0.19, 0.175) * (0.8 + 0.4 * vnoise(st * 1.3)), 1.0 - smoothstep(0.7 - gw, 0.7 + gw, v));
+  }
+#endif
+  float pane = 0.0, wash = 0.0, headShade = 1.0, farK = 1.0;
+  vec3 paneN = gN;
+  vec2 room = vec2(0.0);
+
+  if (kind < 0.5 && cellW > 0.5) {
+    float fyAll = v / floorH, row = floor(fyAll), col = floor(u);
+    room = vec2(col + mod(sid, 61.0) * 17.0, row + mod(sid, 53.0) * 13.0);
+    float fx = fract(u), fy = fract(fyAll), wx = max(fwidth(u), 1e-4), wy = max(fwidth(fyAll), 1e-4);
+    float far = smoothstep(0.3, 0.8, max(wx, wy)); farK = far;       // the grid aliases far away
+    // window rectangle within one bay: [x0, x1] x [y0, y1]
+    vec4 r = vec4(0.14, 0.86, 0.3, 0.82);
+    if (cat < 0.5) r = vec4(0.26, 0.74, 0.3, 0.8);
+    else if (cat < 2.5) r = fract(seed * 13.3) < 0.6 ? vec4(0.24, 0.76, 0.28, 0.8) : r;   // New York: sash windows, set apart
+    else if (cat < 3.5) r = vCode.w > 0.5 ? vec4(0.18, 0.82, 0.26, 0.82) : r;
+    else if (cat < 4.5) r = vec4(0.16, 0.84, 0.3, 0.8);
+    else r = vec4(0.0, 1.0, 0.26, 1.0);                             // curtain wall: glass above a spandrel
+    bool shop = row < 0.5 && cat > 1.5 && cat < 3.5;
+    if (shop) r = vec4(0.05, 0.95, 0.03, 0.8);
+    bool door = !shop && row < 0.5 && cat < 4.5 && mod(col + sid, cat < 0.5 ? 2.0 : 5.0) < 0.5;
+    if (door) r = vec4(0.5 - min(0.34, 0.75 / cellW), 0.5 + min(0.34, 0.75 / cellW), 0.02, min(0.86, 2.6 / floorH));
+    float valid = step(0.0, v) * step(v, height - 0.9);
+    if (cat < 2.5 && !shop && !door) valid *= step(0.08, hash12(room + 41.0));
+    float share = (r.y - r.x) * (r.w - r.z);
+    float inWin = mix(box(fx, r.x, r.y, wx) * box(fy, r.z, r.w, wy), share, far) * valid;
+    // frame and mullions, in metres from the window's edge
+    vec2 wmin = vec2(r.x * cellW, r.z * floorH), wmax = vec2(r.y * cellW, r.w * floorH), pm = vec2(fx * cellW, fy * floorH);
+    float edge = min(min(pm.x - wmin.x, wmax.x - pm.x), min(pm.y - wmin.y, wmax.y - pm.y));
+    float fw = cat > 4.5 ? 0.045 : 0.065, ew = max(fwidth(edge), 1e-4), frame = 1.0 - smoothstep(fw - ew, fw + ew, edge);
+    if (cat < 2.5 && !shop) frame = max(frame, box(fy, (r.z + r.w) * 0.5 - 0.012, (r.z + r.w) * 0.5 + 0.012, wy));   // sash bar
+    else {
+      float panes = max(1.0, floor((wmax.x - wmin.x) / 1.25 + 0.5)), mx = fract((pm.x - wmin.x) / (wmax.x - wmin.x) * panes), mw = 0.03 * panes / (wmax.x - wmin.x);
+      frame = max(frame, panes > 1.5 ? 1.0 - box(mx, mw, 1.0 - mw, max(fwidth(mx), 1e-4)) : 0.0);
+    }
+    frame *= 1.0 - far;
+    pane = inWin * (1.0 - frame);
+    // dark spandrels under the windows of some office blocks: the piers run up in one line
+    if (cat > 2.5 && cat < 3.5 && fract(seed * 5.3) < 0.5 && !shop) albedo *= 1.0 - 0.45 * box(fx, r.x, r.y, wx) * (1.0 - inWin) * valid * (1.0 - far * 0.6);
+
+    float rh = hash12(room);
+    vec3 interior = mix(vec3(0.74, 0.69, 0.6), vec3(0.6, 0.63, 0.68), rh);
+    float blind = step(0.5, hash12(room + 7.7)) * hash12(room + 3.1), wyLocal = (fy - r.z) / (r.w - r.z);
+#if DETAIL > 1
+    // interior mapping: the view ray against a room behind the glass
+    vec3 rd = vec3(dot(V, gT) / cellW, dot(V, gB) / floorH, dot(V, gN) / 4.5) + vec3(1e-5, 1e-5, 0.0), ro = vec3(fx, fy, 0.0);
+    vec2 tA = (step(0.0, rd.xy) - ro.xy) / rd.xy;
+    float tz = -1.0 / min(rd.z, -1e-4), tHit = min(min(tA.x, tA.y), tz), sh = 0.62;
+    vec3 hp = ro + rd * tHit;
+    if (tHit == tz) sh = 0.5 + 0.28 * step(0.42, hp.y); else if (tHit == tA.y) sh = rd.y > 0.0 ? 1.0 : 0.38;
+    interior *= sh * mix(1.0, 0.5, clamp(-hp.z, 0.0, 1.0));
+#else
+    interior *= 0.5 + 0.2 * rh;
+#endif
+    if (!shop && wyLocal > 1.0 - blind * 0.85) interior = mix(vec3(0.8, 0.78, 0.72), vec3(0.68, 0.7, 0.74), rh) * 0.75;
+    interior = mix(interior, vec3(0.42, 0.42, 0.4), far);
+    glassTint = cat > 4.5 ? mix(vec3(0.34, 0.46, 0.54), vec3(0.46, 0.5, 0.5), fract(seed * 5.7)) : vec3(0.2, 0.22, 0.24);
+    vec3 frameCol = fract(seed * 3.3) < 0.5 ? vec3(0.06, 0.065, 0.07) : vec3(0.42, 0.43, 0.42);
+    albedo = mix(albedo, frameCol, inWin * frame);
+    if (door) { interior *= 0.5; frame = max(frame, inWin * box(fx, 0.5 - 0.04 / cellW, 0.5 + 0.04 / cellW, wx)); pane = inWin * (1.0 - frame); }
+    float day = shop ? 0.32 : cat > 4.5 ? 0.07 : 0.14, on = step(0.86, hash12(room + 23.0)) * (1.0 - far);
+    emis = pane * interior * (day + on * vec3(0.55, 0.42, 0.26));
+    // each pane sits a little out of true
+    float tilt = 0.012 * (1.0 - far);
+    paneN = normalize(gN + gT * (hash12(room + 5.1) - 0.5) * tilt + gB * (hash12(room + 9.4) - 0.5) * tilt);
+    wash = hash12(room + 15.7);
+    headShade = 1.0 - 0.45 * inWin * (1.0 - smoothstep(0.0, 0.3, wmax.y - pm.y)) * (1.0 - far);  // the lintel shades the top
+    albedo *= 1.0 - 0.4 * box(pm.y, wmin.y - 0.14, wmin.y, max(fwidth(pm.y), 1e-3)) * box(fx, r.x - 0.02, r.y + 0.02, wx) * (1.0 - far) * step(cat, 4.5) * valid; // shade under the sill
+    if (shop) { // awnings and fascias over the shopfronts: canvas colours, no lettering
+      float sign = box(fy, 0.8, 0.95, wy) * box(fx, 0.03, 0.97, wx) * valid * step(0.25, hash12(vec2(floor(col / 2.0), sid) + 57.0)) * (1.0 - far);
+      float k = hash12(vec2(floor(col / 2.0), sid) + 71.0);
+      albedo = mix(albedo, k < 0.3 ? vec3(0.02, 0.09, 0.06) : k < 0.5 ? vec3(0.03, 0.04, 0.09) : k < 0.7 ? vec3(0.16, 0.02, 0.025) : k < 0.85 ? vec3(0.32, 0.29, 0.22) : vec3(0.03), sign);
+    }
+  }
+  vec2 l = lightAt(vPos, gN);
+  l.x *= ${detail ? 'suitShadow(vPos)' : '1.0'};
+  vec3 c = lit(albedo * (1.0 - pane), n, l) * headShade;
+  if (pane > 0.001) {
+    // glass: mostly a mirror of the city and the sky; low down, of the dark street
+    vec3 R = reflect(V, paneN); R.y = abs(R.y) < 0.02 ? 0.02 : R.y;
+    float graze = pow(1.0 - max(-dot(V, paneN), 0.0), 4.0);
+    vec3 mirror = textureLod(uEnv, R, farK * 2.5).rgb, F = mix(glassTint, vec3(1.0), graze * 0.85);
+    float open = mix(l.y * l.y, 1.0, smoothstep(0.0, 0.5, R.y));
+    c += pane * (mirror * F * mix(0.35, 1.0, open) * headShade + emis * mix(0.5, 1.0, l.y));
+    // the sun in the glass
+    vec3 wob = gT * (vnoise(st * 0.8 + seed * 9.0) - 0.5) + gB * (vnoise(st * 0.8 + 31.0 + seed * 9.0) - 0.5);
+    float s = max(dot(reflect(V, normalize(paneN + wob * 0.035)), uSun), 0.0);
+    c += pane * uSunCol * l.x * step(0.0, dot(gN, uSun)) * (pow(s, 900.0) * 9.0 + pow(s, 80.0) * 0.3 + pow(s, 7.0) * 0.06 + 0.045 * max(dot(paneN, uSun), 0.0) * (0.4 + wash));
+  }
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+
+// ---------------------------------------------------------------- ground
+export const GROUND_VERT = /* glsl */ `
+#include <common>
+${VDEPTH_PARS}
+varying vec3 vPos;
+void main() { vec4 w = vec4(position.x + cameraPosition.x, 0.0, position.z + cameraPosition.z, 1.0); vPos = w.xyz; gl_Position = projectionMatrix * viewMatrix * w;
+${VDEPTH('0.008')}
+}`;
+const RIPPLE = /* glsl */ `
+float ripple(vec2 p, float t) {
+  p += 3.2 * vec2(vnoise(p * 0.11 + t * 0.03), vnoise(p * 0.11 + 9.0 - t * 0.03));
+  float h = 0.3 * sin(dot(p, vec2(0.92, 0.39)) * 1.1 + t * 1.1) + 0.28 * sin(dot(p, vec2(-0.45, 0.89)) * 1.6 - t * 1.4 + 1.3);
+  h += 0.22 * sin(dot(p, vec2(0.2, -0.98)) * 2.7 + t * 1.9 + 4.0) + 0.9 * (vnoise(p * 0.8 + vec2(t * 0.25, -t * 0.18)) - 0.5);
+  return h;
+}
+// the same woods and lawns as parkTrees() (streets.ts), for the ground under trees too far away to be drawn
+float h3(ivec2 q) {
+  uint h = (uint(q.x) * 0x27d4eb2du) ^ (uint(q.y) * 0x165667b1u) ^ (77u * 0x9e3779b1u);
+  h = (h ^ (h >> 15)) * 0x85ebca6bu; h = (h ^ (h >> 13)) * 0xc2b2ae35u;
+  return float(h ^ (h >> 16)) / 4294967296.0;
+}
+float n3(vec2 p) { ivec2 i = ivec2(floor(p)); vec2 g = fract(p); g = g * g * (3.0 - 2.0 * g); return mix(mix(h3(i), h3(i + ivec2(1, 0)), g.x), mix(h3(i + ivec2(0, 1)), h3(i + ivec2(1, 1)), g.x), g.y); }
+`;
+const SURFACES = /* glsl */ `
+float asphaltWear(vec2 p) { return vnoise(p * 0.045) * 0.5 + vnoise(p * 0.7) * 0.25 + vnoise(p * vec2(0.21, 2.3)) * 0.25; }
+vec3 asphalt(vec2 p, float near) {
+  float w = asphaltWear(p);
+  vec3 c = vec3(0.066, 0.066, 0.07) * (0.72 + 0.6 * w);
+  c = mix(c, c * 1.5, smoothstep(0.62, 0.7, vnoise(p * vec2(0.13, 0.19) + 40.0)) * 0.25 * near);  // patches of newer or older tar
+  return c;
+}
+// New York sidewalk: pale concrete flags, 1.5 m square, each a shade of its own, dark joints
+vec3 flags(vec2 p, float near) {
+  vec2 q = p / 1.52, g = fract(q), w = fwidth(q);
+  float fine = near * (1.0 - smoothstep(0.15, 0.6, max(w.x, w.y))), joint = 1.0 - smoothstep(0.008, 0.02 + max(w.x, w.y), min(min(g.x, 1.0 - g.x), min(g.y, 1.0 - g.y)));
+  vec3 c = vec3(0.245, 0.236, 0.218) * (0.82 + 0.36 * vnoise(p * 0.07));
+  return c * mix(1.0, (0.9 + 0.2 * hash12(floor(q))) * (1.0 - 0.45 * joint), fine);
+}
+`;
+export const groundFrag = (high: boolean) => /* glsl */ `
+#include <common>
+${NOISE}${LIGHT}${SURF}${TILES}${RIPPLE}${SURFACES}
+uniform sampler2D uMask; uniform vec4 uMaskRect; uniform float uTime;
+varying vec3 vPos;
+void main() {
+  vec2 p = vPos.xz, uv = (p - uMaskRect.xy) / uMaskRect.zw;
+  float d = distance(cameraPosition, vPos), near = 1.0 - smoothstep(120.0, 420.0, d);
+  vec2 edge = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+  vec3 m = texture2D(uMask, vec2(uv.x, 1.0 - uv.y)).rgb * edge.x * edge.y;
+  vec2 fw = fwidth(p); float soft = clamp(max(fw.x, fw.y) * 0.12, 0.04, 0.5);
+  float water = smoothstep(0.5 - soft, 0.5 + soft, m.g), park = smoothstep(0.42 - soft, 0.42 + soft, m.r + (vnoise(p * 0.3) - 0.5) * 0.12);
+  float road = smoothstep(0.45 - soft, 0.55 + soft, m.b) * (1.0 - tileFade(p));
+  vec3 V = normalize(vPos - cameraPosition), n = vec3(0.0, 1.0, 0.0), c;
+  vec2 l = lightAt(vPos, n);
+  if (water < 0.99) {
+    vec3 grass = vec3(0.092, 0.112, 0.042) * (0.7 + 0.6 * vnoise(p * 0.018 + 3.7));
+    float lawn = n3(p / 95.0) * 0.65 + n3(p / 34.0 + vec2(9.0, 0.0)) * 0.35, wood = smoothstep(0.44, 0.5, lawn) * smoothstep(80.0, 105.0, length(p));
+    grass = mix(grass, vec3(0.026, 0.038, 0.013) * (0.5 + 1.1 * vnoise(p * 0.14)), wood * mix(0.45, 0.92, smoothstep(300.0, 900.0, d)));
+    grass *= mix(1.0, 0.55 + 0.9 * vnoise(p * 1.7), 0.35 * near);
+    vec3 tg = texture(uSurf, vec3(p / SCALE[8], 8.0)).rgb, tp = texture(uSurf, vec3(p / SCALE[7], 7.0)).rgb;
+    grass *= mix(1.0, tg.b * 2.0, 0.75 * near);
+    vec3 pave = vec3(0.2, 0.194, 0.182) * (0.75 + 0.5 * vnoise(p * 0.07)) * (0.92 + 0.16 * vnoise(p * 0.9)) * mix(1.0, tp.b * 2.0, 0.6 * near);
+    vec3 a = mix(pave, grass, park);
+    a = mix(a, asphalt(p, near), road);
+    vec2 tn = mix(tp.rg, tg.rg, park) * 2.0 - 1.0;
+    l.x *= suitShadow(vPos);
+    c = lit(a, normalize(n + vec3(tn.x, 0.0, tn.y) * 0.5 * near), l);
+  }
+  if (water > 0.01) {
+    float t = uTime, e = 0.12, amp = 0.05 * clamp(190.0 / d - 0.06, 0.0, 1.0);
+    ${high ? 'vec2 slope = vec2(ripple(p + vec2(e, 0.0), t) - ripple(p - vec2(e, 0.0), t), ripple(p + vec2(0.0, e), t) - ripple(p - vec2(0.0, e), t)) * (amp / (2.0 * e));'
+      : 'float r0 = ripple(p, t); vec2 slope = vec2(ripple(p + vec2(0.2, 0.0), t) - r0, ripple(p + vec2(0.0, 0.2), t) - r0) * (amp * 5.0);'}
+    // the long swell and gusts that are still seen from far up
+    slope += (vec2(vnoise(p * 0.02 + t * 0.05), vnoise(p * 0.02 + 17.0 - t * 0.05)) - 0.5) * 0.06 * (0.25 + 0.75 * exp(-d / 900.0));
+    vec3 wn = normalize(vec3(-slope.x, 1.0, -slope.y)), R = reflect(V, wn); R.y = max(abs(R.y), 0.03);
+    float F = 0.04 + 0.96 * pow(1.0 - max(dot(-V, wn), 0.0), 5.0);
+    vec3 deep = vec3(0.012, 0.03, 0.036) * (0.8 + 0.4 * vnoise(p * 0.006));
+    vec3 w = deep * (uSkyCol * 1.4 + uSunCol * 0.35 * l.x) + textureLod(uSky, R, 1.0).rgb * F * 0.9;
+    // glitter: many small facets around the mirrored sun
+    vec3 H = normalize(uSun - V); float nh = max(dot(normalize(vec3(-slope.x * 1.5, 1.0, -slope.y * 1.5)), H), 0.0);
+    w += uSunCol * l.x * (pow(nh, 420.0) * 2.6 + pow(nh, 60.0) * 0.10);
+    c = water > 0.99 ? w : mix(c, w, water);
+  }
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+export const ROAD_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec2 aUv; attribute vec2 aWay;
+varying vec3 vPos; varying vec2 vUv2; varying vec2 vWay;
+void main() { vPos = position; vUv2 = aUv; vWay = aWay; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+#include <logdepthbuf_vertex>
+}`;
+export const ROAD_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${NOISE}${LIGHT}${SURF}${SURFACES}
+uniform float uFade;
+varying vec3 vPos; varying vec2 vUv2; varying vec2 vWay;
+void main() {
+  if (uFade < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= uFade) discard;
+  #include <logdepthbuf_fragment>
+  vec2 p = vPos.xz;
+  float d = distance(cameraPosition, vPos), near = 1.0 - smoothstep(120.0, 420.0, d), W = vWay.x, x = vUv2.x, s = vUv2.y, e = vWay.y - s, end = min(s, e);
+  float wx = max(fwidth(x), 0.004), ws = max(fwidth(s), 0.004);
+  float tar = texture(uSurf, vec3(p / SCALE[6], 6.0)).b, flag = texture(uSurf, vec3(p / SCALE[7], 7.0)).b, cover = 1.0; // (sampled outside the branches: derivatives)
+  vec3 a = asphalt(p, near) * mix(1.0, tar * 2.0, 0.8 * near);
+#ifdef MAPPED
+  bool line = W > 0.0;
+  if (W < -2.5) { // kerb: a granite edge and a dark gutter
+    a *= 1.0 - 0.4 * smoothstep(-0.7, -0.25, x);
+    a = mix(a, vec3(0.29, 0.285, 0.27), smoothstep(-wx, wx, x));
+  } else if (W < -1.5) a = flags(p, near) * mix(1.0, flag * 2.0, 0.6 * near);
+  if (line) { cover = 0.0;
+#else
+  {
+#endif
+  float inside = smoothstep(-0.2, 0.2, end), wear = 0.55 + 0.45 * smoothstep(0.25, 0.6, vnoise(p * 2.1) * 0.6 + vnoise(p * 0.4) * 0.4);
+  // tyre tracks: a little darker and smoother
+  float lanes = max(1.0, floor((W * 2.0 - 4.4) / 3.1 + 0.3)), lw = (W * 2.0 - 4.4) / lanes, lx = (x + W - 2.2) / lw;
+  a *= 1.0 - 0.16 * inside * box(abs(fract(lx) - 0.5) * lw, 0.45, 1.15, 0.25) * step(0.0, lx) * step(lx, lanes);
+  if (W > 3.2) {
+    float paint = 0.0;
+    // lane lines: 3 m dashes every 9 m; the line between lanes and parked cars on wide streets
+    if (lanes > 1.5) { float k = floor(lx + 0.5); paint = box((lx - k) * lw, -0.06, 0.06, wx) * step(0.5, k) * step(k, lanes - 0.5) * box(mod(s, 9.0), 0.5, 3.5, ws) * smoothstep(9.0, 10.0, end); }
+    // zebra: bars 0.45 m wide along the street, 1.1 m apart, 3 m deep, then the stop line
+    float bars = abs(mod(x + 0.55, 1.1) - 0.55); bars = mix(1.0 - smoothstep(0.22 - wx, 0.22 + wx, bars), 0.41, smoothstep(0.3, 0.9, wx));
+    paint = max(paint, bars * box(end, 1.2, 4.4, ws) * step(abs(x), W - 0.6));
+    paint = max(paint, box(end, 5.6, 5.95, ws) * step(abs(x), W - 2.2));
+    a = mix(a, vec3(0.5, 0.5, 0.47), paint * wear * 0.9); cover = max(cover, paint * wear);
+  }
+  }
+#ifdef MAPPED
+  if (cover < 0.4) discard;
+#else
+  // kerb: a granite edge and a dark gutter
+  float k = W - abs(x), kerb = box(k, -0.1, 0.2, wx) * inside * step(0.0, end);
+  a *= 1.0 - 0.45 * box(k, 0.2, 0.75, wx) * inside;
+  a = mix(a, vec3(0.27, 0.265, 0.25), kerb);
+#endif
+  vec3 n = vec3(0.0, 1.0, 0.0), V = normalize(vPos - cameraPosition);
+  vec2 l = lightAt(vPos, n); l.x *= suitShadow(vPos);
+  vec3 c = lit(a, n, l);
+  // low sun on tar: a faint sheen
+  float g = pow(1.0 - max(-V.y, 0.0), 5.0);
+  c += textureLod(uEnv, vec3(V.x, max(-V.y, 0.05), V.z), 5.0).rgb * g * 0.22 * l.y + uSunCol * l.x * pow(max(dot(reflect(V, n), uSun), 0.0), 24.0) * 0.12;
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+
+// ---------------------------------------------------------------- trees: pictures of ez-tree models seen from the side, from 40 degrees and from above
+export const TREE_VERT = /* glsl */ `
+#include <common>
+${VDEPTH_PARS}
+attribute vec4 iTree; // x, z, height, kind + turn
+uniform vec2 uTreeFar;
+varying vec2 vUv2; varying vec3 vPos; varying vec3 vMid;
+flat varying vec3 vRight; flat varying vec3 vBack; flat varying float vTint; flat varying float vRad;
+const float ASPECT[4] = float[4](0.851, 1.017, 0.854, 0.916);
+void main() {
+  float kind = floor(iTree.w), rnd = fract(iTree.w) / 0.99, h = iTree.z, w = h * ASPECT[int(kind)] * (0.8 + 0.42 * fract(rnd * 57.31));
+  vec3 mid = vec3(iTree.x, h * 0.5, iTree.y), e = cameraPosition - mid; float d = length(e), dh = max(length(e.xz), 1e-3);
+  float el = atan(e.y, dh) * 57.3 + (rnd - 0.5) * 14.0, keep = 1.0 - smoothstep(uTreeFar.x, uTreeFar.y, d + rnd * 90.0);
+  if (keep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 back = vec3(e.x / dh, 0.0, e.z / dh), right = vec3(back.z, 0.0, -back.x), up; float row, tall;
+  if (el < 22.0) { row = 0.0; up = vec3(0.0, 1.0, 0.0); tall = h; }
+  else if (el < 62.0) { row = 1.0; up = vec3(0.0, 0.766, 0.0) - back * 0.643; tall = h * 0.766 + w * 0.643; }
+  else { row = 2.0; up = vec3(0.0, 0.139, 0.0) - back * 0.99; tall = w; }
+  float turn = rnd > 0.5 ? 1.0 : -1.0; // half of them mirrored
+  vec3 p = mid + right * position.x * w * 0.5 * keep + up * position.y * tall * 0.5 * keep;
+  if (row > 0.5) p.y += row > 1.5 ? h * 0.12 : 0.0;
+  vUv2 = vec2((kind + 0.5 + position.x * 0.496 * turn) / 4.0, 1.0 - (row + 0.5 - position.y * 0.496) / 3.0);
+  vPos = p; vMid = mid; vRight = right * turn; vBack = back; vTint = rnd; vRad = w * 0.5;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  ${VDEPTH()}
+}`;
+export const TREE_FRAG = /* glsl */ `
+#include <common>
+${LIGHT}
+uniform sampler2D uTree, uTreeN;
+varying vec2 vUv2; varying vec3 vPos; varying vec3 vMid;
+flat varying vec3 vRight; flat varying vec3 vBack; flat varying float vTint; flat varying float vRad;
+void main() {
+  vec4 t = texture2D(uTree, vUv2);
+  vec2 px = fwidth(vUv2) * vec2(1024.0, 768.0);
+  if (t.a * (1.0 + 0.25 * log2(max(max(px.x, px.y), 1.0))) < 0.5) discard;
+  vec3 m = texture2D(uTreeN, vUv2).rgb; vec2 xy = m.rg * 2.0 - 1.0;
+  vec3 n = normalize(vRight * xy.x + vec3(0.0, xy.y, 0.0) + vBack * sqrt(max(0.05, 1.0 - dot(xy, xy))));
+  vec3 a = pow(t.rgb, vec3(2.2)); float leaf = step(a.r, a.g * 1.02);
+  a *= mix(vec3(1.0), mix(vec3(1.75, 1.12, 0.8), vec3(0.8, 0.8, 1.05), vTint) * (0.85 + 0.5 * fract(vTint * 31.7)), leaf);
+  vec2 l = lightAt(vPos, vec3(0.0));
+  float ao = m.b, sun = max(dot(n, uSun) * 0.8 + 0.2, 0.0), thru = leaf * pow(max(dot(normalize(vPos - cameraPosition), uSun), 0.0), 3.0) * 0.5;
+  vec3 c = a * (uSunCol * l.x * (sun * ao + thru * ao) * 1.15 + (uSkyCol * (0.6 + 0.4 * n.y) + uBounce * 0.3) * l.y * ao);
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+
+// ---------------------------------------------------------------- cars
+export const CAR_VERT = /* glsl */ `
+#include <common>
+${VDEPTH_PARS}
+attribute vec3 color; attribute vec4 iCar; // x, z, heading, colour (< 0: another model's)
+uniform vec3 uPaint[11]; uniform float uCarFar;
+varying vec3 vPos, vN, vCol; varying float vGloss;
+void main() {
+  float s = sin(iCar.z), c = cos(iCar.z); mat3 R = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
+  vPos = R * position + vec3(iCar.x, 0.0, iCar.y); vN = R * normal;
+  if (distance(cameraPosition.xz, iCar.xy) > uCarFar) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  bool paint = color.r > 0.99; vCol = paint ? uPaint[int(iCar.w + 0.5)] : color; vGloss = paint ? 0.5 : color.b < 0.055 && color.b > 0.045 ? 1.0 : 0.0;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  ${VDEPTH()}
+}`;
+export const CAR_FRAG = /* glsl */ `
+#include <common>
+${LIGHT}
+varying vec3 vPos, vN, vCol; varying float vGloss;
+void main() {
+  vec3 n = normalize(vN), V = normalize(vPos - cameraPosition), R = reflect(V, n);
+  vec2 l = lightAt(vPos, vec3(0.0));
+  float F = vGloss * (0.06 + 0.8 * pow(1.0 - max(-dot(V, n), 0.0), 4.0));
+  vec3 c = lit(vCol, n, l) * mix(0.55, 1.0, smoothstep(0.1, 0.7, vPos.y)) + textureLod(uEnv, vec3(R.x, max(R.y, 0.02), R.z), 3.0).rgb * F * l.y;
+  c += uSunCol * l.x * vGloss * pow(max(dot(R, uSun), 0.0), 60.0) * 0.8;
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
