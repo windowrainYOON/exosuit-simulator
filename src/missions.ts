@@ -145,9 +145,9 @@ export const MISSIONS: Mission[] = [
     key: ['키를 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.'], text: '손을 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.', res: '', tip: '양손을 벌리면 추력이 켜집니다. 아무것도 누르지 마세요.', now: (l) => yes(l.hard, 1 - (l.suit.pos.y - l.floor) / 170, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
   // Attacks
   { id: 'beam', title: '손 빔', art: 'aim', start: { mode: 'hover', y: 45 }, modes: ['hover'], shoot: 'beam', need: 1, demo: [[1.6, {}], [0.8, { rt: 1 }]],
-    text: '', res: '', tip: '상자가 빨간색일 때 누르세요. 맞을 때까지 떼면 안 됩니다.', say: ['① 가운데 원을 노란 점에 1초. 빨간 상자가 뜹니다.', '② FIRE를 누르고 있으세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `손 빔 ${cap(l.kills, 3)}/3`] },
+    text: '', res: '', tip: '상자가 빨간색일 때 누르세요. 맞을 때까지 떼면 안 됩니다.', say: ['① 가운데 원을 드론에 1초. 빨간 상자가 뜹니다.', '② FIRE를 누르고 있으세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `손 빔 ${cap(l.kills, 3)}/3`] },
   { id: 'missile', title: '유도 미사일', art: 'missile', start: { mode: 'cruise', y: 260, v: 42 }, modes: ['cruise'], shoot: 'missile', need: 1, demo: [[1.8, {}], [0.25, { rt: 1 }], [0.7, {}]],
-    text: '', res: '', tip: '순항 중에 멀리 있는 표적을 락온하고 짧게 누르세요.', say: ['① 멀리 있는 노란 점에 원을 1초 맞추세요.', '② FIRE를 톡 누르세요. 알아서 쫓아갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `미사일 ${cap(l.kills, 3)}/3`] },
+    text: '', res: '', tip: '순항 중에 멀리 있는 표적을 락온하고 짧게 누르세요.', say: ['① 멀리 있는 드론에 원을 1초 맞추세요.', '② FIRE를 톡 누르세요. 알아서 쫓아갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `미사일 ${cap(l.kills, 3)}/3`] },
   { id: 'chest', title: '가슴 빔', art: 'chest', start: { mode: 'hover', y: 45 }, modes: ['hover', 'ground'], shoot: 'chest', need: 1, demo: [[1.4, {}], [1.5, { lt: 1, rt: 1 }]],
     text: '', res: '', tip: '두 FIRE를 함께 1초 넘게 누르고 계세요. 한쪽만 누르면 손 빔입니다.', say: ['① 표적 무리에 원을 맞춰 락온하세요.', '② 양쪽 FIRE를 함께 누르고 1초 버티세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `가슴 빔 ${cap(l.kills, 3)}/3`] },
   { id: 'snipe', title: '저격', art: 'snipe', start: { mode: 'hover', y: 95 }, modes: ['hover'], shoot: 'rocket', need: 1, demo: [[0.8, {}], [2, { rt: 1 }], [0.8, {}]],

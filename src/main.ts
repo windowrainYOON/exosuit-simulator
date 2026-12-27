@@ -15,7 +15,7 @@ import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
 import { Effects, Nozzle, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
-import { nextStep, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
+import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import './style.css';
@@ -28,12 +28,14 @@ const params = new URLSearchParams(location.search);
 const mapName = params.get('map') === 'blocks' ? 'blocks' : 'manhattan';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['low', 'high', 'old'].includes(gfxAsked);
-let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep'), Date.now()) ?? (mobile ? PHONE : 0);
-// If the browser itself died within seconds of the last start (out of memory on a small phone), start a step lower.
+let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep2'), Date.now()) ?? (mobile ? PHONE : 0);
+// If the browser itself died within seconds of the last two starts (out of memory on a small phone), start a step lower.
 if (gfxAuto && STEPS[gfxStep].look !== 'old') {
-  if (store.get('gfxBoot') === '1') { gfxStep = nextStep(gfxStep, devicePixelRatio); store.set('gfxStep', `${gfxStep}:${Date.now()}`); }
-  store.set('gfxBoot', '1');
+  const died = +(store.get('gfxBoot') || 0); // starts in a row that ended within seconds; one alone can be a quick reload or a closed app
+  if (died >= 2) { gfxStep = nextStep(gfxStep, devicePixelRatio); store.set('gfxStep2', `${gfxStep}:${Date.now()}`); }
+  store.set('gfxBoot', String(died >= 2 ? 1 : died + 1));
   addEventListener('pagehide', () => store.set('gfxBoot', ''));
+  addEventListener('visibilitychange', () => { if (document.hidden) store.set('gfxBoot', ''); });
 }
 /** The old look, chosen or fallen back to. */
 let old = STEPS[gfxStep].look === 'old';
@@ -804,7 +806,7 @@ function toggleGui() {
   gui = new GUI({ title: 'Tuning (G)' });
   // Kept for the next visit; changing it loads the page again. Auto forgets the steps it had taken.
   if (mapName === 'manhattan') gui.add({ gfx: gfxAuto ? 'auto' : gfxAsked }, 'gfx', { [`자동 (지금 ${{ high: '높음', low: '낮음', lite: '최소', old: '이전 그래픽' }[old ? 'old' : STEPS[gfxStep].look]})`]: 'auto', 낮음: 'low', 높음: 'high', '이전 그래픽': 'old' }).name('그래픽 품질').onChange((v: string) => {
-    store.set('gfx', v); store.set('gfxStep', '');
+    store.set('gfx', v); store.set('gfxStep2', '');
     const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
   });
   gui.add({ go: () => { toggleGui(); training.show(true); } }, 'go').name('비행 훈련 목록');
@@ -1175,7 +1177,7 @@ async function takeStep(i: number) {
   if (changing || old) return;
   changing = true;
   const was = STEPS[gfxStep].look, { look } = STEPS[i];
-  gfxStep = i; if (gfxAuto) store.set('gfxStep', `${i}:${Date.now()}`);
+  gfxStep = i; if (gfxAuto) store.set('gfxStep2', `${i}:${Date.now()}`);
   renderer.setPixelRatio(pixels());
   try {
     if (look === 'old') { city?.dispose(); city = null; oldLook(); }
@@ -1193,7 +1195,7 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => { // ev
 document.addEventListener('visibilitychange', () => watch.reset(2000));
 
 function frame(now: number) {
-  if (gfxAuto && !old && !changing) { const n = nextStep(gfxStep, devicePixelRatio); if (watch.add(now - last, n === OLD)) void takeStep(n); }
+  if (gfxAuto && !old && !changing) { const n = slower(gfxStep, devicePixelRatio); if (n !== null && watch.add(now - last)) void takeStep(n); }
   requestAnimationFrame(frame);
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;

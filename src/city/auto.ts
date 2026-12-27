@@ -1,10 +1,12 @@
 // Automatic quality: watches the time between frames and says when to take a step down.
 export const STEPS = [
   { look: 'high', px: 2 }, { look: 'high', px: 1 }, // desktop starts at the first
-  { look: 'low', px: 1.5 }, { look: 'low', px: 1 }, { look: 'lite', px: 0.8 }, // phones at the first of these
-  { look: 'old', px: 1 }, // the plain grey boxes
+  { look: 'low', px: 1.5 }, { look: 'low', px: 1 }, { look: 'lite', px: 0.8 }, { look: 'lite', px: 0.7 }, // phones at the first of these
+  { look: 'old', px: 1 }, // the plain grey boxes: only when the city cannot run (slow frames never lead here)
 ] as const;
 export const PHONE = 2, OLD = STEPS.length - 1;
+/** The step down for slow frames, or null at the last one that still shows the city. */
+export const slower = (i: number, dpr: number): number | null => { const n = nextStep(i, dpr); return n === OLD ? null : n; };
 /** The next step down that changes something on a screen of this pixel ratio. */
 export function nextStep(i: number, dpr: number): number {
   if (i >= OLD) return OLD;

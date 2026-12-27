@@ -1,10 +1,10 @@
 // Draws every drone: one BatchedMesh for all bodies (all kinds, near and far versions), one for the blurred rotor discs, one
-// point cloud for lamps glowing in the distance and the far markers. Three draw calls whatever flies.
+// point cloud for lamps glowing in the distance. Three draw calls whatever flies.
 import * as THREE from 'three';
 import { droneTexture } from './textures';
 import type { Model, ModelName } from './models';
 
-export const NEAR = { high: 110, low: 55 }, FAR = 1100, MARK = [200, 330] as const; // m: detailed up to, light version up to, marker fades in
+export const NEAR = { high: 110, low: 55 }, FAR = 5000; // m: detailed up to, light version up to (nothing but the drone itself and its lamp shows where it is)
 /** What one drone hands to the renderer each frame. */
 export interface Look { model: ModelName; pos: THREE.Vector3; quat: THREE.Quaternion; paint: THREE.Color; /** 1 = in the sun. */ sun: number; /** m driven (wheels) */ roll: number; steer: number; /** 0 fresh .. 1 burnt */ char: number; /** Rotor clock, s: stands still when the rotors do. */ clock: number; /** Rotor speed 0..1 for the discs. */ spin: number; mark: THREE.Color | null }
 
@@ -63,7 +63,7 @@ export class DroneRenderer {
     dm.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vD;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvD = vec3(position.xz, length(instanceMatrix[1].xyz));');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vD;').replace('#include <color_fragment>', `float r = length(vD.xy), an = atan(vD.y, vD.x); if (r > 1.0) discard; diffuseColor.a = vD.z * (0.2 + 0.1 * sin(an * 2.0 + r * 1.5) + 0.04 * smoothstep(0.86, 0.98, r)) * smoothstep(0.08, 0.2, r) * smoothstep(1.0, 0.985, r); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.5, 0.12), smoothstep(0.86, 0.9, r) * 0.45);`); };
     this.discs = new THREE.InstancedMesh(disc, dm, capacity * 8); this.discs.frustumCulled = false; this.discs.count = 0; this.discs.renderOrder = 4;
-    // Lamps and markers
+    // Lamps
     this.dotA = new Float32Array(capacity * 2 * 8); const ib = new THREE.InterleavedBuffer(this.dotA, 8), dg = new THREE.BufferGeometry(); ib.setUsage(THREE.DynamicDrawUsage);
     dg.setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0)); dg.setAttribute('aCol', new THREE.InterleavedBufferAttribute(ib, 4, 3)); dg.setAttribute('aSize', new THREE.InterleavedBufferAttribute(ib, 1, 7));
     this.dots = new THREE.Points(dg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { uPx: u.uPx },
@@ -87,7 +87,7 @@ export class DroneRenderer {
           this.q.setFromUnitVectors(Y, this.v.set(w[4], w[5], w[6])); this.m2.makeRotationFromQuaternion(this.q).setPosition(w[0], w[1], w[2]).scale(this.v.set(w[3], L.spin * (1 - Math.max(0, d - 180) / 80), w[3])); this.discs.setMatrixAt(nd++, this.m2.premultiply(this.m));
         }
       }
-      if (L.mark) { const a = Math.min(1, Math.max(0, (d - MARK[0]) / (MARK[1] - MARK[0]))); if (a > 0) this.dot(L.pos.x, L.pos.y, L.pos.z, L.mark, a, 9); if (d < 700 && now * 0.9 % 1 > 0.72) this.dot(L.pos.x, L.pos.y + 0.6, L.pos.z, this.c.set(L.model === 'pod' || L.model === 'hauler' ? 0xffa010 : 0xff3020), 0.95, -Math.max(12, 900 / Math.max(d, 10))); }
+      if (L.mark) { if (d < 1500 && now * 0.9 % 1 > 0.72) this.dot(L.pos.x, L.pos.y + 0.6, L.pos.z, this.c.set(L.model === 'pod' || L.model === 'hauler' ? 0xffa010 : 0xff3020), 0.95, -Math.max(12, 900 / Math.max(d, 10))); }
     }
     this.inst.needsUpdate = true; this.discs.count = nd; this.discs.instanceMatrix.needsUpdate = nd > 0; this.discs.visible = nd > 0;
     const A = this.dots.geometry.getAttribute('position') as THREE.InterleavedBufferAttribute; A.data.needsUpdate = true; this.dots.geometry.setDrawRange(0, this.np); this.dots.visible = this.np > 0;
