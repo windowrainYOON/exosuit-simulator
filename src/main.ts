@@ -643,7 +643,7 @@ function kill(i: number, by: Kind) {
 function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
-  if (i === undefined) { if (!snipe && !aims.length) snipe = { side, t: 0, adj: false }; return; } // nothing locked: sniper mode
+  if (i === undefined) { if (!snipe && !aims.length && (!drill || drill === 'rocket' || drill === 'hunt')) snipe = { side, t: 0, adj: false }; return; } // nothing locked: sniper mode (not while another attack is taught)
   // Under BEAM_RANGE a press starts a repulsor charge (cruise: letting go early turns it into a missile, short press =
   // missile, long press = beam). Beyond BEAM_RANGE a missile at once, in every mode.
   if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
