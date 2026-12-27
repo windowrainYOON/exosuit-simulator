@@ -137,7 +137,7 @@ const tyre = (b: Builder, x: number, z: number, r: number, w: number) => {
 export function pod(far: boolean) {
   const b = new Builder(far), n = far ? 8 : 20;
   b.home().loft([[2.58, 1.5, 0.9, 1.06, 5], [2.42, 1.86, 1.5, 1.24, 5], [1.95, 2.04, 1.96, 1.44, 5.5], [1.2, 2.1, 2.1, 1.51, 6], [-2.3, 2.1, 2.1, 1.51, 6], [-2.52, 1.98, 1.98, 1.51, 6], [-2.6, 1.8, 1.8, 1.5, 6]], n, WHITE, (i, j, m) => { const a = j / m; return (i === 1 || i === 2) && a > 0.04 && a < 0.46 ? (i === 1 ? GLASS : PAINT) : i === 3 && (a > 0.95 || a < 0.02 || (a > 0.47 && a < 0.55)) ? PAINT : a > 0.6 && a < 0.9 ? DARK : i === 3 && a > 0.55 && a < 0.6 ? PAINT : null; });
-  b.at(0, 0.5, 0).box(1.9, 0.3, 5.0, DARK, 0.05); b.at(0, 0.05, 0).box(2.05, 0.02, 5.1, SHADE);
+  b.at(0, 0.5, 0).box(1.9, 0.3, 5.0, DARK, 0.05); b.at(0, 0.05, 0).box(1.75, 0.02, 4.5, SHADE);
   b.both((s) => {
     for (const z of [1.75, -0.95, -1.85]) { tyre(b, s * 0.98, z, 0.42, 0.28); if (!far) b.at(s * 1.03, 0.9, z).box(0.12, 0.1, 1.0, BLACK, 0.04); }
     b.at(s * 0.68, 0.98, 2.56).box(0.42, 0.12, 0.08, lamp(0xffffff), 0.02); b.at(s * 0.78, 1.0, -2.6).box(0.2, 0.3, 0.06, lamp(0xff2418), 0.02);
@@ -154,7 +154,7 @@ export function pod(far: boolean) {
 /** Driverless hauler: a low six-wheel platform with a sensor arch in front and two small containers. 5.8 m. */
 export function hauler(far: boolean) {
   const b = new Builder(far);
-  b.at(0, 0.05, 0).box(2.1, 0.02, 5.7, SHADE); b.at(0, 0.72, 0).box(2.0, 0.3, 5.7, DARK, 0.06); b.at(0, 0.92, -0.45).box(2.1, 0.12, 4.7, STEEL, 0.03);
+  b.at(0, 0.05, 0).box(1.8, 0.02, 4.9, SHADE); b.at(0, 0.72, 0).box(2.0, 0.3, 5.7, DARK, 0.06); b.at(0, 0.92, -0.45).box(2.1, 0.12, 4.7, STEEL, 0.03);
   b.home().loft([[2.98, 1.5, 0.42, 0.74, 5], [2.86, 1.96, 0.66, 0.82, 5], [2.3, 2.1, 0.92, 0.94, 5], [1.95, 2.1, 0.92, 0.94, 5]], far ? 8 : 16, PAINT, (i, j, m) => (i === 1 && j / m > 0.06 && j / m < 0.44 ? GLASS : j / m > 0.6 && j / m < 0.9 ? DARK : null));
   b.both((s) => {
     for (const z of [1.95, -1.1, -2.1]) { tyre(b, s * 0.98, z, 0.46, 0.32); if (!far) b.at(s * 1.0, 1.0, z).box(0.36, 0.06, 1.04, BLACK, 0.02); }
