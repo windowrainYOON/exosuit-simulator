@@ -17,6 +17,7 @@ import { Effects, Nozzle, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
 import { nextStep, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
+import { Drones, FILMS, World } from './drones';
 import './style.css';
 
 const mobile = matchMedia('(pointer: coarse)').matches;
@@ -337,7 +338,7 @@ const thrustFeel = new ThrustFeel(); // weight of thrust (camera, flames, body, 
 let brakeCam = 0; // camera share of the airbrake, eased
 const airbrake = new Airbrake(); // back flaps: visual only, driven by the real slowdown and the brake input
 
-// Hostiles: yellow points. Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
+// Hostiles: unarmed cargo, taxi, film and ground drones (src/drones/; yellow points until their models are there). Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
 // for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the lock closest to the aim (repulsor under
 // 300 m, homing missile beyond). A hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
 const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
@@ -369,36 +370,42 @@ function placeGround(k: number, cx: number, cz: number) {
   gFrom[k] = a; gTo[k] = road.adj[a][Math.floor(ernd() * road.adj[a].length)] ?? a; gT[k] = 0;
 }
 for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
+const drones = new Drones(scene, new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0 };
+enemies.forEach((e, i) => (isGround(i) ? drones.road(i, gFrom[i - AIR_N], gTo[i - AIR_N], e) : drones.place(i, e, star)));
+for (let k = 0; k < FILMS; k++) { enemies[AIR_N - 1 - k].set(0, -1000, 0); respawnAt[AIR_N - 1 - k] = performance.now() + 9000 + k * 22000; } // the film drones come one after another
+drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || STEPS[gfxStep].look === 'low' ? 'low' : 'high').catch((e) => console.error('drones:', e));
 /** Respawn hostile i near the suit. */
 function respawnEnemy(i: number) {
-  eTurn[i] = 0;
   if (drill && i < DRILL_N && placeTarget(i)) return;
-  if (isGround(i)) { placeGround(i - AIR_N, suit.pos.x, suit.pos.z); enemies[i].set(road.x[gFrom[i - AIR_N]], 1, road.z[gFrom[i - AIR_N]]); }
-  else placeEnemy(enemies[i], false, suit.pos.x, suit.pos.z);
+  if (isGround(i)) { const k = i - AIR_N; placeGround(k, suit.pos.x, suit.pos.z); drones.road(i, gFrom[k], gTo[k], enemies[i]); }
+  else drones.place(i, placeEnemy(enemies[i], false, suit.pos.x, suit.pos.z), star);
 }
-const ENEMY_SPEED = 28, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
 // Practice targets of the flight training: the first DRILL_N hostiles stand near the aim, at the range of the attack to learn, in
 // plain sight; the first ones still, later ones drifting. Out of sight or left behind, they come back in front. All others are
 // away while one attack is taught; in the free practice ('hunt') they are back, the first few still easy.
 const DRILL_N = 4, DRILL = { beam: [120, 190, 3], missile: [650, 950, 3], chest: [110, 130, 3], rocket: [800, 1200, 1], hunt: [130, 260, 4] } as const; // m from, to, how many
 const EASY_HUNT = 8; // of the 15 in the free practice
 let drill: Kind | 'hunt' | null = null, drillKills = 0, drillN = 0; // drillN: placed so far
-const lostT = [0, 0, 0, 0], easy = enemies.map(() => 1); // s out of reach; share of ENEMY_SPEED
+const lostT = [0, 0, 0, 0], easy = enemies.map(() => 1); // s out of reach; 1 = flies its rounds, less = practice target: share of 28 m/s
 /** Straight through the aim point, from the camera. */
 const aimRay = () => { camera.updateMatrixWorld(); return new THREE.Vector3(0, 0.1, 0.5).unproject(camera).sub(camera.position).normalize(); };
 function placeTarget(i: number) {
   if (!drill || i >= DRILL[drill][2] || (drill === 'hunt' && drillKills >= EASY_HUNT)) return false;
   const [d0, d1] = DRILL[drill], ray = aimRay(), e = enemies[i], n = drillN++, mate = drill === 'chest' ? enemies.findIndex((_, k) => k < 3 && k !== i && alive(k)) : -1;
   easy[i] = drill === 'hunt' ? 0.25 : drill === 'beam' && drillKills > 0 ? 0.1 : 0;
-  eHead[i] = Math.atan2(ray.x, ray.z) + (n % 2 ? 1 : -1) * Math.PI / 2; // drifts across the view
-  if (mate >= 0) { e.copy(enemies[mate]).add(new THREE.Vector3(-ray.z, 0, ray.x).setLength(i > mate ? 3.5 : -3.5)).setY(enemies[mate].y + (i % 2 ? 1.5 : -1)); return true; } // the chest beam takes a group
+  const show = () => { // a rotor craft: they can hang still
+    drones.place(i, e, star, drill === 'rocket' || (drill !== 'chest' && n % 3 === 1) ? 'lifter' : 'quad');
+    const d = drones.list[i]; d.easy = easy[i]; d.face = Math.atan2(ray.x, ray.z) + (n % 2 ? 1 : -1) * Math.PI / 2; d.yaw = d.face + (easy[i] ? 0 : 0.6); // drifts across the view
+    return true;
+  };
+  if (mate >= 0) { e.copy(enemies[mate]).add(new THREE.Vector3(-ray.z, 0, ray.x).setLength(i > mate ? 7.5 : -7.5)).setY(enemies[mate].y + (i % 2 ? 2 : -1.5)); return show(); } // the chest beam takes a group
   const el = THREE.MathUtils.clamp(Math.asin(ray.y), -0.12, 0.2), yaw = Math.atan2(ray.x, ray.z), side = n % 2 ? 1 : -1, step = drill === 'missile' ? 0.07 : drill === 'rocket' ? 0.022 : drill === 'hunt' ? 0.3 : 0.17;
   for (let t = 0; t < 40; t++) { // the first one right at the aim, the next ones beside it; further aside or higher while something is in the way
     const a = yaw + (n === 0 && t === 0 ? 0 : side * (t % 2 ? -1 : 1) * step * (0.6 + 0.5 * (n % 3) + t * 0.12)), d = d0 + (d1 - d0) * ernd();
     e.set(camera.position.x + Math.sin(a) * d, Math.max(10, camera.position.y + Math.tan(el) * d + (t > 12 ? (t - 12) * 6 : 0)), camera.position.z + Math.cos(a) * d);
-    if (!inBuilding(e.x, e.z, e.y, 8) && clearLine(camera.position, e) && clearLine(suit.pos, e)) return true;
+    if (!inBuilding(e.x, e.z, e.y, 8) && clearLine(camera.position, e) && clearLine(suit.pos, e)) return show();
   }
-  return true;
+  return show();
 }
 function setDrill(k: Kind | 'hunt' | null) {
   const was = drill, now = performance.now(); drill = k; drillKills = drillN = 0; lostT.fill(0);
@@ -409,6 +416,7 @@ function setDrill(k: Kind | 'hunt' | null) {
     easy[i] = 1;
     if (k && i < DRILL[k][2]) { e.set(0, -1000, 0); respawnAt[i] = now + 700 + i * 60; } // once the camera has settled
     else if (k && k !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = Infinity; }
+    else if (drones.isFilm(i)) { if (!alive(i) || !k) { e.set(0, -1000, 0); respawnAt[i] = now + 3000 + (AIR_N - 1 - i) * (k ? 7000 : 20000); } }
     else if (!alive(i)) { respawnAt[i] = 0; respawnEnemy(i); }
   });
 }
@@ -425,40 +433,17 @@ function tendDrill(dt: number) {
     if (lostT[i] > 3 || zoom) { lostT[i] = 0; drillN = zoom ? 1 : 0; locked.delete(i); detected.delete(i); placeTarget(i); }
   }
 }
-// Air hostiles wander at ~100 km/h on curving paths: the turn rate drifts at random; a building ahead forces a hard turn; past
-// 4 km from the suit they turn back toward it, past 5 km they reappear near it (so most stay around the player).
+// Each kind moves in its own way (drones/fly.ts), at about 100 km/h in the air and 40 on the road; far from the suit they turn back
+// toward it, past 5 km they reappear near it (so most stay around the player). Film drones come to the player by themselves, not while a lesson is flown.
 function moveEnemies(dt: number) {
   tendDrill(dt);
+  const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z);
   enemies.forEach((e, i) => {
-    if (!alive(i) || !easy[i]) return;
-    if (isGround(i)) {
-      const k = i - AIR_N;
-      let a = gFrom[k], b = gTo[k];
-      gT[k] += GROUND_SPEED * dt;
-      let len = Math.hypot(road.x[b] - road.x[a], road.z[b] - road.z[a]);
-      while (gT[k] >= len) { // next edge: not back, unless a dead end; far from the suit, the neighbour closest to it
-        gT[k] -= len;
-        const next = road.adj[b].filter((c) => c !== a), opts = next.length ? next : road.adj[b];
-        const far = Math.hypot(road.x[b] - suit.pos.x, road.z[b] - suit.pos.z) > 4000;
-        const c = far ? opts.reduce((p, q) => (Math.hypot(road.x[q] - suit.pos.x, road.z[q] - suit.pos.z) < Math.hypot(road.x[p] - suit.pos.x, road.z[p] - suit.pos.z) ? q : p))
-          : opts[Math.floor(Math.random() * opts.length)];
-        a = gFrom[k] = b; b = gTo[k] = c;
-        len = Math.hypot(road.x[b] - road.x[a], road.z[b] - road.z[a]) || 1;
-      }
-      const f = gT[k] / len;
-      e.set(road.x[a] + (road.x[b] - road.x[a]) * f, 1, road.z[a] + (road.z[b] - road.z[a]) * f);
-      if (Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z) > 5000) respawnEnemy(i);
-      return;
-    }
-    const ox = e.x - suit.pos.x, oz = e.z - suit.pos.z, od = Math.hypot(ox, oz);
-    if (od > 5000) { respawnEnemy(i); return; }
-    eTurn[i] = THREE.MathUtils.clamp(eTurn[i] + (Math.random() - 0.5) * 1.5 * dt, -0.35, 0.35);
-    const a = eHead[i], fx = Math.sin(a), fz = Math.cos(a);
-    if (inBuilding(e.x + fx * 40, e.z + fz * 40, e.y, 8) || inBuilding(e.x + fx * 15, e.z + fz * 15, e.y, 8)) eTurn[i] = Math.sign(eTurn[i] || 1) * 1.6;
-    else if (od > 4000) eTurn[i] = Math.sign(fz * -ox - fx * -oz || 1) * 0.6; // back toward the suit
-    eHead[i] += eTurn[i] * dt;
-    const nx = e.x + Math.sin(eHead[i]) * ENEMY_SPEED * easy[i] * dt, nz = e.z + Math.cos(eHead[i]) * ENEMY_SPEED * easy[i] * dt;
-    if (!inBuilding(nx, nz, e.y, 2)) e.set(nx, e.y, nz); // never into a wall: turn in place instead
+    if (!alive(i)) return;
+    if (drones.isFilm(i) && training.now && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
+    drones.step(i, e, star, dt, easy[i] < 1);
+    const d = Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z);
+    if (d > (drones.isFilm(i) ? 900 : 5000) && (!drones.isFilm(i) || suit.vel.length() < 40)) respawnEnemy(i); // a film drone left behind catches up once he is slower
   });
 }
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
@@ -466,7 +451,8 @@ const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
 enemyGeo.setAttribute('color', new THREE.Float32BufferAttribute(enemies.flatMap((_, i) => (isGround(i) ? [1, 0.45, 0.1] : [1, 0.87, 0.2])), 3));
 // Geometries below are rewritten every frame, so their bounding spheres go stale: never frustum-cull them.
 const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assign(new THREE.Points(g, m), { frustumCulled: false });
-scene.add(points(enemyGeo, new THREE.PointsMaterial({ vertexColors: true, size: 7, sizeAttenuation: false, fog: false })));
+const enemyDots = points(enemyGeo, new THREE.PointsMaterial({ vertexColors: true, size: 7, sizeAttenuation: false, fog: false }));
+scene.add(enemyDots); // until the models are there
 const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
@@ -613,7 +599,7 @@ function fireChest() {
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
     const t = e.clone().sub(from).dot(dir);
-    if (t > 0 && t < len && e.clone().sub(from).addScaledVector(dir, -t).length() < CHEST_R) kill(i, 'chest');
+    if (t > 0 && t < len && e.clone().sub(from).addScaledVector(dir, -t).length() < CHEST_R + drones.hit(i)) kill(i, 'chest');
   });
   chestTo.copy(from).addScaledVector(dir, len);
   chestBeam.aim(from, chestTo); chestBeam.fire(0.45);
@@ -633,10 +619,13 @@ const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: num
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number, by: Kind) {
   training.hit(by); if (drill) drillKills++;
-  const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
-  f.position.copy(enemies[i]);
-  scene.add(f); flashes.push({ m: f, age: 0 });
-  respawnAt[i] = performance.now() + (drill && i < DRILL[drill][2] ? 900 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
+  if (drones.renderer) drones.crash(i, suit.pos, by === 'missile' || by === 'rocket');
+  else {
+    const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
+    f.position.copy(enemies[i]);
+    scene.add(f); flashes.push({ m: f, age: 0 });
+  }
+  respawnAt[i] = performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
 /** One shot per click at the lock closest to the aim point that no missile is already chasing. side: +1 = left (LT), -1 = right (RT). */
@@ -778,9 +767,10 @@ function updateMissiles(dt: number) {
     if (f.age > 0.4) { scene.remove(f.m); f.m.geometry.dispose(); flashes.splice(j, 1); }
   }
   const now = performance.now();
-  enemies.forEach((_, i) => { if (respawnAt[i] && now > respawnAt[i]) { respawnEnemy(i); respawnAt[i] = 0; } });
+  enemies.forEach((_, i) => { if (respawnAt[i] && now > respawnAt[i]) { if (drones.isFilm(i) && training.now && drill !== 'hunt') { respawnAt[i] = now + 3000; return; } respawnEnemy(i); respawnAt[i] = 0; } });
   moveEnemies(dt);
-  enemyGeo.setFromPoints(enemies);
+  enemyDots.visible = !drones.renderer;
+  if (enemyDots.visible) enemyGeo.setFromPoints(enemies);
 }
 let ltWas = false, rtWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
@@ -1087,11 +1077,13 @@ function drawTargets() {
   c.lineWidth = 1.5;
   c.font = `${Math.max(10, Math.round(H / 45))}px ui-monospace, Menlo, monospace`;
   c.textAlign = 'center';
-  const box = (i: number, color: string) => {
-    const t = scr[i], b = 13;
+  const box = (i: number, color: string, rkt = false) => {
+    const t = scr[i], b = Math.max(13, Math.min(H * 0.3, (drones.reach(i) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
     c.strokeStyle = c.fillStyle = color;
     c.strokeRect(t.x - b, t.y - b, b * 2, b * 2);
-    c.fillText(`${Math.round(t.d)}`, t.x, t.y + b + 9);
+    if (rkt) c.strokeRect(t.x - b - 6, t.y - b - 6, b * 2 + 12, b * 2 + 12);
+    c.fillText(`${Math.round(t.d)}`, t.x, t.y + b + (rkt ? 17 : 9));
+    return b;
   };
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
@@ -1102,13 +1094,11 @@ function drawTargets() {
       .sort((a, b) => a[0].aim - b[0].aim)[0]?.[1] ?? null;
   } else snipeLock = null;
   for (const r of rockets) if (scr[r.t].on) { // a rocket's target keeps its lock until the hit
-    box(r.t, 'rgba(255,60,60,0.95)');
-    c.strokeRect(scr[r.t].x - 19, scr[r.t].y - 19, 38, 38);
+    box(r.t, 'rgba(255,60,60,0.95)', true);
   }
   if (snipeLock !== null) {
-    box(snipeLock, 'rgba(255,60,60,0.95)');
-    c.strokeRect(scr[snipeLock].x - 19, scr[snipeLock].y - 19, 38, 38);
-    c.fillText('RKT', scr[snipeLock].x, scr[snipeLock].y - 24);
+    const b = box(snipeLock, 'rgba(255,60,60,0.95)', true);
+    c.fillText('RKT', scr[snipeLock].x, scr[snipeLock].y - b - 11);
   }
   // Radar: heading-up (camera), 2.2 km range, top right.
   const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
@@ -1822,6 +1812,7 @@ function frame(now: number) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
+  drones.draw(alive, camera, paused ? 0 : real * (slow ? 0.25 : 1) * (snipe ? 0.25 : 1), now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   renderer.render(scene, camera);
 
   frames++;
