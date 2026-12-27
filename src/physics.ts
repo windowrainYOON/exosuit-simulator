@@ -398,7 +398,8 @@ export class Suit {
       // Only the differential roll is reversed (user choice): diagonal x right = left wing down (bank -); differential y left up, right down = right.
       // Sideways alone (both sticks together or one stick): no roll, the reaction turns the path (stick right = left turn).
       // Only a stick pushed diagonally (x and y both past diagDz) shifts the weight and banks, by that stick's x.
-      const diag = (x: number, y: number) => (Math.abs(x) > cfg.diagDz && Math.abs(y) > cfg.diagDz ? x : 0);
+      // A thumb pulled straight down swings sideways a little: x within diagArc of the y throw is that arc, not a diagonal.
+      const diag = (x: number, y: number) => (Math.abs(x) > Math.max(cfg.diagDz, cfg.diagArc * Math.abs(y)) && Math.abs(y) > cfg.diagDz ? x : 0);
       const bx = clamp(diag(xL, yL) + diag(xR, yR), -1, 1), bxOn = Math.abs(bx) >= 0.05;
       const yawIn = bxOn ? 0 : sxOn ? sx : 0;
       if (yawIn && !this.gcas) this.vel.applyAxisAngle(Y, shape(clamp(yawIn, -1, 1)) / 82 * cfg.cruiseYawRate * heavy * dt); // shape() tops out at 82

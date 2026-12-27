@@ -47,6 +47,7 @@ export const cfg = {
   airbrake: 2, // drag multiplier at full brake
   cruiseYawRate: 1.2, // rad/s path turn at full sideways stick (no bank)
   diagDz: 0.3, // cruise: a stick needs x and y both past this to count as diagonal (bank)
+  diagArc: 0.5, // cruise: share of the y throw that sideways may reach before the stick counts as diagonal (thumbs swing in an arc)
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
   rollRateMax: 11.55, // rad/s continuous roll at full differential y
