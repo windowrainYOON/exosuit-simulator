@@ -99,6 +99,8 @@ export const cfg = {
   runSpeed: 8.39, // (30.2 km/h) m/s on the ground with the stick past runStick
   runStick: 0.98, // ground: stick throw that switches walk to run (held runHold; near full throw)
   runHold: 0.3, // s past runStick before a walk becomes a run
+  runGrace: 0.25, // s a run outlives the stick leaving full throw (flicking to another direction)
+  turnRate: 9, // rad/s the body turns on the ground toward where it goes
   walkStick: 0.9, // ground: up to this throw is always a walk (walkSpeed here); a run drops back to a walk under it
   lookRate: 2.5, // rad/s ground turn with the right stick
   launchStick: 0.7, // hover (in the air): both sticks pushed out past this charge a launch kick

@@ -757,7 +757,7 @@ function updateMissiles(dt: number) {
     if (chestT === 0) { // aim first: pick the lock closest to the aim and turn the body to face it
       const i = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
       chestAt = i !== undefined ? enemies[i].clone() : null;
-      if (chestAt) dragYaw = THREE.MathUtils.euclideanModulo(Math.atan2(chestAt.x - suit.pos.x, chestAt.z - suit.pos.z) - suit.heading + Math.PI, 2 * Math.PI) - Math.PI;
+      if (chestAt) dragYaw = THREE.MathUtils.euclideanModulo(Math.atan2(chestAt.x - suit.pos.x, chestAt.z - suit.pos.z) - (suit.mode === 'ground' ? suit.look : suit.heading) + Math.PI, 2 * Math.PI) - Math.PI;
     }
     chestT += dt;
   } else chestT = 0, chestFired = false; // hover / ground only
@@ -1239,9 +1239,11 @@ function frame(now: number) {
     // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
     if (suit.mode !== 'hover' && suit.mode !== 'ground') dragYaw = 0;
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
-    if (turn) { dragYaw -= turn; suit.heading += turn; suit.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Y, turn)); }
+    if (turn && suit.mode === 'ground') { dragYaw -= turn; suit.look += turn; } // the view; a standing body goes with it
+    else if (turn) { dragYaw -= turn; suit.heading += turn; suit.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Y, turn)); }
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
     suit.water = waterAt(suit.pos.x, suit.pos.z);
+    suit.faceLook = aims.length > 0 || chestT > 0 || !!snipe || stance > 0;
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y; // vy0: the fall speed before a touchdown
       suit.step(inp);
@@ -1360,7 +1362,7 @@ function frame(now: number) {
         wL = wW + wJ + wS;
         // Strafe / back-pedal: the legs swing toward the travel direction (up to 90° off), backward plays the loop reversed.
         let back = 1;
-        ang = Math.atan2(vLoc.x, vLoc.z);
+        ang = suit.mode === 'ground' ? 0 : Math.atan2(vLoc.x, vLoc.z); // walking: always forward, the body turns there
         if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
         ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
         if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + (w / wL) / c[n].dur, 0); // each clip at its own cadence
@@ -1388,7 +1390,7 @@ function frame(now: number) {
     }
   }
   // Running: torso leans ~20 deg toward the travel direction (strafing leans sideways); a clip carries its own lean.
-  runDir.lerp(suit.running && vLoc.lengthSq() > 0.25 ? vLoc.normalize() : new THREE.Vector3(0, 0, 1), Math.min(1, real * 6));
+  runDir.set(0, 0, 1); // a run is always forward
   if (runDir.lengthSq() > 1e-4) runAxis.set(runDir.z, 0, -runDir.x).normalize(); // Y x travel: tips the head toward it
   const runLean = 0.35 * runS * (1 - animW);
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(runAxis, runLean));
@@ -1650,7 +1652,7 @@ function frame(now: number) {
   const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
   // Tumble, slam and the hard-landing stun: the camera ignores the body's spin (keeps the travel heading) and eases in.
   const settling = suit.mode === 'flip' || suit.slam || suit.stun > 0;
-  const bodyYaw = cruise || settling || suit.mode === 'fall' || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
+  const bodyYaw = suit.mode === 'ground' && !settling ? suit.look : cruise || settling || suit.mode === 'fall' || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
   dragS += ((lookId !== -1 && !cruise ? 1 : 0) - dragS) * Math.min(1, real * 6);
   // Steep cruise climb past 70 deg, the vertical climb, and a loop until the nose points down again:
   // sit low and off to the side like a wingman instead of trailing under the feet.
@@ -1660,7 +1662,7 @@ function frame(now: number) {
   if (!paused) vcS += ((suit.vClimb ? 1 : 0) - vcS) * Math.min(1, real * 1.5);
   if (!paused && suit.vClimb) camYaw += 0.3 * real; // vertical climb: the camera slowly circles the rising suit
   // Cruise: the camera yaw holds through the wingman phase and while inverted (the heading flips 180 deg over the top),
-  // then swings back smoothly. Ground: locked to the body (look and turn move together).
+  // then swings back smoothly. Ground: locked to the view direction (suit.look), whatever way the body runs.
   const yawK = cruise ? (climbS > 0.02 || inverted ? 0 : Math.min(1, real * 4)) : suit.mode === 'ground' && lookId === -1 ? 1 : Math.min(1, real * 6);
   const dYaw = paused ? 0 : Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * yawK;
   camYaw += dYaw;
@@ -1678,9 +1680,9 @@ function frame(now: number) {
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
   const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
-  const turnRate = Math.atan2(Math.sin(suit.heading - lastHeading), Math.cos(suit.heading - lastHeading)) / Math.max(real, 1e-3);
-  lastHeading = suit.heading;
-  const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
+  const viewYaw = suit.mode === 'ground' ? suit.look : suit.heading, turnRate = Math.atan2(Math.sin(viewYaw - lastHeading), Math.cos(viewYaw - lastHeading)) / Math.max(real, 1e-3);
+  lastHeading = viewYaw;
+  const leadWant = THREE.MathUtils.clamp(-turnRate * 0.8 + (cruise || suit.mode === 'ground' ? 0 : suit.vel.dot(rightV) * 0.15), -1, 1);
   if (!paused) lead += (leadWant - lead) * Math.min(1, real * 2);
   // Hover: close behind the suit, ~1.8 m at rest out to 7 m at speed. Cruise: 7 m scaled by the dolly zoom.
   // Walking: thighs up in frame (~3 m); running: further out (~4.5 m).
@@ -1762,10 +1764,11 @@ function frame(now: number) {
     if (camWalls.update(paused ? 0 : real, suit.pos, camera.position, (1 - snipeS) * (1 - atkS)) && Math.max(climbS, vcS) > 0.01) camera.lookAt(tmp.copy(lookP).lerp(suit.pos, Math.max(climbS, vcS)));
     rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos), 1 - 0.55 * Math.max(snipeS, atkS))); // (the aiming cameras are close on purpose)
   } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
-  if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose
-    camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(att.nose, cruise ? 0.45 : 0.2);
+  if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose (on the ground: along the view)
+    const nose = suit.mode === 'ground' ? new THREE.Vector3(Math.sin(suit.look), 0, Math.cos(suit.look)) : att.nose;
+    camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(nose, cruise ? 0.45 : 0.2);
     camera.up.copy(att.up);
-    camera.lookAt(camera.position.clone().add(att.nose));
+    camera.lookAt(camera.position.clone().add(nose));
   }
   // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
   // Ground: the right stick y tilts the view (held). Otherwise the tilt holds while hovering hands-off.
@@ -1788,7 +1791,7 @@ function frame(now: number) {
     setArrow(dbg.vel, suit.pos, suit.vel, 0.2);
   }
 
-  drawHud(att.pitch, att.roll, att.hdg,
+  drawHud(att.pitch, att.roll, suit.mode === 'ground' ? (360 - ((suit.look * 57.3) % 360)) % 360 : att.hdg,
     [(speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
     [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`]);
   drawTargets();

@@ -569,6 +569,40 @@ describe('ground (walking)', () => {
     expect(run(landed(), { lx: 1 }, 1).vel.x).toBeLessThan(-cfg.runSpeed + 0.5); // stick right = -X
     expect(run(landed(), { rx: 0.5 }, 0.5).heading).toBeLessThan(-0.3);
   });
+  it('stick back turns the body round and runs that way, forward; the view stays', () => {
+    const s = run(landed(), { ly: 1 }, 1), look = s.look; let slide = 0, back = 0, ran = 0;
+    for (let i = 0; i < 90; i++) { // the thumb takes 0.1 s through the middle
+      s.step({ ...ZERO_INPUT, ly: Math.max(-1, 1 - i / 3) });
+      const f = new Vector3(Math.sin(s.heading), 0, Math.cos(s.heading)), v = s.vel.clone().setY(0);
+      if (i > 45) { back = Math.min(back, v.dot(f)); slide = Math.max(slide, v.clone().addScaledVector(f, -v.dot(f)).length()); if (s.running) ran++; }
+    }
+    expect(s.look).toBe(look);
+    expect(Math.abs(Math.abs(s.heading) - Math.PI)).toBeLessThan(0.05);
+    expect(s.vel.z).toBeLessThan(-cfg.runSpeed + 0.5);
+    expect(ran).toBe(44); expect(back).toBe(0); expect(slide).toBeLessThan(0.3);
+  });
+  it('walks and runs forward in every stick direction', () => {
+    for (let k = 0; k < 16; k++) for (const t of [0.6, 1]) {
+      const a = (k / 16) * 2 * Math.PI, s = run(landed(), { lx: Math.sin(a) * t, ly: Math.cos(a) * t }, 1.5), go = Math.atan2(s.vel.x, s.vel.z);
+      expect(Math.abs(Math.atan2(Math.sin(go - s.heading), Math.cos(go - s.heading)))).toBeLessThan(0.05);
+      expect(Math.abs(Math.atan2(Math.sin(go + a), Math.cos(go + a)))).toBeLessThan(0.05); // right of the view = -X
+      expect(Math.hypot(s.vel.x, s.vel.z)).toBeGreaterThan(t === 1 ? cfg.runSpeed - 0.5 : 0.5 * cfg.walkSpeed);
+    }
+  });
+  it('the right stick turns the view; a standing body goes with it, a running one follows the view', () => {
+    const s = run(landed(), { rx: 0.5 }, 0.6); run(s, {}, 0.5);
+    expect(s.look).toBeLessThan(-0.3); expect(s.heading).toBeCloseTo(s.look, 2);
+    const r = run(landed(), { ly: 1 }, 1); run(r, { ly: 1, rx: 0.5 }, 0.6);
+    expect(r.look).toBeLessThan(-0.3); expect(Math.abs(r.heading - r.look)).toBeLessThan(0.2);
+  });
+  it('after a run toward the camera the body stays; it faces the view to take off or to attack, and never backs up then', () => {
+    const s = run(landed(), { ly: -1 }, 1.5); run(s, {}, 1);
+    expect(Math.abs(s.heading)).toBeGreaterThan(3);
+    const f = run(landed(), { ly: -1 }, 1.5); f.faceLook = true; run(f, { ly: -1 }, 1);
+    expect(Math.abs(f.heading)).toBeLessThan(0.05); expect(Math.hypot(f.vel.x, f.vel.z)).toBeLessThan(0.1);
+    run(s, { to: 1 }, cfg.takeoffHold + 0.05); run(s, {}, DT);
+    expect(s.mode).toBe('hover'); expect(Math.abs(s.heading)).toBeLessThan(0.05);
+  });
   it('take-off while running goes straight into cruise along the run, climbing; walking or standing launches into hover', () => {
     const r = landed();
     run(r, { ly: 1 }, 1); // running

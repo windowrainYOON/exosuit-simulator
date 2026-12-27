@@ -73,9 +73,12 @@ export const MISSIONS: Mission[] = [
     text: '양손을 안쪽으로 조금 모아 땅까지 내려가세요.', res: '땅까지 내려갑니다.', tip: '끝까지 모으면 추력이 꺼져 떨어집니다. 절반만 모으세요.',
     now: (l) => { const h = Math.max(0, l.suit.pos.y - cfg.comHeight - l.floor); return yes(l.suit.mode === 'ground', 1 - h / 12, `남은 높이 ${Math.ceil(h)} m`); } },
   { id: 'walk', title: '걷기', art: 'walk', start: GROUND, modes: ['ground'], need: 0.3, demo: [[0.5, {}], [2.5, { ly: 0.8 }]],
-    text: '왼손을 위로 미세요. 오른손 좌우는 방향입니다.', res: '걷습니다. J와 L은 방향입니다.', tip: '두 손을 한 번 떼고, 왼손만 위로 미세요.', now: (l) => m(l.gone, 5) },
+    text: '왼손을 미는 쪽으로 걷습니다. 위로 밀어 보세요.', res: '걷습니다. J와 L은 방향입니다.', tip: '두 손을 한 번 떼고, 왼손만 위로 미세요.', now: (l) => m(l.gone, 5) },
   { id: 'run', title: '달리기', art: 'run', start: GROUND, modes: ['ground'], need: 0.95, demo: [[0.5, {}], [2.5, { ly: 1 }]], hold: (s) => s.running,
     text: '왼손을 끝까지 밀고 계세요. 곧 달립니다.', res: '달립니다.', tip: '스틱 끝까지 밀어야 달립니다. 조금 덜 밀면 걷기입니다.', now: (l) => sec(l.held, 2) },
+  { id: 'runback', title: '달리다 돌아서기', art: 'run', start: GROUND, modes: ['ground'], need: 0.95, demo: [[0.3, {}], [1.4, { ly: 1 }], [1.8, { ly: -1 }]], hold: (s) => s.running,
+    text: '', res: '', tip: '민 쪽으로 몸이 돌아 달립니다. 화면은 그대로입니다.', key: [, '① Shift + W로 달리세요.', '② 달리면서 Shift + S로 바꾸세요.'], say: [, '① 왼손을 끝까지 위로 밀어 달리세요.', '② 그대로 왼손만 끝까지 아래로. 몸이 돌아 달립니다.'],
+    phase: (l) => (l.held >= 0.5 ? 2 : 1), now: (l) => yes(l.face > 2.6 && l.suit.running, Math.min(0.9, l.face / Math.PI + (l.held >= 0.5 ? 0.2 : 0)), `${int(l.face * D)}/180°`) },
   { id: 'jump', title: '점프', art: 'jump', start: GROUND, modes: ['ground'], need: 1, demo: [[0.7, {}], [0.2, { to: 1 }], [1.3, {}]],
     text: 'TAKE OFF를 짧게 톡 누르세요.', res: '', tip: '0.5초 안에 떼야 점프입니다. 길게 누르면 이륙합니다.', now: (l) => yes(l.jumped, 0, '0/1') },
   { id: 'takeoff', title: '이륙', art: 'launch', start: GROUND, modes: ['ground', 'hover'], need: 1, demo: [[0.5, {}], [0.9, { to: 1 }], [1.2, {}]],
@@ -161,7 +164,7 @@ export type Chapter = { id: string; name: string; about: string; ids: string[] }
 export const CHAPTERS: Chapter[] = [
   { id: 'basic', name: '기본', about: '처음이라면 여기부터', ids: ['fwd', 'yaw', 'up', 'land', 'takeoff', 'cruise', 'speed', 'turn', 'beam'] },
   { id: 'hover', name: '호버', about: '앞뒤, 옆, 수직 이동과 도약', ids: ['fwd', 'back', 'side', 'yaw', 'up', 'down', 'kick'] },
-  { id: 'ground', name: '지상', about: '착지, 달리기, 이륙', ids: ['land', 'walk', 'run', 'jump', 'takeoff', 'runoff'] },
+  { id: 'ground', name: '지상', about: '착지, 달리기, 이륙', ids: ['land', 'walk', 'run', 'runback', 'jump', 'takeoff', 'runoff'] },
   { id: 'cruise', name: '순항', about: '가속, 감속, 선회, 급정지', ids: ['cruise', 'speed', 'brake', 'turn', 'flat', 'tilt', 'stop'] },
   { id: 'acro', name: '곡예', about: '롤, 피치업, 배럴 롤, 루프', ids: ['wheel', 'rollpull', 'barrelR', 'barrelL', 'loop', 'immel', 'push', 'vclimb', 'over', 'rocket'] },
   { id: 'fall', name: '낙하와 착지', about: '자유 낙하, 옥상, 히어로 착지', ids: ['drop', 'dive', 'relight', 'gcas', 'soft', 'roof', 'hero'] },
@@ -172,7 +175,7 @@ export const CHAPTERS: Chapter[] = [
 export function stage(s: Suit, st: Start, x = 0, z = 0, heading = 0, floor = 0) {
   s.reset();
   s.stun = 0; s.hardLanded = false;
-  s.pos.set(x, floor + cfg.comHeight + st.y, z); s.heading = heading; s.mode = st.mode;
+  s.pos.set(x, floor + cfg.comHeight + st.y, z); s.heading = s.look = heading; s.mode = st.mode;
   const Y = new Vector3(0, 1, 0), X = new Vector3(1, 0, 0), h = new Quaternion().setFromAxisAngle(Y, heading), f = new Vector3(0, 0, 1).applyQuaternion(h);
   s.q.copy(h); s.onGround = st.mode === 'ground';
   if (st.mode === 'cruise') {

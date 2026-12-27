@@ -79,6 +79,9 @@ export class Suit {
   altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
   running = false; // ground: stick past runStick
   runT = 0; // ground: s the stick has been held past runStick
+  look = 0; // ground: where the view faces (rad about +Y, like heading); the left stick is read in it, the body turns on its own. Elsewhere = heading
+  faceLook = false; // ground, set by the attacks: the body turns to the view
+  private lastLook = 0; private follow = false; private runGap = 0; // follow: standing, the body is turning after the view; runGap: s the stick has been off full throw on a run
   groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
   vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
   climbT = 0; // s spent climbing past vClimbDeg upright, not looping (vertical climb entry)
@@ -112,7 +115,7 @@ export class Suit {
     this.vel.set(0, 0, 0);
     this.q.identity();
     this.w.set(0, 0, 0);
-    this.heading = 0;
+    this.heading = this.look = this.lastLook = 0; this.follow = this.faceLook = false;
     this.mode = 'hover';
     this.stun = 0;
     this.throttle = 0;
@@ -180,7 +183,7 @@ export class Suit {
     if (this.anchorL || this.anchorR) inp = { ...inp, ly: past(this.anchorL, inp.ly), ry: past(this.anchorR, inp.ry) };
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
-    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; }
+    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; this.look = this.lastLook = this.heading; this.follow = false; }
     if (this.mode === 'ground') { this.groundStep(inp, dt); return; }
     const sx = clamp(xL + xR, -1, 1); // + = lean left
     const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
@@ -567,8 +570,8 @@ export class Suit {
     this.ground(py);
   }
 
-  /** Walking: left stick moves (forward / strafe in the heading frame), right stick x turns, both sticks
-   * pushed out charge a launch that springs the suit up to hover launchAlt above the take-off point. */
+  /** Walking: the left stick says where to go as seen in the view; the body turns there and walks or runs forward (never
+   * sideways or backward). The view stays; right stick x turns it. The take-off button jumps or launches. */
   private groundStep(inp: Input, dt: number) {
     if (Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) < 0.15) this.groundLatch = false;
     const { lx: xL, ly: yL, rx: xR } = this.groundLatch ? ZERO_INPUT : inp; // sticks still held from the descent
@@ -599,14 +602,23 @@ export class Suit {
       this.launchLatch = this.launched = true;
     } else {
       const mx = xL, my = yL, mag = Math.min(Math.hypot(mx, my), 1);
-      this.heading -= cfg.lookRate * xR * dt; // right stick right = turn right
+      this.look -= cfg.lookRate * xR * dt; // right stick right = view turns right
       // Run only after the stick is held near full throw (past runStick for runHold); it keeps running down to
       // walkStick, so up to walkStick (90%) is always a walk, reaching walkSpeed there.
       this.runT = mag >= cfg.runStick ? this.runT + dt : 0;
-      this.running = this.running ? mag >= cfg.walkStick : this.runT >= cfg.runHold;
-      const speed = mag < 0.1 ? 0 : this.running ? cfg.runSpeed : cfg.walkSpeed * Math.min(mag / cfg.walkStick, 1);
-      // Stick up = forward (+Z at heading 0), stick right = right (-X).
-      const want = speed ? new Vector3(-mx, 0, my).normalize().multiplyScalar(speed).applyAxisAngle(Y, this.heading) : new Vector3();
+      // A flick to another direction passes the middle: the run lives on for runGrace.
+      this.runGap = mag >= cfg.walkStick ? 0 : this.runGap + dt;
+      this.running = this.running ? this.runGap < cfg.runGrace : this.runT >= cfg.runHold;
+      const speed = mag < 0.1 ? 0 : this.running && mag >= cfg.walkStick ? cfg.runSpeed : cfg.walkSpeed * Math.min(mag / cfg.walkStick, 1);
+      // Stick up = away from the camera, right = right of the view (-X at look 0). The body turns there and moves only
+      // where it faces, so turning about brakes to a stop, then runs the other way.
+      const go = this.look + Math.atan2(-mx, my), turn = (to: number, rate: number) => { const e = wrapPi(to - this.heading); this.heading += Math.sign(e) * Math.min(Math.abs(e), rate * dt); return Math.abs(e) <= rate * dt; };
+      if (Math.abs(wrapPi(this.look - this.lastLook)) > 1e-5 || this.launchT > 0) this.follow = true; // standing: the body goes with the view, and faces it to take off
+      this.lastLook = this.look;
+      if (this.faceLook) turn(this.look, cfg.turnRate);
+      else if (speed) { turn(go, cfg.turnRate); this.follow = false; }
+      else if (this.follow && turn(this.look, cfg.turnRate)) this.follow = false;
+      const want = new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)).multiplyScalar(speed * Math.max(0, Math.cos(wrapPi(go - this.heading))));
       const k = Math.min(1, dt * 10);
       this.vel.set(this.vel.x + (want.x - this.vel.x) * k, this.jumping ? this.vel.y - cfg.g * dt : 0, this.vel.z + (want.z - this.vel.z) * k);
     }
