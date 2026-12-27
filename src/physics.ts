@@ -172,10 +172,12 @@ export class Suit {
     if (this.mode === 'cruise' && this.gcasFail && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) this.startFlip();
     if (this.mode === 'flip') { this.flipStep(dt); return; }
     // Vertical climb entry re-centers the sticks: the held position reads as neutral until the stick comes back.
-    // The reference follows a thumb on its way back, so easing off is neither a pull nor a push.
-    const ease = (an: number, y: number) => (an * y <= 0 || Math.abs(y) < 0.1 ? 0 : Math.sign(an) * Math.min(Math.abs(an), Math.abs(y)));
+    // The reference follows the thumb, slowly (a grip that slackens for a moment and tightens again is no
+    // new pull); between it and the center the thumb gives nothing, so easing off is neither a pull nor a push.
+    const ease = (an: number, y: number) => (an * y <= 0 || Math.abs(y) < 0.1 ? (Math.abs(an) < 0.05 ? 0 : an * Math.exp(-dt / 0.12)) : an + (y - an) * Math.min(1, dt / (Math.abs(y) > Math.abs(an) ? 1.2 : 0.8)));
+    const past = (an: number, y: number) => (!an || an * y < 0 ? y : Math.sign(an) * Math.max(0, Math.abs(y) - Math.abs(an)));
     this.anchorL = ease(this.anchorL, inp.ly); this.anchorR = ease(this.anchorR, inp.ry);
-    if (this.anchorL || this.anchorR) inp = { ...inp, ly: inp.ly - this.anchorL, ry: inp.ry - this.anchorR };
+    if (this.anchorL || this.anchorR) inp = { ...inp, ly: past(this.anchorL, inp.ly), ry: past(this.anchorR, inp.ry) };
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
     if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; }
