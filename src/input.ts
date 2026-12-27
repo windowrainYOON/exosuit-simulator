@@ -79,6 +79,9 @@ const touch: Input = { ...ZERO_INPUT };
 const triggerHeld = { lt: false, rt: false };
 /** Drag on a held touch FIRE button, x right / y up, -1..1 (sniper fine aim). */
 export const fireStick = { lt: { x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } }, rt: { x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } } };
+let missileTouch = false;
+/** The missile button (touch, F, RB / R1) is held. */
+export const missileHeld = () => missileTouch || keys.has('KeyF') || !!gamepad()?.buttons[5]?.pressed;
 const recenters: (() => void)[] = [];
 
 /** Held touch sticks: the finger's current spot becomes the new center (vertical-climb entry). */
@@ -107,6 +110,7 @@ export function setupTouch(root: HTMLElement) {
       id = -1;
       set(0, 0);
       base.style.cssText = '';
+      base.classList.remove('on'); // back to its resting place
       knob.style.transform = '';
     };
     zone.addEventListener('pointerdown', (e) => {
@@ -143,6 +147,7 @@ export function setupTouch(root: HTMLElement) {
     });
     zone.addEventListener('pointerup', end);
     zone.addEventListener('pointercancel', end);
+    zone.addEventListener('lostpointercapture', end); // hidden under the thumb (the right stick on touching down)
   }
   for (const t of ['lt', 'rt'] as const) {
     const b = root.querySelector<HTMLElement>(`.trig.${t}`)!;
@@ -154,6 +159,10 @@ export function setupTouch(root: HTMLElement) {
     b.addEventListener('pointerup', on(false));
     b.addEventListener('pointercancel', on(false));
   }
+  const ms = root.querySelector<HTMLElement>('.msl')!;
+  const setMs = (v: boolean) => () => { missileTouch = v; ms.classList.toggle('on', v); };
+  ms.addEventListener('pointerdown', (e) => { ms.setPointerCapture(e.pointerId); setMs(true)(); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) ms.addEventListener(t, setMs(false));
   const to = root.querySelector<HTMLElement>('.takeoff')!; // take-off button (shown on the ground only)
   const setTo = (v: number) => () => { touch.to = v; to.classList.toggle('on', v > 0); };
   to.addEventListener('pointerdown', (e) => { to.setPointerCapture(e.pointerId); setTo(1)(); });

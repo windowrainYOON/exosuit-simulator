@@ -9,7 +9,7 @@ import { FEEL, ThrustFeel } from './feel';
 import { ThrustAudio } from './thrustAudio';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
-import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
+import { fireStick, gamepad, missileHeld, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
 import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
@@ -304,7 +304,7 @@ function handClip(from: HandState, to: HandState, sfx: string) {
   if (from === 'beam') return 'Hand_Close_Beam' + sfx; // back to a fist (then on to the thrust hand if flying)
   return (to === 'thrust' ? (cr ? 'Cruise_Hand_Open_Thrust' : 'Hand_Open_Thrust') : cr ? 'Cruise_Hand_Close' : 'Hand_Close_Thrust') + sfx;
 }
-const takeoffBtn = document.querySelector<HTMLElement>('.takeoff')!;
+const takeoffBtn = document.querySelector<HTMLElement>('.takeoff')!, missileBtn = document.querySelector<HTMLElement>('.msl')!;
 const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
 const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
@@ -650,11 +650,23 @@ function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
   if (i === undefined) { if (!snipe && !aims.length && (!drill || drill === 'rocket' || drill === 'hunt')) snipe = { side, t: 0, adj: false }; return; } // nothing locked: sniper mode (not while another attack is taught)
-  // Under BEAM_RANGE a press starts a repulsor charge (cruise: letting go early turns it into a missile, short press =
-  // missile, long press = beam). Beyond BEAM_RANGE a missile at once, in every mode.
+  // Under BEAM_RANGE a press starts a repulsor charge (letting go early drops it); the missile button sends a missile there
+  // instead. Beyond BEAM_RANGE FIRE sends a missile at once. The same in every mode.
   if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
   else launchMissile(i, side);
   navigator.vibrate?.(30);
+}
+/** The lock within beam range closest to the aim that no missile is chasing yet: what the missile button would hit. */
+function nearLock(): number | undefined {
+  if (snipe || (drill && drill !== 'missile' && drill !== 'hunt')) return undefined; // not while another attack is taught
+  return [...locked].filter((j) => alive(j) && enemies[j].distanceTo(suit.pos) < BEAM_RANGE && !missiles.some((m) => m.t === j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
+}
+let mslSide: 1 | -1 = -1;
+/** Missile button: one missile per press at a near lock, the shoulders in turn. A hand already charging for that target stands down. */
+function fireNearMissile() {
+  const i = nearLock(); if (i === undefined) return;
+  for (let j = aims.length - 1; j >= 0; j--) if (aims[j].i === i && aims[j].t < AIM_T) aims.splice(j, 1);
+  launchMissile(i, mslSide); mslSide = mslSide === 1 ? -1 : 1; navigator.vibrate?.(30);
 }
 /** Hand repulsor shot from that hand to `to`: short cyan beam, recoil, torso jolt, braced stance; kills hostile i. */
 function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
@@ -741,9 +753,8 @@ function updateMissiles(dt: number) {
     const a = aims[j], was = a.t;
     if (alive(a.i)) a.at.copy(enemies[a.i]); // the arm tracks the target live (after the hit it holds the last spot)
     // The charge needs its button held; both buttons held means a chest charge instead.
-    const cruise = suit.mode === 'cruise', chestOk = suit.mode === 'hover' || suit.mode === 'ground';
+    const chestOk = suit.mode === 'hover' || suit.mode === 'ground';
     if (a.t < AIM_T && (!held[a.side] || (chestOk && held[1] && held[-1]))) {
-      if (cruise && !held[a.side] && alive(a.i)) launchMissile(a.i, a.side); // cruise short press = missile
       aims.splice(j, 1); continue;
     }
     a.t += dt;
@@ -791,7 +802,7 @@ function updateMissiles(dt: number) {
   enemyDots.visible = !drones.renderer;
   if (enemyDots.visible) enemyGeo.setFromPoints(enemies);
 }
-let ltWas = false, rtWas = false;
+let ltWas = false, rtWas = false, msWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
 const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir = new THREE.Vector3(0, 0, 1);
@@ -1237,6 +1248,7 @@ function frame(now: number) {
   for (const btn of padPressed()) actions[padActions[btn]]?.();
   if (inp.lt > 0 && !ltWas) fire(1);
   if (inp.rt > 0 && !rtWas) fire(-1);
+  const ms = missileHeld(); if (ms && !msWas && !paused) fireNearMissile(); msWas = ms;
   ltWas = held[1] = inp.lt > 0; rtWas = held[-1] = inp.rt > 0;
   if (snipe && !paused) { // charge runs in real time; both buttons in hover / ground = chest beam instead
     snipe.t += real;
@@ -1336,7 +1348,9 @@ function frame(now: number) {
   }
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
-  takeoffBtn.hidden = !(suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only
+  takeoffBtn.hidden = !(suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only, in the place of the right stick
+  document.body.classList.toggle('grounded', !takeoffBtn.hidden);
+  missileBtn.classList.toggle('ready', nearLock() !== undefined);
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);

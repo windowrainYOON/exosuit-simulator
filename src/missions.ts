@@ -156,7 +156,7 @@ export const MISSIONS: Mission[] = [
   { id: 'snipe', title: '저격', art: 'snipe', start: { mode: 'hover', y: 95 }, modes: ['hover'], shoot: 'rocket', need: 1, demo: [[0.8, {}], [2, { rt: 1 }], [0.8, {}]],
     text: '', res: '', say: [, '① FIRE를 누르고 계세요. 락온 없이 누르면 저격입니다.', '② 두 겹 상자가 떴습니다. FIRE를 떼세요.'], phase: (l) => (l.sniped ? 2 : 1), tip: '누른 채 버튼을 끌면 조준이 움직입니다. 표적에 두 겹 상자가 뜨면 손을 떼세요.', now: (l) => [l.kills, 2, `저격 ${cap(l.kills, 2)}/2`] },
   { id: 'hunt', title: '표적 제거', art: 'hunt', start: { mode: 'hover', y: 45 }, modes: ['hover', 'cruise', 'fall', 'flip', 'ground'], lands: true, need: 1, demo: [[3, {}]],
-    text: '화살표를 따라가 락온하고, 배운 공격으로 맞히세요.', res: '', tip: '화살표를 따라가세요. 건물 뒤의 표적은 락온되지 않습니다.', now: (l) => [l.kills, HUNT, `${cap(l.kills, HUNT)}/${HUNT}`] },
+    text: '화살표를 따라가 락온하고, 배운 공격으로 맞히세요.', res: '', tip: '가까운 적에게 FIRE는 손 빔, MISSILE은 미사일입니다. 건물 뒤는 락온되지 않습니다.', now: (l) => [l.kills, HUNT, `${cap(l.kills, HUNT)}/${HUNT}`] },
 ];
 export const mission = (id: string) => MISSIONS.find((q) => q.id === id)!;
 
