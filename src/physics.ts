@@ -90,7 +90,7 @@ export class Suit {
   vert = 0; // hover: +1 climb / -1 descent held (arms spread / pulled in): straight up or down, latched (see vertical())
   vertK = 0; // its throw 0..1: up at once, sagging slowly, so a thumb that slips for a moment does not stop it
   private vertOff = 0; // s towards letting go of it
-  private cutT = 0; private rollOff = 0; private vcT = 0; // s: arms hard in; roll gesture lost; pull / push out of the vertical climb held
+  private inT = 0; private rollOff = 0; private vcT = 0; // s: arms last not pulled in; roll gesture lost; pull / push out of the vertical climb held
   private launchAge = 9; // s since the last launch
   vcLoop = false; // looping started by a pull out of the vertical climb: latched until the pull is released
   ref = new Vector3(); // cruise: wings-level back direction, perpendicular to the velocity (carried along near vertical)
@@ -131,7 +131,7 @@ export class Suit {
     this.launchLatch = false;
     this.launchHoldT = 0;
     this.altHold = null;
-    this.vert = this.vertK = this.vertOff = this.cutT = this.rollOff = this.vcT = this.climbT = this.wheelBank = 0;
+    this.vert = this.vertK = this.vertOff = this.rollOff = this.vcT = this.climbT = this.wheelBank = 0;
     this.launchAge = 9;
     this.looping = this.vcLoop = this.vcOut = this.rollArmed = this.running = this.jumping = this.fallLatch = this.groundLatch = false;
     this.inv = this.bank = 0;
@@ -201,9 +201,9 @@ export class Suit {
       if (!air || !on || Math.abs(diffY) < 0.2 || this.rollOff > cfg.rollGrace) this.rollArmed = false;
     }
     this.rollThrow = !this.rollArmed ? 0 : this.rollOff ? this.rollThrow : Math.sign(diffY) * (0.5 + 0.5 * clamp((inward - cfg.rollInStick) / (1 - cfg.rollInStick), 0, 1)); // + = right
-    // Arms pulled hard in cut the thrust: held for cutHold, and not with the sticks far apart in y (that is a roll starting or ending).
-    this.cutT = inward >= cfg.cutStick && Math.abs(diffY) < 0.5 && !this.rollArmed ? this.cutT + dt : 0;
-    const cut = this.cutT >= cfg.cutHold;
+    // Arms snapped in to the stop, as quick as the emergency stop, cut the thrust (a slower pull, however far, brakes or descends); not with the sticks far apart in y (that is a roll starting or ending).
+    if (inward <= 0) this.inT = this.t;
+    const cut = inward >= cfg.cutStick && this.t - this.inT <= cfg.brakeWindow && Math.abs(diffY) < 0.5 && !this.rollArmed;
     this.launchAge += dt;
     if (this.mode !== 'cruise') this.wheelBank = 0;
     const u = this.up();

@@ -78,7 +78,7 @@ describe('hover assists', () => {
     expect(run(up, { lx: -1, rx: 1 }, 2).vel.y).toBeGreaterThan(v1 + 3); // the kick starts it fast, the ramp keeps going to vsMax
     const dn = new Suit();
     dn.pos.y = 300;
-    expect(run(dn, { lx: 0.7, rx: -0.7 }, 2).vel.y).toBeLessThan(-5); // under cutStick: descend, not free fall
+    expect(run(dn, { lx: 0.7, rx: -0.7 }, 2).vel.y).toBeLessThan(-5); // a descent, not free fall
   });
 
   it('climb kicks off hard, harder with more throw; descent has no kick', () => {
@@ -188,7 +188,7 @@ describe('cruise', () => {
     expect(rel.mode).toBe('cruise');
     expect(rel.vel.length()).toBeGreaterThan(18);
     expect(rel.vel.length()).toBeLessThan(32);
-    const spread = run(cruising(), { lx: 0.7, rx: -0.7 }, 3); // under cutStick: airbrake, not the thrust cut
+    const spread = run(cruising(), { lx: 0.7, rx: -0.7 }, 3); // airbrake, not the thrust cut
     expect(spread.vel.length()).toBeLessThan(run(cruising(), {}, 3).vel.length());
   });
 
@@ -675,9 +675,18 @@ describe('free fall (thrust cut)', () => {
     run(s, ZERO_INPUT, 3);
     expect(s.mode).toBe('cruise');
     expect(s.vel.length()).toBeGreaterThan(v0 - 2);
-    run(s, { lx: 0.6, rx: -0.6 }, 1); // under cutStick
+    run(s, { lx: 0.6, rx: -0.6 }, 1);
     expect(s.mode).toBe('cruise');
     expect(s.vel.length()).toBeLessThan(v0 - 2);
+  });
+  it('only a snap to the stop cuts the thrust, as quick as the emergency stop; a slower pull descends or brakes', () => {
+    const pull = (s: Suit, time: number) => { for (let t = 0; t < 2; t += DT) { const v = Math.min(1, t / time); s.step({ ...ZERO_INPUT, lx: v, rx: -v }); if (s.mode === 'fall') return true; } return false; };
+    const hover = () => { const s = new Suit(); s.pos.y = 150; run(s, {}, 0.5); return s; };
+    for (const mk of [hover, vclimb]) {
+      expect(pull(mk(), 0.08)).toBe(true);
+      const s = mk(); expect(pull(s, 0.25)).toBe(false); expect(s.thrust).toBeGreaterThan(0);
+    }
+    const s = hover(); pull(s, 0.25); expect(s.mode).toBe('hover'); expect(s.vel.y).toBeLessThan(-5); // all the way in: still a descent
   });
   it('arms hard in cut the thrust: belly-down free fall at about g, stays off until the arms spread out', () => {
     const s = vclimb();

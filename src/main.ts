@@ -340,8 +340,8 @@ const thrustFeel = new ThrustFeel(); // weight of thrust (camera, flames, body, 
 let brakeCam = 0; // camera share of the airbrake, eased
 const airbrake = new Airbrake(); // back flaps: visual only, driven by the real slowdown and the brake input
 
-// Hostiles: unarmed cargo, taxi, film and ground drones (src/drones/; yellow points until their models are there). Aiming at one detects up to 4 near the aim point within 300 m (hover) / 1 km (cruise) (green boxes); detected
-// for 1 s = locked (red). LT / RT fire the left / right hand: one shot per press at the lock closest to the aim (repulsor under
+// Hostiles: unarmed cargo, taxi, film and ground drones (src/drones/; yellow points until their models are there). Every one on screen within CONTACT gets a green box (dashed
+// while something hides it). Aiming at one in sight within LOCK_RANGE for 1 s (bright box) locks up to 4 near the aim point (red). LT / RT fire the left / right hand: one shot per press at the lock closest to the aim (repulsor under
 // 300 m, homing missile beyond). A hit flashes, the hostile vanishes and respawns elsewhere 5 s later. Radar on the HUD.
 const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
@@ -355,9 +355,9 @@ const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
   } while (inBuilding(v.x, v.z, v.y, 5));
   return v;
 };
-for (let i = 0; i < 36; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 12)); respawnAt.push(0); } // 12 ahead of the start
+for (let i = 0; i < 18; i++) { enemies.push(placeEnemy(new THREE.Vector3(), i < 6)); respawnAt.push(0); } // 6 ahead of the start
 // Ground targets (Manhattan): drive the road graph at ~40 km/h, node to node, turning at random at junctions.
-const GROUND_N = road.x.length ? 12 : 0, GROUND_SPEED = 11, AIR_N = enemies.length;
+const GROUND_N = road.x.length ? 6 : 0, GROUND_SPEED = 11, AIR_N = enemies.length;
 const gFrom: number[] = [], gTo: number[] = [], gT: number[] = []; // per ground target: edge nodes, metres along it
 const isGround = (i: number) => i >= AIR_N;
 /** A random road node 200 m to 1.2-5 km from (cx, cz); the target heads to one of its neighbours. */
@@ -462,7 +462,8 @@ scene.add(enemyDots); // until the models are there
 const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
-const lockMax = () => (suit.mode === 'cruise' ? 2000 : 300); // m: longer reach at speed (missile range)
+const CONTACT = 4000, LOCK_RANGE = 3000; // m: radar contacts (green boxes, radar disc); lock-on, in every mode
+const lockMax = () => (drill === 'rocket' ? 300 : LOCK_RANGE); // the sniper lesson needs a target that does not lock
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, white points; flashes on hit.
@@ -697,8 +698,8 @@ function updateMissiles(dt: number) {
       kill(m.t, 'missile');
       missiles.splice(j, 1); continue;
     }
-    if (m.age > 6 || !alive(m.t)) { missiles.splice(j, 1); continue; }
-    const speed = Math.min(40 + m.age * 200, 180); // boosts to 180 m/s
+    if (m.age > 16 || !alive(m.t)) { missiles.splice(j, 1); continue; }
+    const speed = Math.min(40 + m.age * 200, 180 + 270 * THREE.MathUtils.clamp((d - 500) / 1500, 0, 1)); // boosts to 180 m/s; up to 450 while the target is far (3 km in about 11 s)
     m.v.lerp(to.multiplyScalar(speed / Math.max(d, 1e-3)), Math.min(1, dt * (m.age < 0.25 ? 1 : 6))); // steers in after launch
     const from = m.p.clone();
     m.p.addScaledVector(m.v, dt);
@@ -1051,7 +1052,7 @@ function drawTargets() {
     const on = p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
     const x = ((p.x + 1) / 2) * W, y = ((1 - p.y) / 2) * H;
     const seen = on && clearLine(camera.position, e); // behind a building (or the ground) = not seen
-    return { x, y, d, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
+    return { x, y, d, view: on, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= lockMax() };
   });
   aimDist = scr.map((s) => (s.on ? s.aim : 1e9));
   if (suit.launchT > 0) { // take-off charge (ground: button, takeoffHold; hover: arms out, launchTime): a ring around the aim point fills
@@ -1072,26 +1073,40 @@ function drawTargets() {
   // Detection: kept while in range near the aim; new ones start only when the aim is on a hostile.
   for (const [i, t] of detected) {
     if (!scr[i].ok || scr[i].aim > H * 0.3 || !alive(i)) detected.delete(i);
-    else if (t + dt >= LOCK_TIME) { detected.delete(i); if (locked.size < LOCK_N) locked.add(i); }
+    else if (t + dt >= LOCK_TIME) {
+      detected.delete(i);
+      if (locked.size >= LOCK_N) { const k = [...locked].sort((a, b) => scr[b].aim - scr[a].aim)[0]; if (scr[k].aim > scr[i].aim) { locked.delete(k); hidden.delete(k); } } // the one aimed at goes first
+      if (locked.size < LOCK_N) locked.add(i);
+    }
     else detected.set(i, t + dt);
   }
   if (scr.some((t, i) => alive(i) && t.ok && t.aim < H * 0.08)) {
     scr.map((t, i) => [t, i] as const).filter(([t, i]) => alive(i) && t.ok && t.aim < H * 0.3 && !locked.has(i) && !detected.has(i))
-      .sort((a, b) => a[0].aim - b[0].aim).slice(0, Math.max(0, LOCK_N - locked.size - detected.size))
+      .sort((a, b) => a[0].aim - b[0].aim).slice(0, Math.max(0, LOCK_N - locked.size - detected.size) || (detected.size ? 0 : 1)) // all taken: the one nearest the aim may take a place
       .forEach(([, i]) => detected.set(i, 0));
   }
   c.lineWidth = 1.5;
   c.font = `${Math.max(10, Math.round(H / 45))}px ui-monospace, Menlo, monospace`;
   c.textAlign = 'center';
-  const box = (i: number, color: string, rkt = false) => {
-    const t = scr[i], b = Math.max(13, Math.min(H * 0.3, (0.85 * drones.reach(i) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
+  const box = (i: number, color: string, rkt = false, min = 13, label = true) => {
+    const t = scr[i], b = Math.max(min, Math.min(H * 0.3, (0.85 * drones.reach(i) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
     c.strokeStyle = c.fillStyle = color;
     c.strokeRect(t.x - b, t.y - b, b * 2, b * 2);
     if (rkt) c.strokeRect(t.x - b - 6, t.y - b - 6, b * 2 + 12, b * 2 + 12);
-    c.fillText(`${Math.round(t.d)}`, t.x, t.y + b + (rkt ? 17 : 9));
+    if (label) c.fillText(t.d < 1000 ? `${Math.round(t.d)}` : `${(t.d / 1000).toFixed(1)}km`, t.x, t.y + b + (rkt ? 17 : 9));
     return b;
   };
+  // Radar contacts: dashed while a building hides them. Distance only near the aim, so the picture stays clear.
+  scr.forEach((t, i) => {
+    if (!t.view || t.d > CONTACT || !alive(i) || detected.has(i) || locked.has(i)) return;
+    if (!t.on) c.setLineDash([3, 3]);
+    c.lineWidth = 4; box(i, 'rgba(0,30,15,0.5)', false, 9, false); // dark edge: stands out against bright walls and sky
+    c.lineWidth = 1.75; box(i, t.on ? 'rgba(90,255,140,1)' : 'rgba(90,255,140,0.75)', false, 9, t.on && t.aim < H * 0.2);
+    c.setLineDash([]);
+  });
+  c.lineWidth = 2.5; // being locked
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
+  c.lineWidth = 1.5;
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
   // Sniper lock: the aim held within 5% of the screen height of a hostile in sight, up to SNIPE_LOCK_RANGE. Kept until it is lost.
   if (snipe) {
@@ -1106,9 +1121,9 @@ function drawTargets() {
     const b = box(snipeLock, 'rgba(255,60,60,0.95)', true);
     c.fillText('RKT', scr[snipeLock].x, scr[snipeLock].y - b - 11);
   }
-  // Radar: heading-up (camera), 2.2 km range, top right.
+  // Radar: heading-up (camera), CONTACT range, top right.
   const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
-  const R = Math.max(24, Math.min(56, H * 0.13, (boxTop - 78) / 2)), cx = W - R - 16, cy = 70 + R, range = 2200; // stays above the box
+  const R = Math.max(24, Math.min(56, H * 0.13, (boxTop - 78) / 2)), cx = W - R - 16, cy = 70 + R, range = CONTACT; // stays above the box
   const f = camera.getWorldDirection(new THREE.Vector3()), ang = Math.atan2(f.x, f.z);
   c.strokeStyle = 'rgba(120,255,160,0.9)';
   c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();

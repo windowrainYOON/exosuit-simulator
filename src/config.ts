@@ -60,8 +60,7 @@ export const cfg = {
   liftMaxG: 8, // total lift cap
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   vClimbStick: 0.85, // full pull past this loops (latched until the pull eases under 0.5)
-  cutStick: 0.8, // cruise: arms pulled in past this cut the thrust (free fall)
-  cutHold: 0.08, // s: ...held this long
+  cutStick: 0.95, // both arms snapped in past this, from neutral within brakeWindow (the marks of the emergency stop), cut the thrust (free fall); a slower pull never does
   relightStick: 0.5, // free fall: arms spread out past this relight the thrust
   fallVtArch: 55, // m/s terminal speed, belly-down arch
   fallVtDive: 90, // m/s terminal speed, head-down dive

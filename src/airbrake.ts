@@ -15,7 +15,7 @@ export const AIRBRAKE = {
   decelOpen: 8.4, // m/s^2 of drag slowdown that opens it (gravity on a climb does not count)
   decelLow: 6.7, // under this (and no brake input) it closes again
   decelFull: 30, // fully open
-  brakeFull: 0.75, // arms pulled in this far = full brake (past cfg.cutStick 0.8 the thrust cuts: free fall)
+  brakeFull: 0.75, // arms pulled in this far = full brake (only a snap to the stop cuts the thrust: free fall)
   brakeOpen: 0.2, // brake (0..1 of that) that opens it
   brakeLow: 0.08,
   minOpen: 0.35, // the smallest opening while open, so it reads

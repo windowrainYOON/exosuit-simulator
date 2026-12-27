@@ -22,7 +22,7 @@ Every sign rule has a test in `src/physics.test.ts`.
 |---|---|---|---|
 | `hover` | attitude-commanded hover | start, slow cruise, landing | cruise entry, free fall, landing |
 | `cruise` | bank-to-turn flight | hover > 15 m/s horizontal and > 60° forward lean, sticks down; held launch | < 8 m/s, emergency stop, thrust cut |
-| `fall` | thrust off | arms pulled in past `cutStick` (0.8) in cruise, or in hover above 5 m | arms spread past `relightStick` (0.5) |
+| `fall` | thrust off | arms snapped in from neutral past `cutStick` (0.95) within `brakeWindow` (0.1 s), in cruise or in hover above 5 m | arms spread past `relightStick` (0.5) |
 | `flip` | superhero landing tumble | steep unsavable dive under `heroAlt` (30 m) | hard landing |
 | `ground` | walking | hover settled on the ground | launch, walked off a roof |
 
@@ -34,7 +34,7 @@ Every sign rule has a test in `src/physics.test.ts`.
 | Stick right (sum x) | Reaction pushes left: body leans left (cap `hoverSideMaxDeg` 50°) |
 | Left down + right up | Yaw right (`yawRateMax`) |
 | Arms spread out (opposite x) | Climb, straight up on the hand jets, speed keeps building (`vsRamp`) to `vsMax`; starts with a kick (`climbKick` × throw) |
-| Arms pulled in | Descend, straight down; past `cutStick` above 5 m: thrust off (free fall) |
+| Arms pulled in | Descend, straight down; snapped to the stop above 5 m: thrust off (free fall) |
 | Released | Fast stop (`vsStopGain`), auto-level, counter-tilt brake |
 | In the air: arms spread past `launchStick` (0.7) for `launchTime` (1 s), ring fills | Launch kick: `launchSpeed` 45 m/s up, brakes to `launchAlt` 20 m above; kept spread `launchClimbHold` 1 s = vertical climb |
 
@@ -69,7 +69,7 @@ Body moves opposite to the input.
 - The camera horizon holds during the roll.
 
 ### Throttle (opposite x)
-- Arms spread out = accelerate (`cruiseMaxAccel`). Released = idle (~25 m/s). Pulled in = airbrake. Past `cutStick` = free fall.
+- Arms spread out = accelerate (`cruiseMaxAccel`). Released = idle (~25 m/s). Pulled in = airbrake, all the way in too. Snapped in (`cutStick` within `brakeWindow`) = free fall.
 - While accelerating the stick is heavier: bank and roll rate scale by 1 - `throttleHeavy` × throttle.
 
 ### Loop and vertical climb
