@@ -1,6 +1,6 @@
 # 이펙트 모음
 
-빔, 로켓 추력, 비행운, 착지 먼지, 폭발. three 0.188 `WebGLRenderer`용이고 다른 라이브러리나 이미지 파일은 쓰지 않습니다. **아직 시뮬레이터(`src/`)에는 연결하지 않았습니다.**
+빔, 로켓 추력, 비행운, 미사일 연기, 베이퍼 콘, 착지 먼지, 폭발. three 0.188 `WebGLRenderer`용이고 다른 라이브러리나 이미지 파일은 쓰지 않습니다. 시뮬레이터(`src/main.ts`)는 이 묶음만 씁니다. 같은 일을 하는 이펙트를 `main.ts`에 따로 만들지 않습니다.
 
 미리보기: `npm run dev` 후 주소 끝에 `effect/demo.html` (휴대폰 화질은 `effect/demo.html?low`).
 
@@ -40,6 +40,10 @@ foot.floorY = floor; foot.wind.copy(airVelocity); // 바닥 높이, 슈트 기�
 fx.trails.set(0, leftHandWorld, vapourStrength(speed, g)); // 속도 m/s, 하중 g. 매 프레임
 ```
 
+**미사일 연기** `fx.smoke.cut(i)`로 시작하고 매 프레임 `fx.smoke.set(i, p, 1)`, 끝나면 `set(i, p, 0)`.
+
+**베이퍼 콘** 매 프레임 `fx.cone.set(몸 위치, 비행 방향, 켜짐)`, 생기는 순간 `fx.cone.ring(위치, 방향)`.
+
 **착지 먼지**
 ```ts
 fx.landing(groundPoint, downSpeed, { color: 0xcfc6b4, drift: velocity, debris: 1 }); // 1 약함, 6 보통, 15 이상 강함
@@ -49,21 +53,6 @@ fx.landing(groundPoint, downSpeed, { color: 0xcfc6b4, drift: velocity, debris: 1
 ```ts
 fx.explode(point, { size: 4, duration: 2.6, floorY: ground }); // 불덩이 반지름 m, 연기가 사라질 때까지 초
 ```
-
-## 시뮬레이터에 연결할 자리
-
-| 지금 코드 | 바꿀 호출 |
-|---|---|
-| `flame(...)`과 `flames` | `fx.nozzle(...)`, `set` |
-| 손 충전 빛, `sparks` | `palm.charge(k)` |
-| `shootBeam(side, to)` | `palm.aim(from, to, true)`, `palm.fire(0.25)` |
-| 가슴 빔 충전과 발사 | `chest.charge(k)`, `chest.fire(...)` |
-| `suit.softLanded` / `hardLanded` | `fx.landing(발밑, 닿기 직전의 하강 속도)` |
-| 발 궤적 선(`trailGeo`) | `fx.trails.set(...)`, 순항에서만 |
-| `explode(at)` | `fx.explode(at, { size: 8 })` |
-
-- 착지한 프레임에는 속도가 이미 0일 수 있으니 직전 프레임의 `vel.y`를 넘깁니다.
-- 주먹을 쥔 손의 추력은 `set(0)`.
 
 ## 비용
 
@@ -88,4 +77,4 @@ fx.explode(point, { size: 4, duration: 2.6, floorY: ground }); // 불덩이 반�
 - 빔과 추력은 주변을 비추지 않습니다. 필요하면 시뮬레이터에서 조명 하나를 따로 둡니다.
 - 비슷한 밝기의 하늘이나 바닥 앞에서는 비행운이 옅게 보입니다.
 
-테스트는 `effects.test.ts`에 있고 `npm test`가 함께 돌립니다. 타입 검사는 `src`만 보므로 `src`에서 불러오기 전에는 `effect`가 빠집니다.
+테스트는 `effects.test.ts`에 있고 `npm test`가 함께 돌립니다.

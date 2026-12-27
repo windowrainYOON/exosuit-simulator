@@ -13,7 +13,7 @@ import { fireStick, gamepad, missileHeld, padDpad, padPressed, readInput, recent
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
 import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
-import { Effects, Nozzle, vapourStrength } from '../effect';
+import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
 import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
@@ -64,7 +64,8 @@ scene.add(sun);
 // Studio reflections for the suit's metal (Lambert world materials ignore it).
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.add(camera); // camera children (speed streaks) render
-// Effect pack (effect/): thrust nozzles, beams, vapour trails, landing dust, explosions; fx.update runs just before render.
+// Effect pack (effect/): thrust nozzles, beams, vapour trails and cone, missile smoke, dust, spray, explosions. The only
+// source of effects here: nothing in this file draws a second version of one. fx.update runs just before render.
 const fx = new Effects(scene, { quality: mobile ? 'low' : 'high', seed: 1 });
 
 // World: 4 km ground, grid, instanced box buildings (collide: roofs are floors, walls scrape or crash).
@@ -468,8 +469,8 @@ const CONTACT = 4000, LOCK_RANGE = 3000; // m: radar contacts (green boxes, rada
 const lockMax = () => (drill === 'rocket' ? 300 : LOCK_RANGE); // the sniper lesson needs a target that does not lock
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
-// Missiles: homing, white points; flashes on hit.
-const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number }[] = [];
+// Missiles: homing, a glowing point with a smoke trail (`s`: its slot in fx.smoke).
+const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number; s: number }[] = [];
 // Fixed-size buffers + draw range (geometry that starts empty and is replaced each frame did not draw).
 const pool = (n: number, color = false) => {
   const g = new THREE.BufferGeometry();
@@ -486,93 +487,50 @@ const fill = (g: THREE.BufferGeometry, ps: THREE.Vector3[], cs?: THREE.Color[], 
   g.setDrawRange(0, n);
 };
 const missileGeo = pool(64);
-scene.add(points(missileGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false })));
-const flashes: { m: THREE.Mesh; age: number; s?: number }[] = []; // s: size multiplier
-// Smoke trail: puffs every ~1.5 m along each missile path, fading into the sky color over SMOKE_LIFE s.
-const SMOKE_LIFE = 1.6, smoke: { p: THREE.Vector3; age: number }[] = [];
-const smokeGeo = pool(6000, true);
-const puff = (() => { // soft round sprite so near puffs are not big squares
+const spot = (() => { // soft round spot
   const cv = document.createElement('canvas'); cv.width = cv.height = 32;
   const g = cv.getContext('2d')!, r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-  r.addColorStop(0, 'rgba(255,255,255,0.9)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,240,215,0.9)'); r.addColorStop(1, 'rgba(255,180,90,0)');
   g.fillStyle = r; g.fillRect(0, 0, 32, 32);
   return new THREE.CanvasTexture(cv);
 })();
-scene.add(points(smokeGeo, new THREE.PointsMaterial({ size: 1.4, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
-const smokeNew = new THREE.Color(0xe8e8e8);
-// Puffs that fly, fall and fade into the sky color: spray / dust (world-size) and explosion debris (pixel-size).
-type Puff = { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number; c: THREE.Color };
-const spray: Puff[] = [];
-const sprayGeo = pool(3000, true);
-scene.add(points(sprayGeo, new THREE.PointsMaterial({ size: 1.7, map: puff, vertexColors: true, transparent: true, depthWrite: false })));
-const WHITE = new THREE.Color(0xffffff), DUST = new THREE.Color(old ? 0xcfc6b4 : 0x8f8674), FIRE = new THREE.Color(0xffa040);
-function stepPuffs(list: Puff[], geo: THREE.BufferGeometry, dt: number) {
-  for (let j = list.length - 1; j >= 0; j--) {
-    const f = list[j];
-    f.age += dt;
-    if (f.age > f.life) { list.splice(j, 1); continue; }
-    f.v.y -= 6 * dt; f.v.multiplyScalar(1 - 1.2 * dt);
-    f.p.addScaledVector(f.v, dt);
-    if (f.p.y < 0.2) { f.p.y = 0.2; f.v.y = 0; }
-  }
-  const max = (geo.getAttribute('position') as THREE.BufferAttribute).count;
-  if (list.length > max) list.splice(0, list.length - max);
-  fill(geo, list.map((f) => f.p), list.map((f) => f.c.clone().lerp(sky, old || f.c !== DUST ? f.age / f.life : 0)), old ? undefined : list.map((f) => (f.c === DUST ? 0.32 : 0.6) * (1 - f.age / f.life)));
-}
+scene.add(points(missileGeo, new THREE.PointsMaterial({ map: spot, size: 16, sizeAttenuation: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })));
+let smokeSlot = 0;
+/** The next smoke source, starting anew. */
+const newSmoke = () => { smokeSlot = (smokeSlot + 1) % SMOKE_SLOTS; fx.smoke.cut(smokeSlot); return smokeSlot; };
 // Hover downwash within 20 m: over water, rings spread out from under the suit at a steady beat; on land, dust blows out.
 // A low, fast cruise pass over water throws a wake of spray out to both sides (a V behind the suit) and up.
-const rings = Array.from({ length: 8 }, () => {
-  const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0, depthWrite: false }));
-  m.visible = false; scene.add(m);
-  return { m, age: 0, k: 0 };
-});
-let ringT = 0;
+const DUST_HEX = old ? 0xcfc6b4 : 0x8f8674, DUST = new THREE.Color(DUST_HEX).convertLinearToSRGB(), WHITE = new THREE.Color(0.94, 0.97, 1), PALM = new THREE.Color(1, 0.84, 0.6);
+let ringT = 0, dustN = 0, wakeN = 0;
 function updateSpray(dt: number) {
-  const alt = suit.pos.y - cfg.comHeight, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length();
+  const alt = suit.pos.y - cfg.comHeight, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length(), p = fx.particles, R = Math.random;
   const wash = suit.mode === 'hover' && alt < 20 ? 1 - alt / 20 : 0;
   ringT -= dt;
   if (suit.water && wash > 0 && ringT <= 0) { // a new ring every 0.25-0.45 s, stronger when lower
     ringT = 0.45 - 0.2 * wash;
-    const r = rings.reduce((a, b) => (a.m.visible && (!b.m.visible || b.age > a.age) ? b : a));
-    r.age = 0; r.k = wash; r.m.visible = true; r.m.position.set(suit.pos.x, 0.15, suit.pos.z);
+    p.emit(Puff.ring, suit.pos.x, 0.15, suit.pos.z, 0, 1, 0, 1, 1, 16 + 16 * wash, 2.2, 0, R(), WHITE, Math.min(0.8, 0.3 + wash), 0, -1e5, 0.8);
   }
-  for (const r of rings) {
-    if (!r.m.visible) continue;
-    r.age += dt;
-    r.m.scale.setScalar(1 + r.age * (8 + 10 * r.k)); // out to ~30 m, past what the hover camera sees under the suit
-    (r.m.material as THREE.MeshBasicMaterial).opacity = Math.min(1, 0.4 + r.k) * (1 - r.age / 2.5);
-    r.m.visible = r.age < 2.5;
-  }
-  if (!suit.water && wash > 0) { // dust
-    for (let q = 0; q < wash * 200 * dt + Math.random(); q++) {
-      const a = Math.random() * Math.PI * 2, r = 0.5 + wash * 1.5 + Math.random(), out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
-      spray.push({ p: new THREE.Vector3(suit.pos.x + out.x * r, 0.2, suit.pos.z + out.z * r), v: out.multiplyScalar(5 + 12 * wash * Math.random()).setY(0.5 + 2.5 * wash * Math.random()), age: 0, life: 1.2, c: DUST });
-    }
+  if (!suit.water && wash > 0) for (dustN += p.count(44) * wash * dt; dustN >= 1; dustN--) { // dust
+    const a = R() * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), q = 0.5 + wash * 1.5 + R(), v = 5 + 12 * wash * R();
+    p.emit(Puff.puff, suit.pos.x + x * q, 0.2, suit.pos.z + z * q, x * v, 0.5 + 1.6 * wash * R(), z * v, 1.6, 0.35, 1.5 + R(), 1.2 + 0.5 * R(), 0, R(), DUST, 0.36, -0.2, 0, 1);
   }
   if (suit.water && suit.mode === 'cruise' && alt < 30 && hs > 25) { // wake
-    const k = (1 - alt / 30) * Math.min(1, (hs - 25) / 40), f = hv.divideScalar(hs), side = new THREE.Vector3(f.z, 0, -f.x);
-    for (let q = 0; q < k * 500 * dt + Math.random() * k; q++) {
-      const sg = Math.random() < 0.5 ? 1 : -1, back = Math.random() * hs * dt;
-      spray.push({ p: new THREE.Vector3(suit.pos.x, 0.2, suit.pos.z).addScaledVector(f, -back),
-        v: side.clone().multiplyScalar(sg * (6 + 14 * k * Math.random())).addScaledVector(f, hs * (0.3 + 0.4 * Math.random())).setY(1 + 9 * k * Math.random()), age: 0, life: 1.2, c: WHITE }); // dragged along by the pass a moment
+    const k = (1 - alt / 30) * Math.min(1, (hs - 25) / 40), f = hv.divideScalar(hs);
+    for (wakeN += p.count(110) * k * dt; wakeN >= 1; wakeN--) {
+      const sg = (R() < 0.5 ? 1 : -1) * (6 + 14 * k * R()), along = hs * (0.3 + 0.4 * R()), back = R() * hs * dt; // dragged along by the pass a moment
+      p.emit(Puff.puff, suit.pos.x - f.x * back, 0.2, suit.pos.z - f.z * back, f.z * sg + f.x * along, 1 + 9 * k * R(), -f.x * sg + f.z * along, 1.2, 0.4, 1.6 + R(), 1.1, 0, R(), WHITE, 0.6, 6, 0, 0.6);
     }
   }
-  stepPuffs(spray, sprayGeo, dt);
 }
-/** Rocket hit: the effect pack's explosion, plus a fog-free flash that still reads far away (sniper hits out to 5 km). */
-function explode(at: THREE.Vector3) {
-  const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, fog: false }));
-  f.position.copy(at); scene.add(f); flashes.push({ m: f, age: 0, s: Math.max(3, at.distanceTo(camera.position) / 250) });
-  fx.explode(at, { size: 8, floorY: 0 });
+/** A missile or rocket hit: one explosion, plus a glow that still reads far away (sniper hits out to 5 km). */
+function explode(at: THREE.Vector3, size: number) {
+  fx.explode(at, { size, floorY: 0 });
+  const d = at.distanceTo(camera.position);
+  if (d > 400) fx.particles.emit(Puff.glow, at.x, at.y, at.z, 0, 0, 0, 1, d / 90, d / 40, 0.45, 0, 0, PALM, 1.5);
 }
 let simInput: Input = ZERO_INPUT, keyed = false;
 addEventListener('keydown', () => (keyed = true), { once: true });
-// Vapor cone: accelerating through 300-310 km/h, a pale shell wraps the shoulders, apex forward along the velocity.
-const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rotateX(Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
-scene.add(vapor);
-let vaporS = 0, lastSpeed = 0;
+let coneOn = false, lastSpeed = 0; // vapour cone (fx.cone): accelerating through 300-310 km/h
 // Speed streaks (camera space) and an edge wash (CSS) for the sense of speed.
 const STREAKS = 90, streakP = Array.from({ length: STREAKS }, () => new THREE.Vector3(0, 0, 99));
 const streakSpawn = (p: THREE.Vector3, vc: THREE.Vector3) => { // upstream of the camera, off the view center
@@ -584,13 +542,7 @@ const streaks = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('
 streaks.frustumCulled = false;
 camera.add(streaks);
 const speedFx = document.getElementById('speedfx')!;
-// Sonic boom: as the vapor cone forms, a shock ring breaks off the suit and spreads out to 80 m in 1 s, fading.
-const boom = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
-boom.visible = false;
-scene.add(boom);
-let boomT = -1;
 const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), farther ones a homing missile
-const beams: { l: THREE.Line | THREE.Mesh; age: number; life?: number }[] = [];
 // Chest reactor beam (hover only): both fire buttons held: the body turns to the target (CHEST_AIM s), charges 0.8 s, fires. Wide beam toward the lock closest to the aim (or straight
 // ahead), destroys every hostile within CHEST_R m of it out to CHEST_LEN m, and kicks the suit back CHEST_RECOIL m/s.
 const CHEST_AIM = 0.3, CHEST_T = CHEST_AIM + 0.8, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
@@ -622,6 +574,8 @@ function fireChest() {
 // Recoil: each beam pushes the suit back RECOIL m/s and jolts the torso; in hover the suit then holds a braced
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
+const AIM_TWIST = 0.65; // rad: how far the body turns side-on behind an aiming arm (pelvis 40 %, waist 25 %, chest 35 %)
+let aimTw = 0, aimTwV = 0, vcArm = 0;
 let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 0; // runS: 0 walk .. 1 run
 const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
 // The moment of a kill: time slows for a blink and the view leans towards the falling drone, then back. Real seconds; one per `gap`
@@ -635,13 +589,9 @@ function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
   const at = enemies[i].clone();
   training.hit(by); if (drill) drillKills++;
-  const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket') : null;
+  const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
+  if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
   if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
-  if (!wreck) {
-    const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
-    f.position.copy(enemies[i]);
-    scene.add(f); flashes.push({ m: f, age: 0 });
-  }
   respawnAt[i] = performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
@@ -673,12 +623,15 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
   const from = shoulder(side).addScaledVector(to.clone().sub(shoulder(side)).normalize(), 0.65);
   const k = side === 1 ? 0 : 1;
   palmTo[k].copy(to); palmBeams[k].aim(palmPos(k), to, true); palmBeams[k].fire(0.25);
+  const fp = palmPos(k).addScaledVector(tmp2.copy(to).sub(from).normalize(), 0.3); // the burst stands just beyond the open hand
+  fx.particles.emit(Puff.glow, fp.x, fp.y, fp.z, suit.vel.x, suit.vel.y, suit.vel.z, 0.01, 0.3, 0.75, 0.16, 0, 0, PALM, 1.3);
   suit.vel.addScaledVector(to.clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
   atkAt.copy(to);
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Palm_Fire' + armSfx(side), wpnPre() + 'Palm_Lower' + armSfx(side)], t: 0, at: to.clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side)); // the body takes the kick
   if (i !== undefined) kill(i, 'beam');
   shotCam.shoot('palm', side);
+  aimTwV += side * 7; // the firing shoulder is driven back
   leanV -= 4; // torso jolts back, the brace pulls it forward again
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
   navigator.vibrate?.(20);
@@ -692,12 +645,12 @@ const SNIPE_FOV = 35, SNIPE_LONG = 15, SNIPE_RATE = 0.25; // rad/s at full throw
 const SNIPE_LOCK_RANGE = 5000, ROCKET_SPEED = 5000; // m, m/s
 let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0, snipeHold = 0, snipeSide = 1, snipeT = 0;
 let snipeLock: number | null = null;
-const rockets: { p: THREE.Vector3; t: number; age: number }[] = [];
+const rockets: { p: THREE.Vector3; t: number; age: number; s: number }[] = [];
 /** World position of that forearm's weapon bay (side +1 = left arm). */
 const bayPos = (side: 1 | -1) => arms[side === 1 ? 0 : 1].elbow.localToWorld(new THREE.Vector3(side * 0.06, -0.15, 0));
 function fireRocket(side: 1 | -1, i: number) {
   const p = bayPos(side);
-  rockets.push({ p, t: i, age: 0 });
+  rockets.push({ p, t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 1);
   arms[side === 1 ? 0 : 1].fired = true; // the rocket left the bay
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Forearm_Recoil' + armSfx(side), wpnPre() + 'Forearm_Lower' + armSfx(side)], t: 0, at: enemies[i].clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side));
@@ -710,7 +663,7 @@ function fireRocket(side: 1 | -1, i: number) {
 function launchMissile(i: number, side: 1 | -1) {
   const p = new THREE.Vector3(0.35 * side, 0.1, 0.2).applyQuaternion(suit.q).add(suit.pos);
   const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
-  missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0 });
+  missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 0.02);
   shotCam.shoot('missile', side);
 }
 function updateMissiles(dt: number) {
@@ -719,36 +672,26 @@ function updateMissiles(dt: number) {
     m.age += dt;
     const to = e.clone().sub(m.p), d = to.length();
     if (alive(m.t) && d < 4) { // hit
-      kill(m.t, 'missile');
+      kill(m.t, 'missile'); fx.smoke.set(m.s, m.p, 0);
       missiles.splice(j, 1); continue;
     }
-    if (m.age > 16 || !alive(m.t)) { missiles.splice(j, 1); continue; }
+    if (m.age > 16 || !alive(m.t)) { fx.smoke.set(m.s, m.p, 0); missiles.splice(j, 1); continue; }
     const speed = Math.min(40 + m.age * 200, 180 + 270 * THREE.MathUtils.clamp((d - 500) / 1500, 0, 1)); // boosts to 180 m/s; up to 450 while the target is far (3 km in about 11 s)
     m.v.lerp(to.multiplyScalar(speed / Math.max(d, 1e-3)), Math.min(1, dt * (m.age < 0.25 ? 1 : 6))); // steers in after launch
-    const from = m.p.clone();
     m.p.addScaledVector(m.v, dt);
-    const n = Math.min(20, Math.ceil(from.distanceTo(m.p) / 1.5));
-    if (m.age > 0.15) for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(m.p, q / n), age: (1 - q / n) * dt });
+    fx.smoke.set(m.s, m.p, THREE.MathUtils.clamp((m.age - 0.12) / 0.25, 0.02, 1));
   }
-  for (let j = rockets.length - 1; j >= 0; j--) { // straight to the lock at ROCKET_SPEED: smoke line and a bright streak
+  for (let j = rockets.length - 1; j >= 0; j--) { // straight to the lock at ROCKET_SPEED, on a line of smoke
     const r = rockets[j];
     r.age += dt;
-    if (!alive(r.t) || r.age > 3) { rockets.splice(j, 1); continue; }
-    const from = r.p.clone(), to = enemies[r.t].clone().sub(r.p), d = to.length(), step = ROCKET_SPEED * dt;
+    if (!alive(r.t) || r.age > 3) { fx.smoke.set(r.s, r.p, 0); rockets.splice(j, 1); continue; }
+    const to = enemies[r.t].clone().sub(r.p), d = to.length(), step = ROCKET_SPEED * dt;
     const hit = d <= step;
     if (hit) r.p.copy(enemies[r.t]); else r.p.addScaledVector(to, step / d);
-    const len = from.distanceTo(r.p), n = Math.min(40, Math.ceil(len / 6));
-    for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(r.p, q / n), age: (1 - q / n) * dt });
-    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, r.p]), new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true }));
-    scene.add(l); beams.push({ l, age: 0, life: 0.12 });
-    if (hit) { explode(r.p.clone()); kill(r.t, 'rocket'); rockets.splice(j, 1); }
+    fx.smoke.set(r.s, r.p, hit ? 0.6 : 1);
+    if (hit) { kill(r.t, 'rocket'); rockets.splice(j, 1); }
   }
-  for (let j = smoke.length - 1; j >= 0; j--) {
-    const f = smoke[j]; f.age += dt; f.p.y += dt * 0.8; // drifts up a little
-    if (f.age > SMOKE_LIFE) smoke.splice(j, 1);
-  }
-  fill(smokeGeo, smoke.map((f) => f.p), smoke.map((f) => smokeNew.clone().lerp(sky, f.age / SMOKE_LIFE)));
-  fill(missileGeo, missiles.map((m) => m.p));
+  fill(missileGeo, [...missiles, ...rockets].map((m) => m.p));
   for (let j = aims.length - 1; j >= 0; j--) {
     const a = aims[j], was = a.t;
     if (alive(a.i)) a.at.copy(enemies[a.i]); // the arm tracks the target live (after the hit it holds the last spot)
@@ -771,11 +714,6 @@ function updateMissiles(dt: number) {
     if (a && alive(a.i)) { palmTo[k].copy(a.at); b.charge(THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1)); } else b.charge(0);
     if (b.state !== 'idle') b.aim(palmPos(k), palmTo[k], true);
   });
-  for (let j = beams.length - 1; j >= 0; j--) {
-    const b = beams[j], life = b.life ?? 0.15; b.age += dt;
-    (b.l.material as THREE.Material).opacity = 1 - b.age / life;
-    if (b.age > life) { scene.remove(b.l); b.l.geometry.dispose(); beams.splice(j, 1); }
-  }
   // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
   if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) {
     if (chestT === 0) { // aim first: pick the lock closest to the aim and turn the body to face it
@@ -791,11 +729,6 @@ function updateMissiles(dt: number) {
   if (chestBeam.state === 'charge') chestTo.copy(chestAt ?? chestPos().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 50));
   if (chestBeam.state !== 'idle') chestBeam.aim(chestPos(), chestTo);
   chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
-  for (let j = flashes.length - 1; j >= 0; j--) {
-    const f = flashes[j]; f.age += dt;
-    f.m.scale.setScalar((2 + f.age * 40) * (f.s ?? 1)); (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - f.age / 0.4;
-    if (f.age > 0.4) { scene.remove(f.m); f.m.geometry.dispose(); flashes.splice(j, 1); }
-  }
   const now = performance.now();
   enemies.forEach((_, i) => { if (respawnAt[i] && now > respawnAt[i]) { if (drones.isFilm(i) && training.now && drill !== 'hunt') { respawnAt[i] = now + 3000; return; } respawnEnemy(i); respawnAt[i] = 0; } });
   moveEnemies(dt);
@@ -824,7 +757,7 @@ function resetAll() {
   camVel.set(0, 0, 0);
   camYaw = 0;
   thrustFeel.reset();
-  fx.trails.clear();
+  fx.trails.clear(); fx.smoke.clear();
 }
 resetAll();
 
@@ -1308,7 +1241,7 @@ function frame(now: number) {
       else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) startShot('Relight');
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
-      if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel });
+      if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel, color: DUST_HEX });
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3, startShot('Land_Hard');
       if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
       if (suit.softLanded) softDip = 0.45, startShot('Land_Soft');
@@ -1320,31 +1253,15 @@ function frame(now: number) {
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   if (!paused) {
     updateSpray(real * ts);
-    // Vapor cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
-    const vaporOn = suit.mode === 'cruise' && suit.throttle > 0.05 && speed > lastSpeed && speed > 300 / 3.6 && speed < 310 / 3.6;
+    // Vapour cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
+    const on = suit.mode === 'cruise' && suit.throttle > 0.05 && speed > lastSpeed && speed > 300 / 3.6 && speed < 310 / 3.6, d = tmp.copy(suit.vel).divideScalar(Math.max(speed, 1));
     lastSpeed = speed;
-    if (vaporOn && vaporS < 0.02 && boomT < 0) { // vapor cone forming: boom
-      boomT = 0;
-      boom.position.copy(suit.pos);
-      boom.lookAt(suit.pos.clone().add(suit.vel));
+    if (on && !coneOn && fx.cone.strength < 0.02) { // forming: the pressure ring breaks off
+      fx.cone.ring(suit.pos, d);
       landShake = Math.max(landShake, 0.5);
       navigator.vibrate?.(120);
     }
-    vaporS += ((vaporOn ? 1 : 0) - vaporS) * Math.min(1, real * 10);
-    if (boomT >= 0) boomT = (boomT += real) > 1 ? -1 : boomT;
-  }
-  boom.visible = boomT >= 0;
-  if (boom.visible) {
-    boom.scale.setScalar(2 + 78 * Math.sqrt(boomT)); // fast at first, slowing as it spreads
-    (boom.material as THREE.MeshBasicMaterial).opacity = 0.6 * (1 - boomT);
-  }
-  vapor.visible = vaporS > 0.02;
-  if (vapor.visible) {
-    const d = suit.vel.clone().divideScalar(Math.max(speed, 1));
-    vapor.position.copy(suit.pos).addScaledVector(d, 0.2);
-    vapor.lookAt(vapor.position.clone().add(d));
-    vapor.scale.setScalar(0.9 + 0.2 * Math.random());
-    (vapor.material as THREE.MeshBasicMaterial).opacity = vaporS * (0.22 + 0.12 * Math.random());
+    coneOn = on; fx.cone.set(suit.pos, d, on);
   }
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
@@ -1448,6 +1365,15 @@ function frame(now: number) {
   rig.chest.rotation.set(0.08 * runS * (1 - animW), 0.6 * twist, 0);
   rig.root.quaternion.identity();
   if (apOn) { rig.root.quaternion.slerp(ap.hips, animW); rig.chest.quaternion.slerp(ap.chest, animW); }
+  // Taking aim: the whole body turns side-on, firing shoulder forward, to stand against the kick; the shot knocks it back, it recovers.
+  const pointing = [1, -1].map((sd, i) => aims.some((x) => x.side === sd) || snipe?.side === sd || (!!armSeq[i] && armSeq[i]!.t < 0.45));
+  const tw = suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0 ? 0 : (+pointing[1] - +pointing[0]) * (snipe ? 0.6 : 1) * (suit.mode === 'cruise' ? 0.7 : 1);
+  for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [aimTw, aimTwV] = spring(aimTw, aimTwV, tw * AIM_TWIST, 13, real / m);
+  if (Math.abs(aimTw) > 1e-3) {
+    rig.root.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, 0.4 * aimTw)); rig.waist.rotation.y += 0.25 * aimTw;
+    rig.chest.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, 0.35 * aimTw));
+  }
+  const pointK = Math.min(1, Math.abs(aimTw) / AIM_TWIST);
   const chestQ = rig.root.quaternion.clone().multiply(rig.waist.quaternion).multiply(rig.chest.quaternion); // chest in the body frame
   const chestQi = chestQ.clone().invert();
   // Arms point along their exhaust (body frame); flames scale with thrust.
@@ -1464,6 +1390,7 @@ function frame(now: number) {
     pn.addScaledVector(fd, -pn.dot(fd)).normalize();
     return new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).transpose();
   });
+  vcArm += ((suit.vClimb ? 1 : 0) - vcArm) * Math.min(1, real * 6);
   vertS += ((suit.vert ? 1 : 0) - vertS) * Math.min(1, real * 9);
   [suit.JL, suit.JR].forEach((J, i) => {
     const a = arms[i];
@@ -1478,7 +1405,7 @@ function frame(now: number) {
     else if (softDip > 0) dir.x += i === 0 ? 0.25 : -0.25, dir.normalize(); // arms open a little to balance
     else if (suit.mode === 'flip') dir = new THREE.Vector3(i === 0 ? -0.2 : 0.2, -0.4, 1).normalize(); // tucked, hugging the knees
     else if (suit.slam) dir = new THREE.Vector3(i === 0 ? 0.9 : -0.9, 0.5, -0.3).normalize(); // arms flung up and out for the drop
-    else if (suit.vClimb) dir.set(i === 0 ? 0.05 : -0.05, -1, 0).normalize(); // arms pressed to the sides, rocket straight up
+    else if (suit.vClimb) dir.set(i === 0 ? 0.4 : -0.4, -1, 0).normalize(); // see the climb arms below
     else if (suit.mode === 'fall') dir.set(i === 0 ? 1 : -1, 0.6, -0.5).normalize().lerp(new THREE.Vector3(i === 0 ? 0.1 : -0.1, -1, -0.15).normalize(), suit.diveS).normalize(); // free fall: arms out in the arch, along the body in a dive
     // In flight the arms ride ~8° wider (away from the body), not on the ground or in scripted poses.
     if (!suit.onGround && suit.mode !== 'ground' && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.applyAxisAngle(FWD, (i === 0 ? 1 : -1) * ARM_SPREAD);
@@ -1493,8 +1420,20 @@ function frame(now: number) {
       dir.lerp(ap.ua[i], animW).normalize(); foreT.lerp(ap.fa[i], animW).normalize();
       if (!suit.onGround && suit.mode !== 'ground' && suit.mode !== 'flip' && !suit.slam) for (const d of [dir, foreT]) d.applyAxisAngle(FWD, (i === 0 ? 1 : -1) * ARM_SPREAD * animW);
     }
-    // Straight up / down: both arms reach down, a hand's width off the hips, and the palms carry the suit.
-    if (vertS > 0.01 && !aim && chestPose <= 0 && hardPose <= 0 && !suit.onGround && suit.mode === 'hover') for (const d of [dir, foreT]) d.lerp(tmp2.set((i === 0 ? 1 : -1) * 0.16, -1, 0.05).normalize(), vertS).normalize();
+    // Straight up / down and the vertical climb: the arms hang out from the body, elbows a little bent, palms pushing down; faster = closer.
+    // They sway a little, each in its own time.
+    const upW = suit.mode === 'hover' ? vertS : vcArm;
+    if (upW > 0.01 && !aim && chestPose <= 0 && hardPose <= 0 && !suit.onGround && (suit.mode === 'hover' || suit.mode === 'cruise')) {
+      const o = i === 0 ? 1 : -1, fast = THREE.MathUtils.smoothstep(Math.abs(suit.vel.y), 8, 60), sway = 0.045 * Math.sin(animT * 1.9 + i * 2.1) + 0.03 * Math.sin(animT * 3.1 + i);
+      const out = (suit.vert < 0 ? 0.78 : THREE.MathUtils.lerp(0.62, 0.42, fast)) + sway;
+      dir.lerp(tmp2.set(o * out, -1, -0.2 + 0.5 * sway).normalize(), upW).normalize();
+      foreT.lerp(tmp2.set(o * out * 0.45, -1, 0.3 - 0.12 * fast + sway).normalize(), upW).normalize();
+    }
+    // The other arm while one takes aim: out and back, elbow bent, a counterweight.
+    if (!aim && !pointing[i] && pointing[1 - i] && hardPose <= 0 && chestPose <= 0) {
+      const o = i === 0 ? 1 : -1, w = 0.85 * pointK;
+      dir.lerp(tmp2.set(o * 0.62, -0.75, -0.5).normalize(), w).normalize(); foreT.lerp(tmp2.set(o * 0.5, -0.85, 0.25).normalize(), w).normalize();
+    }
     // Weapon arm clips (motion folder): repulsor = aim, hold through the charge, then fire and lower; sniper = forearm
     // aim and hold (bay open), then recoil / lower. The clip arm is turned so its pointing forearm (the hold pose) lies
     // on the target: fully once aimed, easing off while lowering.
@@ -1523,7 +1462,11 @@ function frame(now: number) {
         const f0 = C[ref].frames[0], rd = new THREE.Vector3(f0[6 * i + 3], f0[6 * i + 4], f0[6 * i + 5]).normalize();
         const tD = wAt.clone().sub(shoulder(sd)).applyQuaternion(inv).normalize();
         const corr = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(rd, tD), cw);
-        dir = wp.ua[i].applyQuaternion(corr); foreT.copy(wp.fa[i].applyQuaternion(corr));
+        if (wc[0].includes('Palm')) { // hand beam: the clip gives the hand; the arm itself is raised from the shoulder and reaches out to the target
+          const o = i === 0 ? 1 : -1, q = armSeq[i], kick = !ae || ae.t >= AIM_T ? Math.exp(-(q?.t ?? 0) / 0.11) : 0; // the kick folds the elbow and throws the hand up
+          const ua = tD.clone().add(tmp2.set(o * (0.1 + 0.3 * kick), -0.2 - 0.25 * kick, 0)).addScaledVector(tD, -0.35 * kick).normalize(), fa = tD.clone().add(tmp2.set(0, 0.03 + 0.5 * kick, 0)).normalize();
+          dir.lerp(ua, cw).normalize(); foreT.lerp(fa, cw).normalize();
+        } else { dir = wp.ua[i].applyQuaternion(corr); foreT.copy(wp.fa[i].applyQuaternion(corr)); }
         wpnOn[i] = true; wpnCov[i] = wp.cov[i];
         wpnPalm[i] = wc[0].includes('Palm'); wpnClip[i] = [wc[0], wc[2] ? wc[1] : ((wc[1] % 1) + 1) % 1];
       }
@@ -1560,8 +1503,8 @@ function frame(now: number) {
       rig.hands[i].quaternion.slerp(qE.multiply(R), Math.min(1, real * 20));
       handCurl[i] = h.curl;
     }
-    const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist fires no palm plume
-    a.f.set(fistNow ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6)) * thrustFeel.plume);
+    const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist, or a hand that aims, fires no palm plume
+    a.f.set(fistNow || pointing[i] ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6)) * thrustFeel.plume);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
@@ -1676,7 +1619,7 @@ function frame(now: number) {
     else suitObj.position.add(tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.006 * Math.min(ratio, 3)));
   }
   // Head look (body frame, on a spring): toward the newest aim, else ahead along the path in cruise, else into the turn.
-  const aimH = aims[aims.length - 1], hd = new THREE.Vector3();
+  const aimH = aims[aims.length - 1] ?? armSeq.find((q) => q && q.t < 0.45), hd = new THREE.Vector3();
   if (aimH) hd.copy(aimH.at).sub(suit.pos).applyQuaternion(inv);
   else if (suit.mode === 'cruise') hd.set(0, 0.7, 1);
   else hd.set(THREE.MathUtils.clamp(wb.y * 0.35, -0.6, 0.6), -0.1, 1);

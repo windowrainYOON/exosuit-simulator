@@ -61,4 +61,18 @@ describe('effect pack', () => {
     t.puff.addEventListener('dispose', () => freed++); const fx = new Effects(scene); fx.beam(); fx.nozzle(bone); fx.explode(at);
     fx.dispose(); expect(scene.children.length + bone.children.length).toBe(0); expect(freed).toBe(0); releaseTextures(); expect(freed).toBe(1);
   });
+  it('vapour cone: grows only while asked, hides after, one ring', () => {
+    const fx = new Effects(new THREE.Scene()), d = new THREE.Vector3(0, 0, 1);
+    fx.cone.ring(at, d); fx.cone.set(at, d, true); for (let i = 0; i < 30; i++) fx.update(DT, cam);
+    expect(fx.cone.mesh.visible).toBe(true); expect(fx.cone.strength).toBeGreaterThan(0.9); expect(fx.particles.alive).toBe(1);
+    fx.cone.set(at, d, false); for (let i = 0; i < 90; i++) fx.update(DT, cam);
+    expect(fx.cone.mesh.visible).toBe(false); fx.dispose();
+  });
+  it('missile smoke: a slot starts anew without a line from its last place, and is gone after its life', () => {
+    const fx = new Effects(new THREE.Scene()), a = fx.smoke.mesh.geometry.getAttribute('aA') as THREE.InterleavedBufferAttribute, b = fx.smoke.mesh.geometry.getAttribute('aB') as THREE.InterleavedBufferAttribute;
+    const fly = (x: number) => { fx.smoke.cut(0); for (let i = 0; i < 20; i++) { fx.smoke.set(0, new THREE.Vector3(x, 0, i * 3), 1); fx.update(DT, cam); } fx.smoke.set(0, new THREE.Vector3(x, 0, 57), 0); };
+    fly(0); fly(200);
+    for (let i = 0; i < a.count; i++) if (a.getW(i) > -1) expect(Math.abs(a.getX(i) - b.getX(i))).toBeLessThan(1);
+    for (let i = 0; i < 200; i++) fx.update(DT, cam); expect(fx.smoke.mesh.visible).toBe(false); fx.dispose();
+  });
 });

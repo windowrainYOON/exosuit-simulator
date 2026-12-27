@@ -1,6 +1,7 @@
 // Effect pack: one object that owns the shared particle pool and updates everything together.
 import * as THREE from 'three';
 import { Beam, type BeamOptions } from './beam';
+import { VapourCone } from './cone';
 import { step, type Fx, type FxOptions, type Quality } from './common';
 import { LandingDust, type DustOptions } from './dust';
 import { Explosion, type ExplosionOptions } from './explosion';
@@ -8,15 +9,19 @@ import { Particles } from './particles';
 import { Nozzle, type NozzleOptions } from './thrust';
 import { VapourTrails } from './trails';
 
-export { Beam, Explosion, LandingDust, Nozzle, Particles, VapourTrails };
+export { Beam, Explosion, VapourCone, LandingDust, Nozzle, Particles, VapourTrails };
 export { Kind } from './particles';
 export { THRUST } from './thrust';
 export { vapourStrength } from './trails';
 export type { BeamOptions, DustOptions, ExplosionOptions, Fx, FxOptions, NozzleOptions, Quality };
 
+export const SMOKE_SLOTS = 6;
 export class Effects implements Fx {
   readonly particles: Particles;
   readonly trails: VapourTrails;
+  /** Smoke behind missiles and rockets: `SMOKE_SLOTS` sources. */
+  readonly smoke: VapourTrails;
+  readonly cone: VapourCone;
   private items: Fx[] = [];
   private boom: Explosion;
   private land: LandingDust;
@@ -26,7 +31,9 @@ export class Effects implements Fx {
     this.trails = new VapourTrails(scene, o.trails ?? 4, this.sub());
     this.boom = new Explosion(scene, this.particles, this.sub());
     this.land = new LandingDust(this.particles, this.sub());
-    this.items.push(this.trails, this.boom, this.land);
+    this.smoke = new VapourTrails(scene, SMOKE_SLOTS, { ...this.sub(), life: 2, wide: 4, jump: 400, twist: 9, color: new THREE.Color(0.9, 0.89, 0.87) });
+    this.cone = new VapourCone(scene, this.particles, this.sub());
+    this.items.push(this.trails, this.smoke, this.cone, this.boom, this.land);
   }
   private sub() { return { quality: this.o.quality, seed: (this.o.seed ?? 1) * 101 + this.n++ }; }
   /** A beam source; keep one per hand and one for the chest. */

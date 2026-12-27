@@ -59,9 +59,9 @@ export class Drones {
   step(i: number, p: THREE.Vector3, star: Star, dt: number, practice: boolean) { const d = this.list[i]; fly(d, this.world, star, dt, this.rnd, practice); p.copy(d.pos); if (i >= this.air) p.y = GROUND_Y; }
 
   /** Target i was hit: from here on it is a wreck (returned). from: where the shot came from. */
-  crash(i: number, from: THREE.Vector3, hard: boolean) {
+  crash(i: number, from: THREE.Vector3, hard: boolean, burst = true) { // burst false: an explosion of the effect pack already covers it
     const d = this.list[i]; let w = this.wrecks[0]; for (const q of this.wrecks) { if (!q.on) { w = q; break; } if (q.age > w.age) w = q; }
-    v.copy(d.pos).sub(from).normalize(); breakUp(w, d, v, hard, this.rnd); w.paint = this.paint[i]; this.paint[i]++;
+    v.copy(d.pos).sub(from).normalize(); breakUp(w, d, v, hard, this.rnd); w.paint = this.paint[i]; this.paint[i]++; if (!burst) return w;
     const S = hard ? 3 : 1.7, { x, y, z } = d.pos, f = this.fx.particles; f.emit(Kind.glow, x, y, z, 0, 0, 0, 1, S * 1.6, S * 2.6, 0.16, 0, 0, FLASH, 1.4, 0, -1e5);
     for (let k = 0, n = hard ? 8 : 5; k < n; k++) f.emit(Kind.fire, x, y, z, this.r(S * 3), this.r(S * 3), this.r(S * 3), 4, S * 0.5, S * 1.2, 0.5 + this.rnd() * 0.3, 0.02 * k, this.rnd(), SMOKE, 1, -1, -1e5, 0.2);
     this.sparks(x, y, z, hard ? 16 : 10, 14); return w;

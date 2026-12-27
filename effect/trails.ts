@@ -5,7 +5,7 @@ import { acquireTextures, fragHead, fragTop, premultiplied, readFog, releaseText
 
 const vert = /* glsl */ `
   attribute vec4 aA, aB, aTA, aTB; attribute vec2 aSeed; // ends (pos + birth), their directions + strength, seed + distance flown
-  uniform float uTime, uLife, uTwist; uniform vec2 uFog;
+  uniform float uTime, uLife, uTwist, uWide; uniform vec2 uFog;
   varying vec2 vUv; varying float vA, vN, vD;
   ${vertHead}
   void main() {
@@ -20,11 +20,11 @@ const vert = /* glsl */ `
     // Two strands wound round the path; the winding opens with age.
     vec3 u = normalize(cross(dir, vec3(0.31, 0.94, 0.11))), v = cross(dir, u);
     // By age, not by place: the braid stands still behind the suit and only turns slowly (by place it would flicker at speed).
-    float ph = age * uTwist + uTime * 5.0 + strand * 3.14159 + aSeed.x * 6.28, rad = 0.03 + 0.24 * sqrt(n) * (0.6 + 0.5 * k);
+    float ph = age * uTwist + uTime * 5.0 + strand * 3.14159 + aSeed.x * 6.28, rad = (0.03 + 0.24 * sqrt(n) * (0.6 + 0.5 * k)) / uWide; // a thick trail: the strands merge into one
     c += (u * cos(ph) + v * sin(ph)) * rad;
     c += vec3(sin(vUv.x * 0.31 + aSeed.x * 9.0), sin(vUv.x * 0.43 + aSeed.x * 5.0), cos(vUv.x * 0.37)) * 0.22 * n * n; // the air drifts
     vec4 mv = viewMatrix * vec4(c, 1.0); vec3 dv = (viewMatrix * vec4(dir, 0.0)).xyz, sd = normalize(cross(dv, mv.xyz) + vec3(1e-6, 0.0, 0.0));
-    float w = 0.01 + (0.03 + 0.13 * sqrt(n) + 0.12 * n) * (0.55 + 0.6 * k), px = -mv.z * 0.0016;
+    float w = (0.01 + (0.03 + 0.13 * sqrt(n) + 0.12 * n) * (0.55 + 0.6 * k)) * uWide, px = -mv.z * 0.0016;
     vA *= min(1.0, w / px) * smoothstep(0.25, 1.2, -mv.z); w = max(w, px);
     if (uFog.y > 0.0) vA *= 1.0 - smoothstep(uFog.x, uFog.y, -mv.z);
     mv.xyz += sd * side * w;
@@ -57,8 +57,8 @@ export class VapourTrails implements Fx {
   private head: Int32Array; private lastT: Float32Array; private dist: Float32Array; private live: Uint8Array; private seed: Float32Array; private prev: Float32Array; private want: Float32Array; private tip: Float32Array; private dir: Float32Array;
   private time = 0;
   private quietAt = 0;
-  /** `count` = number of sources (hands and feet: 4). `life` = seconds a trail stays. */
-  constructor(private scene: THREE.Object3D, readonly count = 4, private o: FxOptions & { life?: number; color?: THREE.Color } = {}) {
+  /** `count` = number of sources (hands and feet: 4). `life` = seconds a trail stays, `wide` = times as thick, `jump` = m in one frame that count as a teleport. */
+  constructor(private scene: THREE.Object3D, readonly count = 4, private o: FxOptions & { life?: number; color?: THREE.Color; wide?: number; jump?: number; twist?: number } = {}) {
     const low = o.quality === 'low', N = (this.segments = low ? 26 : 44), r = rng(o.seed ?? 4), sub = low ? 4 : 6, life = o.life ?? 1.3;
     const g = new THREE.InstancedBufferGeometry(), pos: number[] = [], idx: number[] = [];
     for (let s = 0; s < 2; s++) for (let i = 0; i <= sub; i++) { const b = pos.length / 3; pos.push(i / sub, -1, s, i / sub, 1, s); if (i < sub) idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3); }
@@ -68,7 +68,7 @@ export class VapourTrails implements Fx {
     g.instanceCount = N * count;
     const c = o.color?.clone() ?? new THREE.Color(0.95, 0.975, 1);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, ...premultiplied, side: THREE.DoubleSide,
-      uniforms: { uTime: { value: 0 }, uLife: { value: life }, uTwist: { value: low ? 60 : 105 }, uFog: { value: new THREE.Vector2() }, uCol: { value: c }, uNoise: { value: acquireTextures().noise } } }));
+      uniforms: { uTime: { value: 0 }, uLife: { value: life }, uTwist: { value: o.twist ?? (low ? 60 : 105) }, uWide: { value: o.wide ?? 1 }, uFog: { value: new THREE.Vector2() }, uCol: { value: c }, uNoise: { value: acquireTextures().noise } } }));
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 9; scene.add(this.mesh);
     this.head = new Int32Array(count); this.lastT = new Float32Array(count); this.dist = new Float32Array(count); this.live = new Uint8Array(count);
     this.seed = Float32Array.from({ length: count }, r); this.prev = new Float32Array(count * 7); this.want = new Float32Array(count); this.tip = new Float32Array(count * 3); this.dir = new Float32Array(count * 3);
@@ -76,6 +76,8 @@ export class VapourTrails implements Fx {
   }
   /** Source `i` is at `p` (world) and leaves a trail of `strength` 0..1 (see `vapourStrength`). Every frame, before `update`. */
   set(i: number, p: THREE.Vector3, strength: number) { this.tip[i * 3] = p.x; this.tip[i * 3 + 1] = p.y; this.tip[i * 3 + 2] = p.z; this.want[i] = Math.max(0, Math.min(1, strength)); }
+  /** Source `i` starts anew somewhere else; what it left stays in the air. */
+  cut(i: number) { this.live[i] = 0; }
   /** After a teleport or respawn: drops all trails. */
   clear() { this.live.fill(0); const a = this.buf.array; for (let i = 0; i < a.length; i += STRIDE) { a[i + 3] = a[i + 7] = -1e6; a[i + 11] = a[i + 15] = 0; } this.quietAt = 0; this.all(); this.mesh.visible = false; }
   private all() { this.buf.clearUpdateRanges(); this.buf.needsUpdate = true; }
@@ -93,7 +95,7 @@ export class VapourTrails implements Fx {
         }
         const dx = T[j] - P[q], dy = T[j + 1] - P[q + 1], dz = T[j + 2] - P[q + 2], d = Math.hypot(dx, dy, dz);
         if (d < 1e-3) continue;
-        if (d > 60) { this.live[i] = 0; continue; } // a jump: not one long line across the sky
+        if (d > (this.o.jump ?? 60)) { this.live[i] = 0; continue; } // a jump: not one long line across the sky
         // Direction at the tip: eased a little so the joints stay smooth.
         const fresh = P[q + 3] === 0 && P[q + 4] === 0 && P[q + 5] === 0;
         const o = (i * N + this.head[i]) * STRIDE;
