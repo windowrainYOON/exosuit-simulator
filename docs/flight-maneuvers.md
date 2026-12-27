@@ -33,11 +33,13 @@ Every sign rule has a test in `src/physics.test.ts`.
 | Both sticks down / up | Lean forward / back (back 30% weaker), move |
 | Stick right (sum x) | Reaction pushes left: body leans left (cap `hoverSideMaxDeg` 50°) |
 | Left down + right up | Yaw right (`yawRateMax`) |
-| Arms spread out (opposite x) | Climb, speed keeps building (`vsRamp`) to `vsMax`; starts with a kick (`climbKick` × throw) |
-| Arms pulled in | Descend; past `cutStick` above 5 m: thrust off (free fall) |
+| Arms spread out (opposite x) | Climb, straight up on the hand jets, speed keeps building (`vsRamp`) to `vsMax`; starts with a kick (`climbKick` × throw) |
+| Arms pulled in | Descend, straight down; past `cutStick` above 5 m: thrust off (free fall) |
 | Released | Fast stop (`vsStopGain`), auto-level, counter-tilt brake |
 | In the air: arms spread past `launchStick` (0.7) for `launchTime` (1 s), ring fills | Launch kick: `launchSpeed` 45 m/s up, brakes to `launchAlt` 20 m above; kept spread `launchClimbHold` 1 s = vertical climb |
 
+- **Straight up and down** (arms apart / together): begins when that is at least 1.2 × any other command on the sticks. Then lean, slide and turn from uneven thumbs are ignored, the heading holds, and an existing slide is braked calmly (`vertBrake`). It ends when both thumbs lift, or when another command is clearly larger for `vertGrace` 0.25 s. The palms push straight down with 35-70% of the force, the feet do the rest; going down the palms ease to 22%.
+- The launch charge starts at `launchStick` and survives dips to 70% of it. Once launched, the arms only have to stay apart; on touch, spreading them within `launchCatch` 0.7 s of a take-off counts as kept.
 - Feet thrust `T = mg / max(cos θ, minCos)` holds altitude in a lean.
 - Response: calmer `hoverWn` 6. Past the trim boundary it scales up to `hoverAgility` 1.3.
 
@@ -54,8 +56,8 @@ Body moves opposite to the input.
 
 ### Turning
 - **Sideways alone** (both sticks or one stick, no y): no roll. The reaction turns the path flat (`cruiseYawRate` 1.2 rad/s). Stick right = left turn.
-- **Diagonal stick** (x and y both past `diagDz` 0.3): weight shift, banks by that stick's x (right = bank left, trim curve to `maxBankDeg` 75°).
-- **Roll + pull = turn.** The bank holds while pulling. Past 45° bank, `levelTurnAssist` turns the spare lift sideways (level turn).
+- **Diagonal stick** (x and y both past `diagDz` 0.3, and x past `diagArc` 0.5 × y, so a thumb that swings a little while pulling down stays a pull): weight shift, banks by that stick's x (right = bank left, trim curve to `maxBankDeg` 75°).
+- **Roll + pull = turn.** Bank with opposite hands, then let go of the raised hand only and keep the lowered one down: the suit stays banked and pulls round. Lowering both hands lets go of the wheel bank (about 34° of turn). The bank holds while pulling. Past 45° bank, `levelTurnAssist` turns the spare lift sideways (level turn).
 - All sticks neutral: rolls back to level.
 
 ### Barrel roll
@@ -73,10 +75,10 @@ Body moves opposite to the input.
 ### Loop and vertical climb
 - **Loop**: a full pull (≥ `vClimbStick` 0.85), wings level, latches until the pull eases under 0.5. There is no path limit. Over the top the carried reference flips, so the suit flies inverted.
 - **Vertical climb entry**: climbing upright past `vClimbDeg` 60° for 1 s, not looping. The body aligns straight up and the feet carry the weight, so the speed holds hands-off.
-- **On entry**: the sticks re-center. The held position becomes neutral.
+- **On entry**: the sticks re-center. The held position becomes neutral and follows the thumbs slowly, so a loosening grip does nothing.
 - **After entry**:
-  - Pull (> 0.1) = loop over the top until released.
-  - Push = back to cruise. There is no re-entry until the path drops under `vClimbDeg`.
+  - Pull (past `vClimbOut` 0.35, more with the arms spread, for `vClimbHold` 0.15 s) = loop over the top until released.
+  - Push (same size) = back to cruise. There is no re-entry until the path drops under `vClimbDeg`.
   - Arms in = slow brake. Arms out = accelerate.
 
 ### Safety
@@ -113,3 +115,7 @@ Body moves opposite to the input.
 - Turn feel: `cruiseYawRate`, `diagDz`, `maxBankDeg`, `pullMaxG`, `levelTurnAssist`.
 - Speed: `cruiseIdleAccel`, `cruiseMaxAccel`, `dragCruise`.
 - Vertical: `vClimbDeg`, `vClimbStick`, `launchStick`, `launchTime`. Ground take-off: `takeoffHold`, `jumpSpeed`.
+- Steady hands: `vertGrace`, `vertBrake`, `cutHold`, `rollKeep`, `rollGrace`, `vClimbOut`, `vClimbHold`, `diagArc`.
+
+## 9. Learning it
+Every maneuver above is a mission of the flight training (목록 in the G panel or while paused): `src/missions.ts`.

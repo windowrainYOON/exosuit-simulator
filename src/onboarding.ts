@@ -229,7 +229,7 @@ export class Training {
       this.seen = key; this.part = part; this.hints(m.demo[part][1]);
       this.put(this.n, `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length} · ${m.title}`);
       // A stuck keyboard player keeps the keys in view: the tips talk about thumbs.
-      this.put(this.t, this.wrong > 0 ? `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}으로 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || hunt) ? m.tip : sentence(m, part, dev));
+      this.put(this.t, this.wrong > 0 ? `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || hunt) ? m.tip : sentence(m, part, dev));
       this.el.classList.toggle('warn', this.strong || this.wrong > 0);
     }
     this.put(this.v, label); this.fill(f);

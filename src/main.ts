@@ -1558,7 +1558,7 @@ function frame(now: number) {
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (0.3 + Math.min(suit.vert ? suit.Ffeet.length() / mg : ratio, 4) * 0.4) * thrustFeel.plume); // no feet flame while walking
+    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (suit.vert ? 0.12 + Math.min(suit.Ffeet.length() / mg, 4) * (suit.vert > 0 ? 0.35 : 0.5) : 0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1) * (1 - animW);
