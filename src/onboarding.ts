@@ -1,221 +1,155 @@
-// Flight training: one short mission at a time, with an animated picture of the input, live progress, and at the end a
-// free target practice (표적 제거 n/15). Reads the simulator, never changes it. The diagram poses are plain stick values;
-// onboarding.test.ts flies every one of them through the physics, so a picture cannot show a wrong direction.
+// Flight training: the page side of missions.ts. A card with an animated picture of the hands (parts in their order and
+// length), live progress, a mission list with check marks, and starting over when a figure goes wrong. The host (main.ts)
+// places the suit and the practice targets.
 import { cfg } from './config';
 import { type Input, type Suit, ZERO_INPUT } from './physics';
+import { type Art, CHAPTERS, type Chapter, demoLength, handOk, HUNT, keysFor, type Kind, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, sentence, Track } from './missions';
 
 export type Device = 'touch' | 'key' | 'pad';
-type Pose = Partial<Input>;
-type Demo = [seconds: number, pose: Pose][];
-type Art = 'fwd' | 'yaw' | 'up' | 'down' | 'walk' | 'launch' | 'cruise' | 'speed' | 'turn' | 'stop' | 'aim' | 'fire' | 'hunt';
-
-/** What the missions look at. `best` values only grow, so jitter never takes progress back. */
-export type Look = {
-  suit: Suit; floor: number; // floor: height of the roof / ground / water under the suit
-  lock: number; locks: number; // lock: 0..1 of the lock-on time on the best target; locks: targets locked now
-  kills: number; launched: boolean; // since the mission began
-  gone: number; turned: number; rise: number; from: number; // m from the start (best), rad turned (best), m climbed (best), start height over the floor
-};
-type Guide = { text: string; key?: string; // key: the sentence for a keyboard
-  tip: string; demo: Demo; art: Art; need: number; snap?: boolean }; // snap: a flick, not a pull
-export type Step = Guide & {
-  id: string; group: string; title: string; mode: Suit['mode'] | 'any';
-  now: (l: Look) => [value: number, goal: number, label: string]; // done at value >= goal
-};
-
-export const HUNT = 15;
-const out = (v: number): Pose => ({ lx: -v, rx: v }), both = (v: number): Pose => ({ ly: v, ry: v });
-const int = Math.floor;
-const lean: Guide = { text: '양손을 끝까지 아래로 당겨 몸을 눕히세요.', key: 'Shift + S + K를 함께 누르고 계세요. 몸이 눕습니다.', tip: '끝까지 당긴 채 기다리세요. 빨라지면 순항으로 바뀝니다.', demo: [[0.5, {}], [2.6, both(-1)]], art: 'cruise', need: 0.9 };
-const takeoff: Guide = { text: 'TAKE OFF를 0.5초 넘게 눌렀다 떼세요.', tip: '고리가 다 차면 손을 떼세요. 짧게 누르면 점프만 합니다.', demo: [[0.5, {}], [0.9, { to: 1 }], [1.2, {}]], art: 'launch', need: 1 };
-const land: Guide = { text: '양손을 안쪽으로 조금 모으면 내려갑니다.', key: 'D + J를 누르고 계세요. 내려갑니다.', tip: '끝까지 모으면 추력이 꺼져 떨어집니다. 절반만 모으세요.', demo: [[0.5, {}], [2.2, out(-0.55)]], art: 'down', need: 0.3 };
-
-export const STEPS: Step[] = [
-  { id: 'fwd', group: '기본', title: '앞으로', mode: 'hover', art: 'fwd', need: 0.3, demo: [[0.5, {}], [2, both(-0.6)]],
-    text: '양손을 함께 아래로 당기세요.', key: 'S + K를 누르고 계세요.', tip: '두 엄지를 같이 아래로 당기고 그대로 있으세요.',
-    now: (l) => [l.gone, 15, `${int(l.gone)}/15 m`] },
-  { id: 'yaw', group: '기본', title: '회전', mode: 'hover', art: 'yaw', need: 0.3, demo: [[0.5, {}], [2.2, { ly: -0.6, ry: 0.6 }]],
-    text: '왼손은 아래, 오른손은 위로. 오른쪽으로 돕니다.', key: 'S + I를 누르고 계세요. 오른쪽으로 돕니다.', tip: '두 손을 서로 반대로 움직이고 그대로 있으세요.',
-    now: (l) => [l.turned, Math.PI, `${int(l.turned * 57.3)}/180°`] },
-  { id: 'up', group: '기본', title: '상승', mode: 'hover', art: 'up', need: 0.3, demo: [[0.5, {}], [2, out(0.6)]],
-    text: '양손을 바깥으로 벌리세요.', key: 'A + L을 누르고 계세요.', tip: '왼손은 왼쪽, 오른손은 오른쪽으로 벌리고 있으세요.',
-    now: (l) => [l.rise, 15, `${int(l.rise)}/15 m`] },
-  { ...land, id: 'land', group: '기본', title: '착지', mode: 'hover',
-    now: (l) => { const h = Math.max(0, l.suit.pos.y - cfg.comHeight - l.floor); return [l.suit.mode === 'ground' ? 1 : Math.min(0.99, 1 - h / Math.max(l.from, h, 1)), 1, `남은 높이 ${Math.ceil(h)} m`]; } },
-  { id: 'walk', group: '기본', title: '걷기와 달리기', mode: 'ground', art: 'walk', need: 0.5, demo: [[0.5, {}], [2, { ly: 1 }]],
-    text: '왼손을 위로 밀어 걷고, 끝까지 밀면 달립니다.', key: 'W로 걷고, Shift를 더하면 달립니다.', tip: '두 손을 한 번 떼고, 왼손만 위로 미세요. 오른손은 방향입니다.',
-    now: (l) => [l.gone, 10, `${int(l.gone)}/10 m`] },
-  { ...takeoff, id: 'takeoff', group: '기본', title: '이륙', mode: 'ground',
-    now: (l) => [l.launched ? 1 : Math.min(0.99, l.suit.launchT / cfg.takeoffHold), 1, `${Math.min(l.suit.launchT, cfg.takeoffHold).toFixed(1)}/${cfg.takeoffHold}초`] },
-  { ...lean, id: 'cruise', group: '순항', title: '순항 진입', mode: 'hover',
-    now: (l) => { const v = Math.hypot(l.suit.vel.x, l.suit.vel.z); return [l.suit.mode === 'cruise' ? 1 : Math.min(0.99, v / cfg.cruiseEnterSpeed), 1, `${int(v * 3.6)}/${Math.round(cfg.cruiseEnterSpeed * 3.6)} km/h`]; } },
-  { id: 'speed', group: '순항', title: '가속', mode: 'cruise', art: 'speed', need: 0.6, demo: [[0.6, {}], [2.4, out(1)]],
-    text: '손을 뗐다가, 양손을 바깥으로 벌리세요.', key: '키를 뗐다가, Shift + A + L을 누르고 계세요.', tip: '끝까지 벌릴수록 빨라집니다. 220 km/h까지 유지하세요.',
-    now: (l) => { const v = l.suit.vel.length() * 3.6; return [v, 220, `${int(v)}/220 km/h`]; } },
-  { id: 'turn', group: '순항', title: '선회', mode: 'cruise', art: 'turn', need: 0.4, demo: [[0.5, {}], [2.4, { ry: -0.8 }]],
-    text: '오른손만 아래로. 오른쪽으로 기울며 돕니다.', key: 'Shift + K만 누르세요. 오른쪽으로 기울며 돕니다.', tip: '왼손은 떼고 오른손만 아래로 당기세요. 왼손만 당기면 왼쪽입니다.',
-    now: (l) => [l.turned, Math.PI / 2, `${int(l.turned * 57.3)}/90°`] },
-  { id: 'lock', group: '표적', title: '락온', mode: 'any', art: 'aim', need: 1, demo: [[3, {}]],
-    text: '화면 가운데 원을 노란 점에 1초 맞추세요.', tip: '화살표 쪽으로 몸을 돌리세요. 건물 뒤의 표적은 잡히지 않습니다.',
-    now: (l) => [l.locks ? 1 : Math.min(0.99, l.lock), 1, l.locks ? '락온' : `${l.lock.toFixed(1)}/1.0초`] },
-  { id: 'fire', group: '표적', title: '발사', mode: 'any', art: 'fire', need: 1, demo: [[0.6, {}], [0.7, { rt: 1 }], [0.6, {}], [0.7, { lt: 1 }]],
-    text: '빨간 상자가 뜨면 FIRE를 누르고 있으세요.', tip: '상자가 빨간색일 때 누르세요. 가까운 표적은 맞을 때까지 떼지 마세요.',
-    now: (l) => [l.kills, 1, `${Math.min(l.kills, 1)}/1`] },
-  { id: 'hunt', group: '실전', title: '표적 제거', mode: 'any', art: 'hunt', need: 1, demo: [[3, {}]],
-    text: '화살표를 따라가 락온하고 발사하세요.', tip: '화살표를 따라가 락온하고 발사하세요.',
-    now: (l) => [l.kills, HUNT, `${Math.min(l.kills, HUNT)}/${HUNT}`] },
-];
-
-const relight: Guide = { text: '먼저 양손을 바깥으로 벌려 추력을 켜세요.', key: '먼저 Shift + A + L로 추력을 켜세요.', tip: '끝까지 벌리세요.', demo: [[0.3, {}], [1.6, out(0.9)]], art: 'up', need: 0.5 };
-const stop: Guide = { text: '먼저 멈추세요. 양손을 빠르게 위로 끝까지.', key: '먼저 멈추세요. 키를 뗐다가 Shift + W + I를 한 번에.', tip: '손을 뗐다가, 양손을 한 번에 위로 튕기세요.', demo: [[1.1, {}], [0.6, both(1)], [0.6, {}]], art: 'stop', need: 0.95, snap: true };
-
-/** What to do first when the suit is in the wrong mode for the mission (null: it fits). */
-export function detour(s: Step, mode: Suit['mode'], water = false): Guide | null {
-  if (s.mode === 'any' || mode === s.mode || mode === 'flip') return null;
-  if (mode === 'fall') return relight;
-  if (s.id === 'cruise' && mode === 'cruise') return null; // done
-  if (s.id === 'land' && mode === 'ground') return null; // done
-  if (mode === 'cruise') return stop;
-  if (mode === 'ground') return { ...takeoff, text: '먼저 이륙하세요. TAKE OFF를 0.5초 넘게 눌렀다 떼세요.' };
-  if (s.mode === 'ground') return { ...land, text: water ? '물 위에는 못 내립니다. 땅 위로 가세요.' : '먼저 착지하세요. 양손을 안쪽으로 조금.', key: water ? '물 위에는 못 내립니다. 땅 위로 가세요.' : '먼저 착지하세요. D + J를 누르고 계세요.' };
-  return { ...lean, text: '먼저 순항으로. 양손을 끝까지 아래로.', key: '먼저 순항으로. Shift + S + K를 누르고 계세요.' };
-}
-
-/** What a keyboard player presses for a pose: letter keys give 0.4, with Shift the full stick (see input.ts). */
-export function keysFor(p: Pose): { keys: string[]; shift: boolean } {
-  const keys: string[] = [];
-  const axis = (v: number | undefined, neg: string, pos: string) => { if (v) keys.push(v < 0 ? neg : pos); };
-  axis(p.lx, 'A', 'D'); axis(p.ly, 'S', 'W'); axis(p.rx, 'J', 'L'); axis(p.ry, 'K', 'I');
-  if (p.lt) keys.push('Q');
-  if (p.rt) keys.push('E');
-  if (p.to) keys.push('Space');
-  return { keys, shift: [p.lx, p.ly, p.rx, p.ry].some((v) => Math.abs(v ?? 0) > 0.7) };
-}
-/** Stick values that a keyboard makes of a pose. */
-export function keyPose(p: Pose): Pose {
-  const a = keysFor(p).shift ? 1 : 0.4, o: Pose = { ...p };
-  for (const k of ['lx', 'ly', 'rx', 'ry'] as const) if (p[k]) o[k] = Math.sign(p[k]!) * a;
-  return o;
-}
-
-export const demoLength = (d: Demo) => d.reduce((s, [t]) => s + t, 0);
-const EASE = 0.22;
-/** Pose of a demo at time u (loops), eased between its keys. */
-export function poseAt(d: Demo, u: number, to: Input = { ...ZERO_INPUT }, snap = false): Input {
-  let t = u % demoLength(d), i = 0;
-  while (i < d.length - 1 && t >= d[i][0]) t -= d[i++][0];
-  const a = d[(i + d.length - 1) % d.length][1], b = d[i][1], k = Math.min(1, t / (snap ? 0.06 : EASE)), e = k * k * (3 - 2 * k);
-  for (const n of Object.keys(to) as (keyof Input)[]) to[n] = n === 'to' || n === 'lt' || n === 'rt' ? b[n] ?? 0 : (a[n] ?? 0) + ((b[n] ?? 0) - (a[n] ?? 0)) * e;
-  return to;
-}
-/** The pose the demo is about: its longest key with any input. */
-export function goalPose(d: Demo): Pose { return d.filter(([, p]) => Object.keys(p).length).sort((a, b) => b[0] - a[0])[0]?.[1] ?? {}; }
-
-/** Is this hand doing what the demo shows? null: the hand has nothing to do. */
-export function handOk(g: Guide, inp: Input, side: 'l' | 'r'): boolean | null {
-  const p = goalPose(g.demo), x = p[`${side}x`] ?? 0, y = p[`${side}y`] ?? 0;
-  if (!x && !y) return null;
-  const ok = (want: number, v: number) => !want || (Math.sign(v) === Math.sign(want) && Math.abs(v) >= g.need);
-  return ok(x, inp[`${side}x`]) && ok(y, inp[`${side}y`]);
-}
-
 export type Hooks = {
-  suit: Suit; input: () => Input; device: () => Device; kills: () => number;
-  floor: () => number; lock: () => number; locks: () => number;
+  suit: Suit; input: () => Input; device: () => Device; floor: () => number; lock: () => number; locks: () => number; sniped: () => boolean;
   near: () => { d: number; right: number; up: number } | null; // closest target: metres, angle right of the view (rad), metres above
-  store: { get(k: string): string | null; set(k: string, v: string): void };
-  calm: boolean;
+  fits: (m: Mission) => boolean; stage: (m: Mission) => void; // is the suit already where the mission can begin / put it there
+  drill: (k: Kind | 'hunt' | null) => void; // practice targets for one attack, easier free targets, or the normal ones again
+  pause: (v: boolean) => void;
+  store: { get(k: string): string | null; set(k: string, v: string): void }; calm: boolean;
 };
 
 const GREEN = '#7fff9f', DIM = 'rgba(200,255,215,.45)', WHITE = '#eafff0', AMBER = '#ffd24a';
-const fmtTime = (s: number) => (s >= 60 ? `${int(s / 60)}분 ${int(s % 60)}초` : `${int(s)}초`);
-type Saved = { i: number; kills: number; time: number; hunt: number; done: boolean };
+const fmtTime = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}분 ${Math.floor(s % 60)}초` : `${Math.floor(s)}초`);
+export type Saved = { v: 2; ok: string[]; at: string; ch: string; kills: number; hunt: number; done: boolean };
+const NAMES: Record<Kind, string> = { beam: '손 빔', missile: '미사일', chest: '가슴 빔', rocket: '저격' };
+
+/** Progress from the store: this version's, or the check marks of the first training (12 steps in a row). */
+export function load(raw: string | null, onboarded: boolean): { saved: Saved; fresh: boolean; old: boolean } {
+  const saved: Saved = { v: 2, ok: [], at: 'fwd', ch: 'basic', kills: 0, hunt: 0, done: false };
+  let d: Record<string, unknown> | null = null;
+  try { d = JSON.parse(raw ?? 'null'); } catch { /* start over */ }
+  if (!d || typeof d !== 'object') { saved.done = onboarded; return { saved, fresh: !onboarded, old: onboarded }; }
+  if (d.v === 2) {
+    const ok = (Array.isArray(d.ok) ? d.ok : []).filter((k) => mission(k)), ch = CHAPTERS.find((c) => c.id === d!.ch), at = ch?.ids.includes(d.at as string) ? (d.at as string) : 'fwd';
+    return { saved: { v: 2, ok: [...new Set(ok)] as string[], at, ch: at === 'fwd' && ch?.id !== 'hover' ? 'basic' : ch!.id, kills: Math.max(0, Math.min(HUNT - 1, Number(d.kills) || 0)), hunt: Number(d.hunt) || 0, done: !!d.done }, fresh: false, old: false };
+  }
+  const was = ['fwd', 'yaw', 'up', 'land', 'walk', 'takeoff', 'cruise', 'speed', 'turn', 'beam', 'beam', 'hunt'], all = d.done && Number(d.kills) >= HUNT;
+  saved.ok = [...new Set(all ? was : was.slice(0, Math.max(0, Math.min(11, Number(d.i) || 0))))];
+  if (!d.done) { const c = CHAPTERS[0].ids.find((k) => !saved.ok.includes(k)); if (c) saved.at = c; else saved.done = true; } else saved.done = true;
+  return { saved, fresh: false, old: saved.done };
+}
 
 export class Training {
-  step = -1; // -1: off, STEPS.length: finished (summary)
-  private done = 0; // > 0: seconds left of the "완료" state
-  private saved: Saved = { i: 0, kills: 0, time: 0, hunt: 0, done: false };
-  private look: Look;
-  private ref = { x: 0, z: 0, y: 0, h: 0, kills: 0 };
-  private turn = 0; private best = 0; private idle = 0; private u = 0; private odd = false; private saveT = 0; private sum = 0;
-  private guide: Guide | null = null; private strong = false; private seen = '';
-  private el!: HTMLElement; private menu!: HTMLElement; private chip: HTMLElement | null = null;
-  private n!: HTMLElement; private t!: HTMLElement; private v!: HTMLElement; private bar!: HTMLElement; private nextB!: HTMLElement;
+  now: Mission | null = null; // the mission on the card
+  open = false; // the list is open (the simulator is paused)
+  private ch: Chapter = CHAPTERS[0]; private again = false; private track: Track;
+  private saved: Saved; private state: 'fly' | 'done' | 'lost' | 'sum' = 'fly'; private stateT = 0; private wait = 0; private off = 0; private wrong = 0;
+  private best = 0; private idle = 0; private u = 0; private odd = false; private saveT = 0; private seen = ''; private strong = false; private part = 0; private charge = 0; private sumSeen = false;
+  private el!: HTMLElement; private list!: HTMLElement; private menu!: HTMLElement; private veil!: HTMLElement; private chip: HTMLElement | null = null; private wasPaused = false; private kept = false;
+  private n!: HTMLElement; private t!: HTMLElement; private v!: HTMLElement; private bar!: HTMLElement;
   private cv!: HTMLCanvasElement; private ghosts: { side: 'l' | 'r'; cv: HTMLCanvasElement; on: number }[] = [];
   private pose: Input = { ...ZERO_INPUT }; private tone: AudioContext | null = null; private shown = new Map<HTMLElement, string>();
 
   constructor(private h: Hooks) {
-    this.look = { suit: h.suit, floor: 0, lock: 0, locks: 0, kills: 0, launched: false, gone: 0, turned: 0, rise: 0, from: 1 };
-    this.build();
-    try { Object.assign(this.saved, JSON.parse(h.store.get('training') ?? '{}')); } catch { /* start over */ }
-    if (!(this.saved.i >= 0 && this.saved.i < STEPS.length)) this.saved.i = 0;
-    const had = h.store.get('training') !== null;
-    if (new URLSearchParams(location.search).has('onboarding')) this.restart();
-    else if (had ? !this.saved.done : !h.store.get('onboarded')) this.go(this.saved.i, this.saved.kills);
-    else if (!had) this.offer('새 비행 훈련', true);
+    this.track = new Track(h.suit);
+    const { saved, fresh, old } = load(h.store.get('training'), !!h.store.get('onboarded'));
+    this.saved = saved; this.build();
+    const q = new URLSearchParams(location.search).get('onboarding');
+    if (q !== null) { const c = CHAPTERS.find((k) => k.id === q), m = mission(q); if (m) this.start(CHAPTERS.find((k) => k.id !== 'basic' && k.ids.includes(q))!, q); else this.start(c ?? CHAPTERS[0]); }
+    else if (fresh || !saved.done) this.start(CHAPTERS.find((c) => c.id === saved.ch)!, saved.at, !fresh);
+    else if (old) { this.save(); this.offer('새 비행 훈련: 곡예, 공격', true); }
   }
 
-  /** From the first mission again (G panel, pause). */
-  restart() { this.saved = { i: 0, kills: 0, time: 0, hunt: 0, done: false }; this.go(0); }
-
   private build() {
-    const el = (this.el = document.createElement('section'));
-    el.id = 'ob'; el.hidden = true; el.setAttribute('aria-label', '비행 훈련');
+    const div = <T extends HTMLElement>(id: string, tag = 'div') => { const e = document.createElement(tag) as T; e.id = id; return e; };
+    const el = (this.el = div('ob', 'section')); el.hidden = true; el.setAttribute('aria-label', '비행 훈련');
     el.innerHTML = '<canvas aria-hidden="true"></canvas><div class="m"><div class="h"><span class="n"></span><span class="v"></span></div><div class="t" role="status"></div><div class="p" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>'
-      + '<button type="button" class="s" aria-label="이 단계 건너뛰기">다음</button><button type="button" class="x" aria-label="훈련 끝내기">✕</button>';
+      + '<button type="button" class="r" aria-label="이 미션 다시 하기">다시</button><button type="button" class="s" aria-label="다음 미션으로">다음</button><button type="button" class="l" aria-label="미션 목록과 훈련 끝내기">목록</button>';
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
-    this.n = q('.n'); this.t = q('.t'); this.v = q('.v'); this.bar = q('.p'); this.cv = q<HTMLCanvasElement>('canvas'); this.nextB = q('.s');
-    this.nextB.addEventListener('click', () => this.go(this.step + 1));
-    q('.x').addEventListener('click', () => this.end());
+    this.n = q('.n'); this.t = q('.t'); this.v = q('.v'); this.bar = q('.p'); this.cv = q<HTMLCanvasElement>('canvas');
+    q('.r').addEventListener('click', () => { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); });
+    q('.s').addEventListener('click', () => this.next());
+    q('.l').addEventListener('click', () => this.show(true));
     // Phones: the card takes the place of the tool bar; this button swaps them.
-    this.menu = document.createElement('button');
-    this.menu.id = 'obm'; this.menu.hidden = true; this.menu.textContent = '≡'; this.menu.setAttribute('aria-label', '도구 버튼 보이기 / 숨기기');
+    this.menu = div('obm', 'button'); this.menu.hidden = true; this.menu.textContent = '≡'; this.menu.setAttribute('aria-label', '도구 버튼 보이기 / 숨기기');
     this.menu.addEventListener('click', () => document.body.classList.toggle('obbar'));
-    document.body.append(el, this.menu);
+    this.list = div('obl'); this.list.hidden = true; this.list.setAttribute('role', 'dialog'); this.list.setAttribute('aria-label', '비행 훈련 목록');
+    addEventListener('keydown', (e) => { if (this.open && e.code === 'Escape') this.show(false); });
+    this.veil = div('obv'); this.veil.setAttribute('aria-hidden', 'true');
+    document.body.append(this.veil, el, this.menu, this.list);
     for (const side of ['l', 'r'] as const) { // ghost thumbs, on the player's own sticks
       const base = document.querySelector(`.zone.${side} .base`);
       if (!base) continue;
-      const cv = document.createElement('canvas'); cv.className = 'ghost'; base.append(cv); this.size(cv, 180, 180);
+      const cv = document.createElement('canvas'), d = Math.min(devicePixelRatio, 2); cv.className = 'ghost'; base.append(cv); cv.width = cv.height = 180 * d;
       this.ghosts.push({ side, cv, on: 0 });
     }
   }
-  private size(cv: HTMLCanvasElement, w: number, h: number) { const d = Math.min(devicePixelRatio, 2); cv.width = w * d; cv.height = h * d; }
 
-  private offer(text: string, once: boolean) {
-    if (this.chip) return;
-    const c = (this.chip = document.createElement('div'));
-    c.id = 'obc'; c.innerHTML = `<span></span><button type="button">시작</button>${once ? '<button type="button" aria-label="닫기">✕</button>' : ''}`;
-    c.querySelector('span')!.textContent = text;
-    const [go, no] = c.querySelectorAll('button');
-    go.addEventListener('click', () => this.restart());
-    no?.addEventListener('click', () => { this.saved.done = true; this.save(); this.unoffer(); });
-    document.body.append(c);
+  /** The mission list: every chapter with its missions and check marks. */
+  show(v: boolean) {
+    if (v === this.open) return;
+    this.open = v; this.list.hidden = !v; this.unoffer();
+    if (!v) { this.h.pause(this.wasPaused); return; }
+    this.wasPaused = this.kept; this.h.pause(true);
+    const L = this.list, ok = new Set(this.saved.ok); L.textContent = '';
+    const add = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
+    const btn = (to: HTMLElement, cls: string, text: string, f: () => void) => { const b = add(to, 'button', cls, text); b.type = 'button'; b.addEventListener('click', f); return b; };
+    const leave = (f: () => void) => () => { this.wasPaused = false; this.show(false); f(); };
+    const top = add(L, 'div', 'top'); add(top, 'b', '', '비행 훈련'); add(top, 'span', 'c', `${ok.size}/${MISSIONS.length} 완료`);
+    if (this.now || this.state === 'sum') btn(top, 'free', '훈련 끝내기', leave(() => this.end()));
+    btn(top, 'x', '닫기', () => this.show(false));
+    const grid = add(L, 'div', 'grid');
+    for (const c of CHAPTERS) {
+      const box = add(grid, 'section', 'ch'), n = c.ids.filter((k) => ok.has(k)).length, h = add(box, 'div', 'hd'); box.classList.toggle('all', n === c.ids.length);
+      add(h, 'b', '', c.name); add(h, 'span', 'c', `${n}/${c.ids.length}`); add(h, 'span', 'a', c.about);
+      btn(h, 'go', n === 0 ? '시작' : n < c.ids.length ? '이어서' : '다시', leave(() => this.start(c, n < c.ids.length ? c.ids.find((k) => !ok.has(k)) : undefined, n > 0 && n < c.ids.length)));
+      const row = add(box, 'div', 'row');
+      for (const k of c.ids) { const b = btn(row, ok.has(k) ? 'q ok' : 'q', `${ok.has(k) ? '✓ ' : ''}${mission(k).title}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
+    }
+    L.scrollTop = 0; L.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
   }
-  private unoffer() { this.chip?.remove(); this.chip = null; }
 
-  private save() { this.saved.i = Math.max(0, Math.min(this.step, STEPS.length - 1)); this.h.store.set('training', JSON.stringify(this.saved)); }
+  /** Begins a chapter, at a mission. resume: skip what is checked already. */
+  start(c: Chapter, id = c.ids[0], resume = false) { this.ch = c; this.again = !resume && c.ids.every((k) => this.saved.ok.includes(k)); this.go(id); }
 
-  go(i: number, kills = 0) {
-    const s = this.h.suit;
-    this.step = i; this.done = 0; this.turn = 0; this.best = 0; this.idle = 0; this.u = 0; this.strong = false; this.guide = null; this.seen = '';
-    this.ref = { x: s.pos.x, z: s.pos.z, y: s.pos.y, h: s.heading, kills: this.h.kills() - kills };
-    Object.assign(this.look, { gone: 0, turned: 0, rise: 0, launched: false, kills, from: Math.max(1, s.pos.y - cfg.comHeight - this.h.floor()) });
-    this.unoffer();
-    this.el.hidden = this.menu.hidden = false; document.body.classList.add('training');
-    this.el.classList.remove('ok', 'warn'); this.el.classList.toggle('last', i >= STEPS.length - 1);
-    if (i >= STEPS.length) { // summary
-      this.saved.done = true; this.sum = 12;
-      this.put(this.n, '훈련 완료'); this.put(this.v, `표적 ${this.saved.kills}/${HUNT}`);
-      this.put(this.t, `표적 제거 ${fmtTime(this.saved.hunt)}, 전체 ${fmtTime(this.saved.time)} 걸렸어요. 이제 자유롭게 비행하세요.`);
-      this.fill(1); this.el.classList.add('ok'); this.hints(null);
-    } else { this.saved.kills = kills; this.saved.done = false; }
-    this.save();
+  go(id: string, retry = false) {
+    const m = mission(id), first = !this.now;
+    this.unoffer(); this.now = m; this.state = 'fly'; this.best = this.idle = this.u = this.off = this.wrong = 0; this.strong = false; this.seen = '';
+    this.track.l.kills = m.id === 'hunt' ? this.saved.kills : 0;
+    this.h.drill(m.shoot ?? (m.id === 'hunt' ? 'hunt' : null));
+    if (retry || !this.h.fits(m)) { this.h.stage(m); this.wait = 1.2; if (!first || retry) this.blink(); }
+    this.track.l.floor = this.h.floor(); this.track.begin(m);
+    this.el.hidden = this.menu.hidden = false; document.body.classList.add('training'); this.el.classList.remove('ok', 'warn', 'sum');
+    this.saved.at = id; this.saved.ch = this.ch.id; this.saved.done = false; this.save();
+  }
+  private blink() { this.veil.classList.remove('on'); void this.veil.offsetWidth; this.veil.classList.add('on'); }
+  /** The next mission of the chapter (without a check mark, unless the chapter is flown again), or its summary. */
+  private next() {
+    if (this.state === 'sum') { const c = this.nextChapter(); if (c) this.start(c, c.ids.find((k) => !this.saved.ok.includes(k)), true); else this.end(); return; }
+    const i = this.ch.ids.indexOf(this.now?.id ?? ''), n = this.ch.ids.find((k, j) => j > i && (this.again || !this.saved.ok.includes(k)));
+    if (n) this.go(n); else this.summary();
+  }
+  private nextChapter() { const i = CHAPTERS.indexOf(this.ch), left = (c: Chapter) => c.ids.some((k) => !this.saved.ok.includes(k)); return CHAPTERS.slice(i + 1).find(left) ?? CHAPTERS.find((c) => c !== this.ch && left(c)); }
+  private summary() {
+    const n = this.ch.ids.filter((k) => this.saved.ok.includes(k)).length, c = this.nextChapter(), all = n === this.ch.ids.length;
+    this.now = null; this.state = 'sum'; this.stateT = 15; this.h.drill(null); this.hints(null); this.seen = '';
+    this.el.classList.toggle('ok', all); this.el.classList.remove('warn'); this.el.classList.add('sum');
+    this.put(this.n, `${this.ch.name} 과정 ${all ? '완료' : '끝'}`); this.put(this.v, `${n}/${this.ch.ids.length}`);
+    this.put(this.t, `${this.ch.id === 'attack' && this.saved.hunt ? `표적 ${HUNT}개에 ${fmtTime(this.saved.hunt)}. ` : ''}${c ? `다음은 ${c.name}: ${c.about}.` : '모든 훈련을 마쳤습니다. 자유롭게 비행하세요.'}`);
+    this.fill(n / this.ch.ids.length); this.saved.done = true; this.save();
   }
   end() {
-    this.saved.done = true; this.save(); this.step = -1;
+    this.now = null; this.state = 'fly'; this.wait = 0; this.saved.done = true; this.save(); this.h.drill(null);
     this.el.hidden = this.menu.hidden = true; document.body.classList.remove('training', 'obbar'); this.hints(null);
   }
 
+  private offer(text: string, once: boolean) {
+    if (this.chip) return;
+    const c = (this.chip = document.createElement('div')); c.id = 'obc'; c.innerHTML = `<span></span><button type="button">목록</button>${once ? '<button type="button" aria-label="닫기">✕</button>' : ''}`;
+    c.querySelector('span')!.textContent = text; c.dataset.once = once ? '1' : '';
+    const [go, no] = c.querySelectorAll('button');
+    go.addEventListener('click', () => this.show(true)); no?.addEventListener('click', () => this.unoffer());
+    document.body.append(c);
+  }
+  private unoffer() { this.chip?.remove(); this.chip = null; }
+  private save() { this.h.store.set('training', JSON.stringify(this.saved)); }
   private put(e: HTMLElement, s: string) { if (this.shown.get(e) !== s) { this.shown.set(e, s); e.textContent = s; } }
   private fill(f: number) {
     const pc = Math.round(Math.max(0, Math.min(1, f)) * 100);
@@ -223,11 +157,11 @@ export class Training {
     this.bar.dataset.v = String(pc); (this.bar.firstElementChild as HTMLElement).style.transform = `scaleX(${pc / 100})`;
     this.bar.setAttribute('aria-valuenow', String(pc));
   }
-  /** Glow on the real buttons the mission needs. */
-  private hints(g: Guide | null) {
-    const p = g ? goalPose(g.demo) : {}, on = (q: string, v: boolean) => document.querySelector(q)?.classList.toggle('obhint', v);
-    on('.takeoff', !!p.to); on('.trig.lt', !!(p.lt || p.rt)); on('.trig.rt', !!(p.lt || p.rt));
-    if (!g) for (const k of this.ghosts) { k.on = 0; k.cv.style.opacity = '0'; }
+  /** Glow on the real buttons the mission needs now. */
+  private hints(p: Pose | null) {
+    const on = (q: string, v: boolean) => document.querySelector(q)?.classList.toggle('obhint', v), chest = this.now?.shoot === 'chest';
+    on('.takeoff', !!p?.to); on('.trig.lt', !!p?.lt || (!!p?.rt && !chest)); on('.trig.rt', !!(p?.lt || p?.rt));
+    if (!p) for (const k of this.ghosts) { k.on = 0; k.cv.style.opacity = '0'; }
   }
   private ding() {
     try {
@@ -240,94 +174,109 @@ export class Training {
     } catch { /* no sound */ }
   }
 
-  /** The suit sprang off the ground (one physics step only, so the host tells). */
-  launched() { this.look.launched = true; }
+  /** After the suit was placed: hands still on the sticks from before do nothing until they are lifted (1.2 s at most). */
+  hands(inp: Input, dt: number): Input {
+    if (this.wait <= 0) return inp;
+    this.wait -= dt;
+    if (Object.values(inp).every((v) => Math.abs(v) < 0.06)) this.wait = 0;
+    return ZERO_INPUT;
+  }
+  /** After every physics step. */
+  tick() { if (this.now && this.state === 'fly') this.track.tick(); }
+  /** A target was hit with this attack. */
+  hit(by: Kind) {
+    const m = this.now; if (!m || this.state !== 'fly') return;
+    if (m.id === 'hunt' || m.shoot === by) this.track.l.kills++; else if (m.shoot) { this.wrong = 3; this.wrongBy = by; }
+  }
+  private wrongBy: Kind = 'beam';
 
   /** Once per drawn frame. */
   update(dt: number, paused: boolean) {
-    if (this.step < 0) { // off: a way back in while paused
-      if (paused && !this.chip) this.offer('비행 훈련 다시 하기', false);
-      else if (!paused && this.chip && this.chip.querySelectorAll('button').length === 1) this.unoffer();
+    if (!this.open) this.kept = paused;
+    if (!this.now && this.state !== 'sum') { // off: a way back in while paused
+      if (paused && !this.chip && !this.open) this.offer('비행 훈련', false);
+      else if (!paused && this.chip && !this.chip.dataset.once) this.unoffer();
       return;
     }
     if (paused) return;
-    if (this.step >= STEPS.length) { if ((this.sum -= dt) <= 0) this.end(); else this.draw(dt, null, this.h.input()); return; }
-    const s = STEPS[this.step], l = this.look, suit = this.h.suit, inp = this.h.input();
-    this.saved.time += dt; if (s.id === 'hunt') this.saved.hunt += dt;
-    l.floor = this.h.floor(); l.lock = this.h.lock(); l.locks = this.h.locks(); l.kills = this.h.kills() - this.ref.kills;
-    this.turn += Math.atan2(Math.sin(suit.heading - this.ref.h), Math.cos(suit.heading - this.ref.h)); this.ref.h = suit.heading;
-    const off = detour(s, suit.mode, suit.water);
-    if (off) { this.ref.x = suit.pos.x; this.ref.z = suit.pos.z; this.ref.y = suit.pos.y; this.turn = Math.sign(this.turn) * l.turned; l.from = Math.max(1, suit.pos.y - cfg.comHeight - l.floor); if (s.id === 'fwd' || s.id === 'walk') l.gone = 0; }
-    else {
-      l.gone = Math.max(l.gone, Math.hypot(suit.pos.x - this.ref.x, suit.pos.z - this.ref.z));
-      l.turned = Math.max(l.turned, Math.abs(this.turn)); l.rise = Math.max(l.rise, suit.pos.y - this.ref.y);
-    }
-    const [value, goal, label] = s.now(l), f = value / goal;
-    if (this.done > 0) {
-      if ((this.done -= dt) <= 0) { if (s.id === 'hunt') this.saved.kills = HUNT; this.go(this.step + 1); return; }
-      this.draw(dt, null, inp); return;
-    }
-    if (s.id === 'hunt' && l.kills !== this.saved.kills) { this.saved.kills = l.kills; this.save(); }
-    if ((this.saveT += dt) > 5) { this.saveT = 0; this.save(); }
-    if (value >= goal) { // done
-      this.done = 1.1; this.el.classList.add('ok'); this.el.classList.remove('warn'); this.hints(null);
-      this.put(this.t, '✓ 완료'); this.put(this.v, /^[\d.]+\/[\d.]+/.test(label) && goal > 1 ? label.replace(/^[\d.]+(?=\/([\d.]+))/, '$1') : s.title); this.fill(1);
+    const inp = this.h.input();
+    if (this.state === 'sum') { if ((this.stateT -= dt) <= 0) this.end(); else this.draw(dt, inp); return; }
+    const m = this.now!, l = this.track.l, hunt = m.id === 'hunt';
+    if (this.state === 'done') { if ((this.stateT -= dt) <= 0) this.next(); else this.draw(dt, inp); return; }
+    if (this.state === 'lost') { if ((this.stateT -= dt) <= 0) { const k = l.kills; this.go(m.id, true); l.kills = k; } return; }
+    l.floor = this.h.floor(); l.lock = this.h.lock(); l.locks = this.h.locks(); l.sniped = this.h.sniped();
+    const [value, goal, label] = m.now(l), f = value / goal;
+    if (hunt) { this.saved.hunt += dt; if (l.kills !== this.saved.kills) { this.saved.kills = l.kills; this.save(); } if ((this.saveT += dt) > 5) { this.saveT = 0; this.save(); } }
+    if (value >= goal) {
+      this.state = 'done'; this.stateT = 1.2; this.el.classList.add('ok'); this.el.classList.remove('warn'); this.hints(null);
+      if (!this.saved.ok.includes(m.id)) this.saved.ok.push(m.id);
+      if (hunt) this.saved.kills = 0;
+      this.save();
+      this.put(this.t, '✓ 완료'); this.put(this.v, /^[\d.]+\/[\d.]+/.test(label) ? label.replace(/^[\d.]+(?=\/([\d.]+))/, '$1') : ''); this.fill(1);
       this.ding(); navigator.vibrate?.(40);
       return;
     }
-    // Stuck: nothing gained for 8 s (12 s when it is about finding targets) = the longer hint, and the card asks for attention.
+    // Wrong mode, crash or a figure gone wrong: a word, then from the start again.
+    this.off = this.track.lost() ? this.off + dt : 0;
+    if (this.off > 0.8) { this.state = 'lost'; this.stateT = 1; this.el.classList.add('warn'); this.hints(null); this.put(this.t, '괜찮아요. 처음 자리에서 다시 해 볼게요.'); return; }
+    // Stuck: nothing gained for 8 s (14 s with targets) = the longer hint, and the card asks for attention.
     if (f > this.best + 0.01) { this.best = f; this.idle = 0; this.strong = false; } else this.idle += dt;
-    if (this.idle > (s.mode === 'any' ? 12 : 8)) this.strong = true;
-    const g: Guide = off ?? s;
-    if (g !== this.guide && (off ? this.guide?.text !== off.text : true)) { this.guide = g; this.u = 0; this.idle = 0; this.strong = false; this.hints(g); }
-    const group = STEPS.filter((k) => k.group === s.group), key = `${this.step}${g.text}${this.strong}${this.h.device()}`;
+    if (this.idle > (m.shoot || hunt ? 14 : 8)) this.strong = true;
+    this.wrong = Math.max(0, this.wrong - dt);
+    const part = phaseOf(m, l, inp), dev = this.h.device(), key = `${m.id}${part}${this.strong}${dev}${this.wrong > 0}`;
     if (key !== this.seen) {
-      this.seen = key;
-      this.put(this.n, group.length > 1 ? `${s.group} ${group.indexOf(s) + 1}/${group.length} · ${s.title}` : s.title);
-      this.put(this.t, this.words(g, this.strong));
-      this.el.classList.toggle('warn', !!off || this.strong);
+      if (part !== this.part) this.idle = 0;
+      this.seen = key; this.part = part; this.hints(m.demo[part][1]);
+      this.put(this.n, `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length} · ${m.title}`);
+      // A stuck keyboard player keeps the keys in view: the tips talk about thumbs.
+      this.put(this.t, this.wrong > 0 ? `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}으로 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || hunt) ? m.tip : sentence(m, part, dev));
+      this.el.classList.toggle('warn', this.strong || this.wrong > 0);
     }
     this.put(this.v, label); this.fill(f);
-    this.draw(dt, g, inp);
-  }
-  /** The sentence in the words of the device. A stuck keyboard player keeps the keys in view: the tips talk about thumbs. */
-  private words(g: Guide, tip: boolean) {
-    const d = this.h.device(), t = d === 'key' && g.key ? g.key : tip ? g.tip : g.text;
-    if (d === 'key') return t.replace('TAKE OFF를', 'Space를').replace('FIRE를', 'Q 또는 E를');
-    if (d === 'pad') return t.replace('TAKE OFF를', 'A(✕) 버튼을').replace('FIRE를', 'LT 또는 RT를');
-    return t;
+    this.draw(dt, inp);
   }
 
   // --- Pictures ---
-  private draw(dt: number, g: Guide | null, inp: Input) {
+  private draw(dt: number, inp: Input) {
     this.u += dt;
     if ((this.odd = !this.odd)) return; // 30 pictures a second are enough
-    const d = Math.min(devicePixelRatio, 2), W = this.cv.clientWidth, H = this.cv.clientHeight;
+    const d = Math.min(devicePixelRatio, 2), W = this.cv.clientWidth, H = this.cv.clientHeight, m = this.state === 'fly' ? this.now : null;
     if (!W) return;
     if (this.cv.width !== Math.round(W * d)) { this.cv.width = Math.round(W * d); this.cv.height = Math.round(H * d); }
     const c = this.cv.getContext('2d')!, k = H / 60;
     c.setTransform(d * k, 0, 0, d * k, 0, 0); c.clearRect(0, 0, W / k, 60); c.lineCap = c.lineJoin = 'round';
-    if (!g) { // check mark
-      c.strokeStyle = GREEN; c.lineWidth = 5; c.beginPath(); c.moveTo(66, 30); c.lineTo(80, 43); c.lineTo(104, 15); c.stroke(); return;
-    }
-    const hold = demoLength(g.demo) - 0.05, u = this.h.calm ? hold : this.u, p = poseAt(g.demo, u, this.pose, g.snap), dev = this.h.device();
-    if (this.h.calm) Object.assign(p, ZERO_INPUT, goalPose(g.demo));
-    if (g.art === 'aim' || g.art === 'hunt') { this.aim(c, u); this.arrow(c, 136, 30); }
+    if (!m) { c.strokeStyle = GREEN; c.lineWidth = 5; c.beginPath(); c.moveTo(66, 30); c.lineTo(80, 43); c.lineTo(104, 15); c.stroke(); return; } // check mark
+    // The film: all parts in their order and length. Reduced motion: a still of the part to do now.
+    const D = m.demo, L = demoLength(D), want = D[this.part]?.[1] ?? {}, dev = this.h.device(), u = this.u % L;
+    let at = 0, t0 = 0; while (at < D.length - 1 && u >= t0 + D[at][0]) t0 += D[at++][0];
+    const p = poseAt(D, this.u, this.pose, m.snap); if (this.h.calm) { Object.assign(p, ZERO_INPUT, want); at = this.part; }
+    this.charge = (u - t0) / cfg.takeoffHold;
+    const art = m.art, still = !D.some(([, q]) => Object.keys(q).length), any = (f: (q: Pose) => boolean) => D.some(([, q]) => f(q));
+    if (art === 'hunt' || (m.shoot && m.shoot !== 'rocket' && this.part === 0)) { this.aim(c, this.u); this.arrow(c, 136, 30); }
     else {
-      const want = goalPose(g.demo);
-      if (want.to || want.lt || want.rt) this.buttons(c, p, dev, inp);
+      if (any((q) => !!(q.lt || q.rt)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt)![1]);
       else if (dev === 'key') this.keys(c, p, inp);
-      else for (const side of ['l', 'r'] as const) this.stick(c, side === 'l' ? 29 : 85, 30, 25, p[`${side}x`], p[`${side}y`], inp[`${side}x`], inp[`${side}y`], handOk(g, inp, side));
-      art(c, g.art, 141, 30, this.h.calm ? 0.6 : (this.u % 1.2) / 1.2, p);
+      else for (const side of ['l', 'r'] as const) this.stick(c, side === 'l' ? 29 : 85, 28, 24, p[`${side}x`], p[`${side}y`], inp[`${side}x`], inp[`${side}y`], still || !any((q) => !!(q[`${side}x`] || q[`${side}y`])) ? null : handOk(want, m.need, inp, side) ?? true);
+      if (p.to && any((q) => !!q.ly)) { c.fillStyle = GREEN; c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(dev === 'key' ? 'Space' : dev === 'pad' ? 'A / ✕' : 'TAKE OFF', dev === 'key' ? 85 : 85, dev === 'key' ? 51 : 31); }
+      drawArt(c, art, 141, 29, this.h.calm ? 0.6 : (this.u % 1.2) / 1.2, p, this.h.calm ? 0.7 : u / L, at);
     }
-    // Ghost thumbs over the real sticks: gone while that hand is right. Shorter than the real throw, to stay off the HUD readouts.
+    // Timing of the parts: one bar per part, as long as it takes; the cursor runs with the film, the part to do now is bright.
+    if (D.filter(([, q]) => Object.keys(q).length).length > 1 || m.phase) {
+      let x = 6; const w = 104 / L;
+      D.forEach(([t, q], i) => { const n = t * w, on = Object.keys(q).length > 0; c.fillStyle = i === this.part ? GREEN : on ? 'rgba(127,255,159,.35)' : 'rgba(255,255,255,.16)'; c.fillRect(x, 56, Math.max(1, n - 1.5), 3); x += n; });
+      c.fillStyle = '#fff'; c.fillRect(6 + (this.h.calm ? t0 : u) * w - 0.75, 54.5, 1.5, 5.5);
+    }
+    this.thumbsOver(d, dev, want, m.need, inp, p);
+  }
+  /** Ghost thumbs over the real sticks: gone while that hand is right. Shorter than the real throw, to stay off the HUD readouts. */
+  private thumbsOver(d: number, dev: Device, w: Pose, need: number, inp: Input, p: Input) {
     if (dev !== 'touch') { for (const q of this.ghosts) if (q.on) { q.on = 0; q.cv.style.opacity = '0'; } return; }
     for (const q of this.ghosts) {
-      const ok = handOk(g, inp, q.side), on = ok === false ? 1 : 0;
+      const on = handOk(w, need, inp, q.side) === false ? 1 : 0;
       if (on !== q.on) { q.on = on; q.cv.style.opacity = String(on); }
       if (!on) continue;
       const gc = q.cv.getContext('2d')!; gc.setTransform(d, 0, 0, d, 0, 0); gc.clearRect(0, 0, 180, 180); gc.lineCap = 'round';
-      const w = goalPose(g.demo), x = (w[`${q.side}x`] ?? 0) * 40, y = -(w[`${q.side}y`] ?? 0) * 40, a = Math.atan2(y, x);
+      const x = (w[`${q.side}x`] ?? 0) * 40, y = -(w[`${q.side}y`] ?? 0) * 40, a = Math.atan2(y, x);
       gc.strokeStyle = this.strong ? AMBER : GREEN; gc.fillStyle = gc.strokeStyle; gc.lineWidth = 3; gc.setLineDash([5, 6]);
       gc.beginPath(); gc.moveTo(90, 90); gc.lineTo(90 + x, 90 + y); gc.stroke(); gc.setLineDash([]);
       gc.beginPath(); gc.arc(90 + x, 90 + y, 17, 0, 7); gc.stroke();
@@ -357,15 +306,15 @@ export class Training {
     cap('I', 80, 2); cap('J', 63, 19); cap('K', 80, 19); cap('L', 97, 19);
     cap('Shift', 4, 40, 49);
   }
-  private buttons(c: CanvasRenderingContext2D, p: Input, dev: Device, inp: Input) {
+  private buttons(c: CanvasRenderingContext2D, p: Input, dev: Device, inp: Input, want: Pose) {
     const one = (t: string, x: number, w: number, on: boolean, mine: boolean, red = false) => {
       c.strokeStyle = mine ? WHITE : red ? '#ff8f8f' : GREEN; c.fillStyle = on ? (red ? 'rgba(255,107,107,.55)' : 'rgba(127,255,159,.5)') : 'rgba(255,255,255,.08)'; c.lineWidth = 2;
       c.beginPath(); c.roundRect(x, on ? 19 : 17, w, 26, 7); c.fill(); c.stroke();
       c.fillStyle = '#fff'; c.font = '700 11px ui-monospace, Menlo, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, x + w / 2, (on ? 19 : 17) + 14);
     };
-    if (this.guide && goalPose(this.guide.demo).to) {
+    if (want.to) {
       one(dev === 'touch' ? 'TAKE OFF' : dev === 'key' ? 'Space' : 'A / ✕', 6, 66, p.to > 0, inp.to > 0);
-      const f = Math.min(this.h.suit.launchT > 0 ? this.h.suit.launchT / cfg.takeoffHold : p.to ? ((this.u % demoLength(this.guide.demo)) - this.guide.demo[0][0]) / cfg.takeoffHold : 0, 1); // hold ring: the player's own charge first
+      const f = Math.min(this.h.suit.launchT > 0 ? this.h.suit.launchT / cfg.takeoffHold : p.to ? this.charge : 0, 1); // hold ring: the player's own charge first
       c.lineWidth = 4; c.strokeStyle = 'rgba(127,255,159,.25)'; c.beginPath(); c.arc(95, 30, 12, 0, 7); c.stroke();
       if (f > 0) { c.strokeStyle = GREEN; c.beginPath(); c.arc(95, 30, 12, -Math.PI / 2, -Math.PI / 2 + Math.max(0, f) * Math.PI * 2); c.stroke(); }
     } else {
@@ -410,25 +359,76 @@ function side(c: CanvasRenderingContext2D, stride: number, plume: number) {
   if (plume > 0) { c.strokeStyle = '#6fd0ff'; line(c, 0, 19, 0, 19 + 8 * plume); }
 }
 const deg = Math.PI / 180;
-/** What the suit does: the figure plus one green arrow. k: 0..1 loop. */
-function art(c: CanvasRenderingContext2D, a: Art, x: number, y: number, k: number, p: Input) {
+type Pt = [x: number, y: number, a: number]; // a: rad clockwise from upright (90 deg = flying right)
+/** Paths of the figures, seen from the side: where the suit is at 0..1 of the film. */
+const PATHS: Partial<Record<Art, (t: number) => Pt>> = {
+  loop: (t) => { const a = Math.min(1, t * 1.05) * Math.PI * 2; return [Math.sin(a) * 17, Math.cos(a) * 17 + 4, Math.PI / 2 - a]; },
+  immel: (t) => { const a = Math.min(1, t / 0.6) * Math.PI, k = Math.max(0, t - 0.6) / 0.4; return [6 + Math.sin(a) * 14 - k * 26, 6 + Math.cos(a) * 14, Math.PI / 2 - a]; },
+  push: (t) => [-22 + 40 * t, -16 + 34 * t * t, (90 + 50 * Math.min(1, t * 1.4)) * deg],
+  vclimb: (t) => (t < 0.55 ? [-20 + 32 * Math.sin((t / 0.55) * 90 * deg), 18 - 16 * (1 - Math.cos((t / 0.55) * 90 * deg)), (90 - (t / 0.55) * 90) * deg] : [12, 2 - ((t - 0.55) / 0.45) * 20, 0]),
+  over: (t) => (t < 0.3 ? [10, 20 - t * 60, 0] : [10 - 12 * (1 - Math.cos(((t - 0.3) / 0.7) * 170 * deg)), 2 - 14 * Math.sin(((t - 0.3) / 0.7) * 170 * deg), -((t - 0.3) / 0.7) * 170 * deg]),
+  rocket: (t) => [0, 20 - 40 * t * t, 0],
+  drop: (t) => (t < 0.25 ? [-18 + 60 * t, -16, 90 * deg] : [-3 + 6 * (t - 0.25), -16 + 60 * (t - 0.25) ** 1.6, 90 * deg]),
+  dive: (t) => [0, -18 + 34 * t, (90 + 85 * Math.min(1, t * 3)) * deg],
+  relight: (t) => (t < 0.5 ? [-16, -18 + 48 * t, 90 * deg] : [-16 + 66 * (t - 0.5), 6 - 16 * (t - 0.5), 85 * deg]),
+  gcas: (t) => (t < 0.55 ? [-22 + 36 * t, -16 + 50 * t, 125 * deg] : [-2 + 50 * (t - 0.55), 11.5 - 14 * (t - 0.55), 85 * deg]),
+};
+/** What the suit does: the figure plus one green arrow. k: 0..1 quick loop; t: 0..1 of the film; at: its part. */
+function drawArt(c: CanvasRenderingContext2D, a: Art, x: number, y: number, k: number, p: Input, t: number, at: number) {
   c.save(); c.translate(x, y);
   const on = Math.min(1, Math.hypot(p.lx, p.ly, p.rx, p.ry) * 2 + p.to), s = Math.sin(k * Math.PI * 2);
   const go = (x0: number, y0: number, x1: number, y1: number) => { const an = Math.atan2(y1 - y0, x1 - x0), m = 0.35 + 0.65 * k; c.globalAlpha = 0.35 + 0.65 * k; c.strokeStyle = c.fillStyle = GREEN; c.lineWidth = 2.5; const ex = x0 + (x1 - x0) * m, ey = y0 + (y1 - y0) * m; line(c, x0, y0, ex, ey); head(c, ex + Math.cos(an) * 4, ey + Math.sin(an) * 4, an, 8); c.globalAlpha = 1; };
-  const curve = () => { // clockwise seen from above, drawn in front of the feet: to the right
-    c.strokeStyle = c.fillStyle = GREEN; c.lineWidth = 2.5; c.beginPath(); c.ellipse(0, 19, 18, 6, 0, Math.PI * 0.95, Math.PI * (0.95 - 0.85 * (0.3 + 0.7 * k)), true); c.stroke();
-    const e = Math.PI * (0.95 - 0.85 * (0.3 + 0.7 * k)); head(c, 18 * Math.cos(e) + 3, 19 + 6 * Math.sin(e) - 2, -0.6, 8);
+  const curve = (l = false) => { // seen from above, drawn in front of the feet: to the right (l: left)
+    c.save(); if (l) c.scale(-1, 1); c.strokeStyle = c.fillStyle = GREEN; c.lineWidth = 2.5; const e = Math.PI * (0.95 - 0.85 * (0.3 + 0.7 * k));
+    c.beginPath(); c.ellipse(0, 19, 18, 6, 0, Math.PI * 0.95, e, true); c.stroke(); head(c, 18 * Math.cos(e) + 3, 19 + 6 * Math.sin(e) - 2, -0.6, 8); c.restore();
   };
-  if (a === 'fwd') { c.save(); c.translate(-8, 0); c.rotate(28 * deg * on); side(c, 0, 0.6); c.restore(); go(8, 4, 21, 4); }
-  else if (a === 'yaw') { c.save(); c.translate(0, -7); back(c, 0.2, 0); c.restore(); curve(); }
-  else if (a === 'up') { c.save(); c.translate(-6, 2 - 4 * k); back(c, 0.2 + 0.8 * on, 1); c.restore(); go(17, 14, 17, -16); }
-  else if (a === 'down') { c.save(); c.translate(-6, -7 + 6 * k); back(c, 0, 0.5); c.restore(); go(17, -14, 17, 14); c.strokeStyle = DIM; line(c, -22, 27, 22, 27); }
-  else if (a === 'walk') { c.save(); c.translate(-6, 3); c.rotate(8 * deg); side(c, s, 0); c.restore(); go(8, 2, 22, 2); c.strokeStyle = DIM; line(c, -22, 22, 22, 22); }
-  else if (a === 'launch') { const up = p.to ? 3 : -5; c.save(); c.translate(-6, up); back(c, 0.2, p.to ? 0.3 : 1.2); c.restore(); if (!p.to) go(17, 14, 17, -18); c.strokeStyle = DIM; line(c, -22, 27, 22, 27); }
-  else if (a === 'cruise') { c.save(); c.translate(-4, 0); c.rotate((15 + 65 * on) * deg); side(c, 0, 1); c.restore(); go(10, -16, 24, -16); }
-  else if (a === 'speed') { c.save(); c.translate(4, 2); c.rotate(85 * deg); side(c, 0, 0.6 + 1.2 * on); c.restore(); c.strokeStyle = GREEN; c.lineWidth = 2; for (const [i, yy] of [-16, -9, 13, 20].entries()) { const q = ((k + i * 0.27) % 1) * 30; c.globalAlpha = on; line(c, 20 - q, yy, 10 - q, yy); } c.globalAlpha = 1; }
-  else if (a === 'turn') { c.save(); c.translate(-3, -6); c.rotate(38 * deg * on); back(c, 0.6, 0); c.restore(); curve(); }
-  else if (a === 'stop') { c.save(); c.translate(-4, 0); c.rotate(-14 * deg * on); side(c, 0, 0.8); c.restore(); c.strokeStyle = '#ff8f8f'; c.lineWidth = 3; line(c, 14, -12, 14, 12); line(c, 20, -12, 20, 12); }
-  else if (a === 'fire') { const f = p.lt > 0 || p.rt > 0; c.strokeStyle = '#ff5050'; c.lineWidth = 2; c.strokeRect(4, -20, 17, 17); c.fillStyle = AMBER; c.fillRect(10, -14, 5, 5); if (f) { c.strokeStyle = '#9fe8ff'; c.lineWidth = 3; line(c, p.lt ? -18 : -6, 22, 8 - 3 * (1 - k), -6); } c.fillStyle = WHITE; c.beginPath(); c.arc(-12, 12, 3.4, 0, 7); c.fill(); c.strokeStyle = WHITE; c.lineWidth = 4; line(c, -12, 18, -12, 27); }
+  const at2 = (dx: number, dy: number, r: number, f: () => void) => { c.save(); c.translate(dx, dy); c.rotate(r); f(); c.restore(); };
+  const floor = (yy: number, x0 = -22, x1 = 22) => { c.strokeStyle = DIM; c.lineWidth = 2; line(c, x0, yy, x1, yy); };
+  const ring = (r: number, f0: number, cc = GREEN) => { c.strokeStyle = cc; c.lineWidth = 2.5; c.beginPath(); c.arc(0, -4, r, -Math.PI / 2, -Math.PI / 2 + f0); c.stroke(); };
+  const path = PATHS[a];
+  if (path) {
+    c.strokeStyle = 'rgba(127,255,159,.35)'; c.lineWidth = 2; c.beginPath(); for (let i = 0; i <= 32; i++) { const [px, py] = path(i / 32); if (i) c.lineTo(px, py); else c.moveTo(px, py); } c.stroke();
+    c.strokeStyle = GREEN; c.beginPath(); for (let i = 0; i <= 32; i++) { const [px, py] = path((i / 32) * t); if (i) c.lineTo(px, py); else c.moveTo(px, py); } c.stroke();
+    const [px, py, r] = path(t), lit = a !== 'dive' && !(a === 'drop' && at > 0) && !(a === 'relight' && at === 0);
+    c.save(); c.translate(px, py); c.rotate(r); c.scale(0.62, 0.62); side(c, 0, lit ? 1 : 0); c.restore();
+    if (a === 'gcas') floor(26, -24, 26);
+  }
+  else if (a === 'fwd') { at2(-8, 0, 28 * deg * on, () => side(c, 0, 0.6)); go(8, 4, 21, 4); }
+  else if (a === 'back') { at2(8, 0, -20 * deg * on, () => side(c, 0, 0.6)); go(-8, 4, -21, 4); }
+  else if (a === 'side') { at2(6, 0, -18 * deg * on, () => back(c, 0.2, 0.6)); go(-8, 2, -22, 2); }
+  else if (a === 'yaw') { at2(0, -7, 0, () => back(c, 0.2, 0)); curve(); }
+  else if (a === 'flat') { at2(0, -7, 0, () => back(c, 0.5, 0)); curve(true); }
+  else if (a === 'up' || a === 'down') { // straight up / down on the palms
+    const up = a === 'up'; at2(-6, up ? 1 - 6 * k * on : -6 + 6 * k * on, 0, () => { back(c, 0, up ? 0.35 : 0.5); c.strokeStyle = '#6fd0ff'; c.lineWidth = 3; for (const q of [-1, 1]) line(c, q * 6, 6, q * 6, 6 + (up ? 6 + 9 * on : 4)); });
+    if (up) go(17, 14, 17, -16); else { go(17, -14, 17, 14); floor(28); }
+  }
+  else if (a === 'kick' || a === 'launch') { const wait = a === 'kick' ? at === 1 : p.to > 0; at2(-6, wait ? 3 : -5, 0, () => back(c, wait && a === 'kick' ? 0.6 : 0.2, wait ? 0.3 : 1.2)); if (!wait) go(17, 14, 17, -18); if (a === 'launch') floor(27); }
+  else if (a === 'jump') { at2(-4, 4 - (at === 2 ? 14 * Math.sin(Math.min(1, t * 2.2 - 0.9) * Math.PI) : 0), 0, () => side(c, 0, 0)); floor(23); if (at === 2) go(16, 14, 16, -8); }
+  else if (a === 'walk' || a === 'run') { const r = a === 'run'; at2(-6, 3, (r ? 18 : 8) * deg, () => side(c, s * (r ? 1.4 : 1), 0)); go(8, 2, 22, 2); floor(22); if (r) { c.strokeStyle = GREEN; c.lineWidth = 2; for (const yy of [-8, 0, 8]) line(c, -20 - 4 * k, yy, -14 - 4 * k, yy); } }
+  else if (a === 'runoff') { const f = Math.max(0, t - 0.62) / 0.38; at2(-14 + 26 * t, 4 - 22 * f, (16 + 60 * f) * deg, () => { c.scale(0.8, 0.8); side(c, f ? 0 : s, f ? 1.2 : 0); }); floor(20); if (f > 0) go(14, 14, 24, -2); }
+  else if (a === 'cruise') { at2(-4, 0, (15 + 65 * on) * deg, () => side(c, 0, 1)); go(10, -16, 24, -16); }
+  else if (a === 'speed' || a === 'brake') {
+    const b = a === 'brake'; at2(4, 2, 85 * deg, () => side(c, 0, b ? 0.2 : 0.6 + 1.2 * on)); c.lineWidth = 2;
+    if (b) { c.strokeStyle = '#ff8f8f'; c.globalAlpha = on; line(c, 9, -4, 4, -16); line(c, 3, -4, -3, -15); c.globalAlpha = 1; go(-6, 20, -20, 20); }
+    else { c.strokeStyle = GREEN; for (const [i, yy] of [-16, -9, 13, 20].entries()) { const q = ((k + i * 0.27) % 1) * 30; c.globalAlpha = on; line(c, 20 - q, yy, 10 - q, yy); } c.globalAlpha = 1; }
+  }
+  else if (a === 'turn') { at2(-3, -6, 38 * deg * on, () => back(c, 0.6, 0)); curve(); }
+  else if (a === 'tilt') { at2(3, -6, -60 * deg * on, () => back(c, 0.6, 0)); curve(true); }
+  else if (a === 'stop') { at2(-4, 0, -14 * deg * on, () => side(c, 0, 0.8)); c.strokeStyle = '#ff8f8f'; c.lineWidth = 3; line(c, 14, -12, 14, 12); line(c, 20, -12, 20, 12); }
+  else if (a === 'wheel') { const g = (p.ly - p.ry) / 1.8; ring(24, 6.3, 'rgba(127,255,159,.25)'); at2(0, -4, 65 * deg * g, () => { back(c, 0.7, 0); c.strokeStyle = c.fillStyle = GREEN; c.lineWidth = 2.5; if (Math.abs(g) > 0.2) head(c, Math.sign(g) * 4, -24, g > 0 ? 0 : Math.PI, 8); }); }
+  else if (a === 'rollpull') { at2(-3, -5, 65 * deg * Math.min(1, at === 2 ? 1 : Math.max(0, (p.ly - p.ry) / 1.8)), () => back(c, 0.6, 0)); if (at === 2) curve(); }
+  else if (a === 'barrel') { const r = p.ly >= p.ry ? 1 : -1, q = at === 2 ? k : 0; at2(0, -4, (at === 1 ? 40 * deg * on : q * 360 * deg) * r, () => back(c, 0.7, 0)); c.save(); c.scale(r, 1); ring(23, at === 2 ? 1 + q * 4.6 : 0.8); const e = -Math.PI / 2 + (at === 2 ? 1 + q * 4.6 : 0.8); c.fillStyle = GREEN; head(c, Math.cos(e) * 23, -4 + Math.sin(e) * 23, e + Math.PI / 2, 8); c.restore(); }
+  else if (a === 'soft' || a === 'roof') { const f = a === 'roof', d = (f ? -10 : -8) + (f ? 12 : 14) * t; at2(0, d, 0, () => { c.scale(0.8, 0.8); back(c, 0, 0.4); c.strokeStyle = '#6fd0ff'; for (const q of [-1, 1]) line(c, q * 6, 6, q * 6, 11); }); if (f) { c.strokeStyle = WHITE; c.lineWidth = 2; c.strokeRect(-16, 17, 32, 13); } else floor(22); go(20, -14, 20, 8); }
+  else if (a === 'hero') { const d = Math.min(1, k * 1.5); if (d < 1) at2(-2, -18 + 26 * d, 170 * deg * (1 - d), () => { c.scale(0.8, 0.8); side(c, 0, 0); }); else { c.strokeStyle = c.fillStyle = WHITE; c.lineWidth = 4; c.beginPath(); c.arc(4, 1, 3.6, 0, 7); c.fill(); line(c, 1, 6, -5, 12); c.lineWidth = 3; line(c, -5, 12, 2, 14, 0, 21); line(c, -5, 12, -10, 20, -16, 21); line(c, 1, 6, 7, 13, 8, 21); c.strokeStyle = GREEN; line(c, -22, 18, -26, 13); line(c, 18, 18, 23, 12); } floor(22, -26, 26); }
+  else if (a === 'aim' || a === 'missile' || a === 'chest' || a === 'snipe') { // the box on the target, the shot, the shooter
+    const f = p.lt > 0 || p.rt > 0, red = '#ff5050', dot = (dx: number, dy: number) => { c.fillStyle = AMBER; c.fillRect(dx - 2.5, dy - 2.5, 5, 5); };
+    c.fillStyle = c.strokeStyle = WHITE; c.beginPath(); c.arc(-13, 12, 3.4, 0, 7); c.fill(); c.lineWidth = 4; line(c, -13, 18, -13, 28);
+    c.strokeStyle = red; c.lineWidth = 2; const boxed = a !== 'snipe' || at === 2 || t > 0.45; if (boxed) c.strokeRect(4, -20, 17, 17);
+    dot(12.5, -11.5);
+    if (a === 'chest') { dot(3, -16); dot(21, -4); if (f) { c.strokeStyle = '#9fe8ff'; c.lineWidth = 2 + 5 * k; line(c, -11, 19, 10, -8); } }
+    else if (a === 'missile') { if (at === 2) { c.setLineDash([3, 3]); c.strokeStyle = WHITE; c.lineWidth = 1.5; c.beginPath(); c.moveTo(-12, 19); c.quadraticCurveTo(-6, -14, -12 + 22 * k, 19 - 28 * k); c.stroke(); c.setLineDash([]); c.fillStyle = WHITE; c.beginPath(); c.arc(-12 + 22 * k, 19 - 28 * k, 2.4, 0, 7); c.fill(); } }
+    else if (a === 'snipe') { c.strokeStyle = GREEN; c.lineWidth = 1.5; if (f) { c.beginPath(); c.arc(12.5, -11.5, 15, 0, 7); c.stroke(); } if (boxed) { c.strokeStyle = red; c.strokeRect(1, -23, 23, 23); } if (at === 2) { c.strokeStyle = '#ffd9a0'; c.lineWidth = 2; line(c, -8, 16, 9, -8); } }
+    else if (f) { c.strokeStyle = '#9fe8ff'; c.lineWidth = 3; line(c, -8, 19, 8 - 3 * (1 - k), -6); }
+  }
   c.restore();
 }

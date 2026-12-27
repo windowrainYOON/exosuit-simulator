@@ -11,6 +11,7 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
+import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
 import { Effects, Nozzle, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
@@ -272,6 +273,7 @@ let footIk = 0, footPar = 0;
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
 let anims: Anims | null = null;
 animsP.then((a) => (anims = a));
+let vertS = 0; // hover straight up / down: share of the arms-down pose
 let locoPh = 0, animT = 0, animW = 0, gSpd = 0, shotW = 0, chestFireT = 0;
 const CRUISE_LEGS_OUT = 0.025; // rad of hip roll away from the midline in cruise: the clip's soles are 2.3 cm apart, this makes ~6.5 cm (legs ~3 cm)
 let shot: { name: string; t: number; mode: string; rate: number } | null = null; // one-shot clip after an event (landing, launch, jump, ...)
@@ -369,15 +371,66 @@ function placeGround(k: number, cx: number, cz: number) {
 for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
 /** Respawn hostile i near the suit. */
 function respawnEnemy(i: number) {
+  eTurn[i] = 0;
+  if (drill && i < DRILL_N && placeTarget(i)) return;
   if (isGround(i)) { placeGround(i - AIR_N, suit.pos.x, suit.pos.z); enemies[i].set(road.x[gFrom[i - AIR_N]], 1, road.z[gFrom[i - AIR_N]]); }
   else placeEnemy(enemies[i], false, suit.pos.x, suit.pos.z);
 }
+const ENEMY_SPEED = 28, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
+// Practice targets of the flight training: the first DRILL_N hostiles stand near the aim, at the range of the attack to learn, in
+// plain sight; the first ones still, later ones drifting. Out of sight or left behind, they come back in front. All others are
+// away while one attack is taught; in the free practice ('hunt') they are back, the first few still easy.
+const DRILL_N = 4, DRILL = { beam: [120, 190, 3], missile: [650, 950, 3], chest: [110, 130, 3], rocket: [800, 1200, 1], hunt: [130, 260, 4] } as const; // m from, to, how many
+const EASY_HUNT = 8; // of the 15 in the free practice
+let drill: Kind | 'hunt' | null = null, drillKills = 0, drillN = 0; // drillN: placed so far
+const lostT = [0, 0, 0, 0], easy = enemies.map(() => 1); // s out of reach; share of ENEMY_SPEED
+/** Straight through the aim point, from the camera. */
+const aimRay = () => { camera.updateMatrixWorld(); return new THREE.Vector3(0, 0.1, 0.5).unproject(camera).sub(camera.position).normalize(); };
+function placeTarget(i: number) {
+  if (!drill || i >= DRILL[drill][2] || (drill === 'hunt' && drillKills >= EASY_HUNT)) return false;
+  const [d0, d1] = DRILL[drill], ray = aimRay(), e = enemies[i], n = drillN++, mate = drill === 'chest' ? enemies.findIndex((_, k) => k < 3 && k !== i && alive(k)) : -1;
+  easy[i] = drill === 'hunt' ? 0.25 : drill === 'beam' && drillKills > 0 ? 0.1 : 0;
+  eHead[i] = Math.atan2(ray.x, ray.z) + (n % 2 ? 1 : -1) * Math.PI / 2; // drifts across the view
+  if (mate >= 0) { e.copy(enemies[mate]).add(new THREE.Vector3(-ray.z, 0, ray.x).setLength(i > mate ? 3.5 : -3.5)).setY(enemies[mate].y + (i % 2 ? 1.5 : -1)); return true; } // the chest beam takes a group
+  const el = THREE.MathUtils.clamp(Math.asin(ray.y), -0.12, 0.2), yaw = Math.atan2(ray.x, ray.z), side = n % 2 ? 1 : -1, step = drill === 'missile' ? 0.07 : drill === 'rocket' ? 0.022 : drill === 'hunt' ? 0.3 : 0.17;
+  for (let t = 0; t < 40; t++) { // the first one right at the aim, the next ones beside it; further aside or higher while something is in the way
+    const a = yaw + (n === 0 && t === 0 ? 0 : side * (t % 2 ? -1 : 1) * step * (0.6 + 0.5 * (n % 3) + t * 0.12)), d = d0 + (d1 - d0) * ernd();
+    e.set(camera.position.x + Math.sin(a) * d, Math.max(10, camera.position.y + Math.tan(el) * d + (t > 12 ? (t - 12) * 6 : 0)), camera.position.z + Math.cos(a) * d);
+    if (!inBuilding(e.x, e.z, e.y, 8) && clearLine(camera.position, e) && clearLine(suit.pos, e)) return true;
+  }
+  return true;
+}
+function setDrill(k: Kind | 'hunt' | null) {
+  const was = drill, now = performance.now(); drill = k; drillKills = drillN = 0; lostT.fill(0);
+  if (!k && !was) return;
+  for (const q of [locked, detected, hidden]) q.clear();
+  missiles.length = rockets.length = 0;
+  enemies.forEach((e, i) => {
+    easy[i] = 1;
+    if (k && i < DRILL[k][2]) { e.set(0, -1000, 0); respawnAt[i] = now + 700 + i * 60; } // once the camera has settled
+    else if (k && k !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = Infinity; }
+    else if (!alive(i)) { respawnAt[i] = 0; respawnEnemy(i); }
+  });
+}
+/** Lost targets come back in front: behind the view, out of range or hidden for 3 s. A press for the sniper shot brings its target to the zoomed view. */
+function tendDrill(dt: number) {
+  if (!drill || drill === 'hunt') return;
+  const f = camera.getWorldDirection(new THREE.Vector3()), [d0, d1, n] = DRILL[drill], aim = aimRay();
+  for (let i = 0; i < n; i++) {
+    if (!alive(i)) { lostT[i] = 0; continue; }
+    const to = enemies[i].clone().sub(camera.position), d = to.length(); to.divideScalar(d);
+    const gone = to.dot(f) < 0.5 || d > d1 * 1.45 || d < d0 * 0.4 || !clearLine(camera.position, enemies[i]);
+    lostT[i] = gone ? lostT[i] + dt : 0;
+    const zoom = drill === 'rocket' && snipe && snipe.t > 0.6 && snipeLock === null && to.dot(aim) < Math.cos(0.07);
+    if (lostT[i] > 3 || zoom) { lostT[i] = 0; drillN = zoom ? 1 : 0; locked.delete(i); detected.delete(i); placeTarget(i); }
+  }
+}
 // Air hostiles wander at ~100 km/h on curving paths: the turn rate drifts at random; a building ahead forces a hard turn; past
 // 4 km from the suit they turn back toward it, past 5 km they reappear near it (so most stay around the player).
-const ENEMY_SPEED = 28, eHead = enemies.map(() => ernd() * Math.PI * 2), eTurn = enemies.map(() => 0);
 function moveEnemies(dt: number) {
+  tendDrill(dt);
   enemies.forEach((e, i) => {
-    if (!alive(i)) return;
+    if (!alive(i) || !easy[i]) return;
     if (isGround(i)) {
       const k = i - AIR_N;
       let a = gFrom[k], b = gTo[k];
@@ -404,7 +457,7 @@ function moveEnemies(dt: number) {
     if (inBuilding(e.x + fx * 40, e.z + fz * 40, e.y, 8) || inBuilding(e.x + fx * 15, e.z + fz * 15, e.y, 8)) eTurn[i] = Math.sign(eTurn[i] || 1) * 1.6;
     else if (od > 4000) eTurn[i] = Math.sign(fz * -ox - fx * -oz || 1) * 0.6; // back toward the suit
     eHead[i] += eTurn[i] * dt;
-    const nx = e.x + Math.sin(eHead[i]) * ENEMY_SPEED * dt, nz = e.z + Math.cos(eHead[i]) * ENEMY_SPEED * dt;
+    const nx = e.x + Math.sin(eHead[i]) * ENEMY_SPEED * easy[i] * dt, nz = e.z + Math.cos(eHead[i]) * ENEMY_SPEED * easy[i] * dt;
     if (!inBuilding(nx, nz, e.y, 2)) e.set(nx, e.y, nz); // never into a wall: turn in place instead
   });
 }
@@ -518,24 +571,8 @@ function explode(at: THREE.Vector3) {
   f.position.copy(at); scene.add(f); flashes.push({ m: f, age: 0, s: Math.max(3, at.distanceTo(camera.position) / 250) });
   fx.explode(at, { size: 8, floorY: 0 });
 }
-// Flight training (first visit, ?onboarding, G panel): missions, pictures and progress live in onboarding.ts.
-let kills = 0; // hostiles destroyed (kill() counts them)
 let simInput: Input = ZERO_INPUT, keyed = false;
 addEventListener('keydown', () => (keyed = true), { once: true });
-const training = new Training({
-  suit, input: () => simInput, kills: () => kills, store, calm: calmMotion,
-  device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
-  floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), suit.water ? WATER_FLOOR : 0),
-  lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
-  locks: () => locked.size,
-  near: () => {
-    let k = -1, d = Infinity;
-    enemies.forEach((e, i) => { const q = alive(i) ? e.distanceTo(suit.pos) : Infinity; if (q < d) d = q, k = i; });
-    if (k < 0) return null;
-    const f = camera.getWorldDirection(new THREE.Vector3()), dx = enemies[k].x - suit.pos.x, dz = enemies[k].z - suit.pos.z;
-    return { d, up: enemies[k].y - suit.pos.y, right: Math.atan2(-dx * f.z + dz * f.x, dx * f.x + dz * f.z) }; // same axes as the radar
-  },
-});
 // Vapor cone: accelerating through 300-310 km/h, a pale shell wraps the shoulders, apex forward along the velocity.
 const vapor = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 24, 1, true).rotateX(Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
@@ -576,7 +613,7 @@ function fireChest() {
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
     const t = e.clone().sub(from).dot(dir);
-    if (t > 0 && t < len && e.clone().sub(from).addScaledVector(dir, -t).length() < CHEST_R) kill(i);
+    if (t > 0 && t < len && e.clone().sub(from).addScaledVector(dir, -t).length() < CHEST_R) kill(i, 'chest');
   });
   chestTo.copy(from).addScaledVector(dir, len);
   chestBeam.aim(from, chestTo); chestBeam.fire(0.45);
@@ -594,12 +631,12 @@ let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 
 const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
 const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
-function kill(i: number) {
-  kills++;
+function kill(i: number, by: Kind) {
+  training.hit(by); if (drill) drillKills++;
   const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
   f.position.copy(enemies[i]);
   scene.add(f); flashes.push({ m: f, age: 0 });
-  respawnAt[i] = performance.now() + 5000; enemies[i].set(0, -1000, 0);
+  respawnAt[i] = performance.now() + (drill && i < DRILL[drill][2] ? 900 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
 /** One shot per click at the lock closest to the aim point that no missile is already chasing. side: +1 = left (LT), -1 = right (RT). */
@@ -622,7 +659,7 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
   atkAt.copy(to);
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Palm_Fire' + armSfx(side), wpnPre() + 'Palm_Lower' + armSfx(side)], t: 0, at: to.clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side)); // the body takes the kick
-  if (i !== undefined) kill(i);
+  if (i !== undefined) kill(i, 'beam');
   leanV -= 4; // torso jolts back, the brace pulls it forward again
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
   navigator.vibrate?.(20);
@@ -662,7 +699,7 @@ function updateMissiles(dt: number) {
     m.age += dt;
     const to = e.clone().sub(m.p), d = to.length();
     if (alive(m.t) && d < 4) { // hit
-      kill(m.t);
+      kill(m.t, 'missile');
       missiles.splice(j, 1); continue;
     }
     if (m.age > 6 || !alive(m.t)) { missiles.splice(j, 1); continue; }
@@ -684,7 +721,7 @@ function updateMissiles(dt: number) {
     for (let q = 1; q <= n; q++) smoke.push({ p: from.clone().lerp(r.p, q / n), age: (1 - q / n) * dt });
     const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, r.p]), new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true }));
     scene.add(l); beams.push({ l, age: 0, life: 0.12 });
-    if (hit) { explode(r.p.clone()); kill(r.t); rockets.splice(j, 1); }
+    if (hit) { explode(r.p.clone()); kill(r.t, 'rocket'); rockets.splice(j, 1); }
   }
   for (let j = smoke.length - 1; j >= 0; j--) {
     const f = smoke[j]; f.age += dt; f.p.y += dt * 0.8; // drifts up a little
@@ -776,7 +813,7 @@ function toggleGui() {
     store.set('gfx', v); store.set('gfxStep', '');
     const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
   });
-  gui.add({ go: () => { toggleGui(); training.restart(); } }, 'go').name('비행 훈련 다시 하기');
+  gui.add({ go: () => { toggleGui(); training.show(true); } }, 'go').name('비행 훈련 목록');
   for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
     const v = cfg[k];
     gui.add(cfg, k, 0, Math.max(1, v * 3));
@@ -1091,6 +1128,50 @@ function drawTargets() {
   });
 }
 
+// Flight training (first visit, ?onboarding, G panel, pause): missions.ts says what to fly, onboarding.ts shows it; here the suit is
+// put where a mission begins, and the practice targets stand where its attack can reach them.
+const roofs = () => buildings.filter((b) => b.hx >= 14 && b.hz >= 14 && b.h >= 22 && b.h <= 80 && Math.hypot(b.x, b.z) < 1800)
+  .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).find((b) => nearBuildings(b.x, b.z, 60).every((q) => q === b || q.h < b.h + 6 || Math.abs(q.x - b.x) > q.hx + b.hx + 25 || Math.abs(q.z - b.z) > q.hz + b.hz + 25));
+let roof: Building | undefined;
+const training = new Training({
+  suit, input: () => simInput, store, calm: calmMotion,
+  device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
+  floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), suit.water ? WATER_FLOOR : 0),
+  lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
+  locks: () => locked.size, sniped: () => snipeLock !== null,
+  near: () => {
+    let k = -1, best = Infinity;
+    const f = camera.getWorldDirection(new THREE.Vector3());
+    enemies.forEach((e, i) => { // closest; while an attack is taught, the one that takes the smallest turn
+      if (!alive(i)) return;
+      const q = drill && drill !== 'hunt' ? e.clone().sub(camera.position).angleTo(f) : e.distanceTo(suit.pos); if (q < best) best = q, k = i;
+    });
+    if (k < 0) return null;
+    const d = enemies[k].distanceTo(suit.pos), dx = enemies[k].x - suit.pos.x, dz = enemies[k].z - suit.pos.z;
+    return { d, up: enemies[k].y - suit.pos.y, right: Math.atan2(-dx * f.z + dz * f.x, dx * f.x + dz * f.z) }; // same axes as the radar
+  },
+  fits: (m) => {
+    const st = m.start, y = suit.pos.y - cfg.comHeight, v = suit.vel.length();
+    if (m.shoot || st.up || st.spot === 'roof' || st.mode === 'fall' || suit.mode !== st.mode || suit.stun > 0 || waterAt(suit.pos.x, suit.pos.z)) return false;
+    if (st.mode === 'ground') return suit.pos.y < 3 && !nearBuildings(suit.pos.x, suit.pos.z, 15).some((b) => Math.abs(b.x - suit.pos.x) < b.hx + 15 && Math.abs(b.z - suit.pos.z) < b.hz + 15);
+    if (y < st.y * 0.6 || y > st.y * (st.mode === 'hover' ? 2.5 : 1.8) || inBuilding(suit.pos.x, suit.pos.z, 0, st.mode === 'hover' ? 12 : 0)) return false;
+    if (st.mode === 'hover') return clearLine(suit.pos, suit.pos.clone().add(new THREE.Vector3(Math.sin(suit.heading), 0, Math.cos(suit.heading)).multiplyScalar(60)));
+    return v > st.v! * 0.75 && v < st.v! * 1.5 && Math.abs(suit.vel.y) < 0.2 * v && Math.abs(suit.bank) < 0.3 && !suit.looping && !suit.vClimb && !suit.gcas
+      && [-60, 0, 60].every((a) => clearLine(suit.pos, suit.pos.clone().add(suit.vel.clone().setLength(900).applyAxisAngle(Y, a / 400))));
+  },
+  stage: (m) => { // over Sheep Meadow, the park's 3 km ahead of a cruise and of far targets; or above the closest good roof
+    resetAll();
+    roof ??= roofs();
+    const top = m.start.spot === 'roof' ? roof : undefined, far = m.start.mode === 'cruise' || m.start.mode === 'fall' || !!m.shoot || m.start.y > 60, hd = far && mapName === 'manhattan' ? Math.PI : 0;
+    stage(suit, m.start, top?.x ?? 0, top?.z ?? 0, hd, top?.h ?? 0);
+    suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); suit.water = waterAt(suit.pos.x, suit.pos.z);
+    camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; hardPose = softDip = landShake = 0; lastMode = suit.mode;
+    aims.length = 0; chestT = 0; chestFired = false; recenterTouch();
+  },
+  drill: setDrill,
+  pause: (v) => (paused = v),
+});
+
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
 if (gfxAuto) setTimeout(() => store.set('gfxBoot', ''), 8000);
@@ -1122,7 +1203,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
-  const inp = { ...readInput(real) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
+  const inp = { ...training.hands(readInput(real), real) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
   realDt = real;
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
@@ -1171,7 +1252,7 @@ function frame(now: number) {
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
       if (push) thrustOnset(push);
-      if (suit.launched) training.launched();
+      training.tick();
       if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) startShot('Jump_Land');
       if (suit.launched) { // sprung off the ground (clip from the take-off: run = into cruise, on the move = into hover, standing = soft lift); in the air: launch kick
@@ -1273,7 +1354,7 @@ function frame(now: number) {
         rem -= w;
       }
       if (brace > 0.01) { const w = brace * rem; add('Brace', loop('Brace'), w); rem -= w; }
-      const sy = (inp.ly + inp.ry) / 2, sx = (inp.lx + inp.rx) / 2, yaw = (inp.ly - inp.ry) / 2, thr = armThrottle(inp.lx, inp.rx);
+      const nv = suit.vert ? 0 : 1, sy = nv * (inp.ly + inp.ry) / 2, sx = nv * (inp.lx + inp.rx) / 2, yaw = nv * (inp.ly - inp.ry) / 2, thr = suit.vert ? suit.vert * suit.vertK : armThrottle(inp.lx, inp.rx); // straight up / down: only that pose
       let wL = 0, ang = 0, kLoco = 0;
       if (rem > 0.001 && (suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover'))) {
         const crouch = suit.launchT > 0 ? Math.min(1, suit.launchT / 0.3) * (1 - THREE.MathUtils.smoothstep(gSpd, 0.5, 2)) : 0; // no crouch on the move
@@ -1339,11 +1420,12 @@ function frame(now: number) {
     pn.addScaledVector(fd, -pn.dot(fd)).normalize();
     return new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).transpose();
   });
+  vertS += ((suit.vert ? 1 : 0) - vertS) * Math.min(1, real * 9);
   [suit.JL, suit.JR].forEach((J, i) => {
     const a = arms[i];
     const jb = tmp.copy(J).applyQuaternion(inv).divideScalar(cfg.mass * cfg.handAccel);
     // Hover climb/descend (arms spread / pulled in) moves the suit, not the arms: drop that part of the pose.
-    if (suit.mode === 'hover') jb.x += (i === 0 ? -1 : 1) * armThrottle(inp.lx, inp.rx);
+    if (suit.mode === 'hover' && !suit.vert) jb.x += (i === 0 ? -1 : 1) * armThrottle(inp.lx, inp.rx);
     const pose = jb.clone().setX(armCurve(jb.x)).setZ(armCurve(jb.z));
     if (suit.mode === 'cruise') pose.x = i === 0 ? Math.max(pose.x, 0) : Math.min(pose.x, 0); // left arm sits at +X
     let dir = pose.multiplyScalar(2.5).add(DOWN).normalize();
@@ -1367,6 +1449,8 @@ function frame(now: number) {
       dir.lerp(ap.ua[i], animW).normalize(); foreT.lerp(ap.fa[i], animW).normalize();
       if (!suit.onGround && suit.mode !== 'ground' && suit.mode !== 'flip' && !suit.slam) for (const d of [dir, foreT]) d.applyAxisAngle(FWD, (i === 0 ? 1 : -1) * ARM_SPREAD * animW);
     }
+    // Straight up / down: both arms reach down, a hand's width off the hips, and the palms carry the suit.
+    if (vertS > 0.01 && !aim && chestPose <= 0 && hardPose <= 0 && !suit.onGround && suit.mode === 'hover') for (const d of [dir, foreT]) d.lerp(tmp2.set((i === 0 ? 1 : -1) * 0.16, -1, 0.05).normalize(), vertS).normalize();
     // Weapon arm clips (motion folder): repulsor = aim, hold through the charge, then fire and lower; sniper = forearm
     // aim and hold (bay open), then recoil / lower. The clip arm is turned so its pointing forearm (the hold pose) lies
     // on the target: fully once aimed, easing off while lowering.
@@ -1413,7 +1497,7 @@ function frame(now: number) {
     if (anims && hand0) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
       const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'fall' || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
-      handThr[i] = jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
+      handThr[i] = !!suit.vert || jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
       const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise') ? 'fist' : 'thrust'; // cruise: always open
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
       let h;
@@ -1433,7 +1517,7 @@ function frame(now: number) {
       handCurl[i] = h.curl;
     }
     const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist fires no palm plume
-    a.f.set(fistNow ? 0 : (0.05 + Math.min(jb.length(), 2) * 0.6) * thrustFeel.plume);
+    a.f.set(fistNow ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6)) * thrustFeel.plume);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
@@ -1474,7 +1558,7 @@ function frame(now: number) {
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     l.hip.rotation.set(l.q[0], 0, l.q[1]);
     l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume); // no feet flame while walking
+    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (0.3 + Math.min(suit.vert ? suit.Ffeet.length() / mg : ratio, 4) * 0.4) * thrustFeel.plume); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1) * (1 - animW);

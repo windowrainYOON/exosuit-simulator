@@ -15,7 +15,7 @@ export type Start = { mode: 'hover' | 'ground' | 'cruise' | 'fall'; y: number; v
 
 /** What the missions look at. Filled by Track; `kills` by the host. */
 export type Look = {
-  suit: Suit; floor: number; kills: number; lock: number; locks: number;
+  suit: Suit; floor: number; kills: number; lock: number; locks: number; sniped: boolean;
   t: number; gone: number; turned: number; rise: number; fell: number; face: number; // s; m from the start; rad (best, either way); m up / down (best); rad between the heading now and at the start
   roll: number; loop: number; turnB: number; bank: number; // rad: rolled in a barrel roll (best, + = right), path pitched over, turned while banked right, deepest right bank
   held: number; held2: number; // s the mission's hold / hold2 was true
@@ -25,6 +25,7 @@ export type Mission = {
   id: string; title: string; art: Art; limit?: number; start: Start; modes: Mode[]; // limit: s of flying before it starts over (a figure gone wrong cannot be saved); modes it may pass through
   text: string; res: string; tip: string; // text: for thumbs; res: what happens (keyboard: "keys + res"); tip: when stuck
   demo: Demo; need: number; snap?: boolean; // need: how far a hand must go to count as right
+  key?: (string | undefined)[]; // key: a keyboard's own sentence per part (else made from the pose)
   phase?: (l: Look, i: Input) => number; say?: (string | undefined)[]; // which part of the demo is wanted now, with its own sentence
   hold?: (s: Suit) => boolean; hold2?: (s: Suit) => boolean;
   shoot?: Kind; lands?: boolean; // lands: touching down (even hard) is part of it
@@ -46,6 +47,7 @@ const barrel = (r: 1 | -1): Mission => ({
   text: '', res: '', tip: '순서가 중요합니다. 먼저 위아래로 끝까지 벌리고, 그대로 안쪽으로 모으세요.',
   demo: [[0.5, {}], [0.7, { ly: r, ry: -r }], [1.5, { ly: r, ry: -r, lx: 0.9, rx: -0.9 }]],
   say: [, r > 0 ? '① 왼손 위로, 오른손 아래로 끝까지.' : '① 왼손 아래로, 오른손 위로 끝까지.', '② 그대로 양손을 안쪽으로 모으세요. 계속 돕니다.'],
+  key: [, r > 0 ? '① Shift + W + K를 누르세요.' : '① Shift + S + I를 누르세요.', '② 그대로 D + J도 누르세요. 계속 돕니다.'],
   phase: (_l, i) => (gap(i) * r >= 0.6 ? 2 : 1), now: (l) => deg(l.roll * r, 360),
 });
 
@@ -80,14 +82,14 @@ export const MISSIONS: Mission[] = [
     text: 'TAKE OFF를 0.5초 넘게 눌렀다 떼세요.', res: '', tip: '고리가 다 차면 손을 떼세요. 짧게 누르면 점프만 합니다.',
     now: (l) => yes(l.launched, l.suit.launchT / cfg.takeoffHold, `${cap(l.suit.launchT, cfg.takeoffHold).toFixed(1)}/${cfg.takeoffHold}초`) },
   { id: 'runoff', title: '달리며 이륙', art: 'runoff', start: GROUND, modes: ['ground', 'cruise', 'hover'], need: 0.95, demo: [[0.4, {}], [1.5, { ly: 1 }], [0.9, { ly: 1, to: 1 }], [0.9, {}]],
-    text: '', res: '', tip: '달리는 동안 왼손은 계속 끝까지. TAKE OFF 고리가 차면 떼세요.', say: [, '① 왼손을 끝까지 밀어 달리세요.', '② 달리면서 TAKE OFF를 0.5초 눌렀다 떼세요.'],
+    text: '', res: '', tip: '달리는 동안 왼손은 계속 끝까지. TAKE OFF 고리가 차면 떼세요.', key: [, '① Shift + W를 누르고 달리세요.', '② 달리면서 Space를 0.5초 눌렀다 떼세요.', 'Space를 떼세요.'], say: [, '① 왼손을 끝까지 밀어 달리세요.', '② 달리면서 TAKE OFF를 0.5초 눌렀다 떼세요.', '지금 떼세요.'],
     phase: (l) => (l.suit.launchT >= cfg.takeoffHold ? 3 : l.suit.running ? 2 : 1), now: (l) => yes(l.launched && l.suit.mode === 'cruise', l.suit.running ? 0.4 + l.suit.launchT : 0, l.suit.running ? `${cap(l.suit.launchT, 0.5).toFixed(1)}/0.5초` : '달리기') },
   // Cruise
   { id: 'cruise', title: '순항 진입', art: 'cruise', start: { mode: 'hover', y: 120 }, modes: ['hover', 'cruise'], need: 0.9, demo: [[0.5, {}], [2.6, both(-1)]],
     text: '양손을 끝까지 아래로 당겨 몸을 눕히세요.', res: '몸이 눕고 순항으로 바뀝니다.', tip: '끝까지 당긴 채 기다리세요. 빨라지면 순항으로 바뀝니다.',
     now: (l) => { const v = Math.hypot(l.suit.vel.x, l.suit.vel.z); return yes(l.suit.mode === 'cruise', v / cfg.cruiseEnterSpeed, `${int(v * 3.6)}/${Math.round(cfg.cruiseEnterSpeed * 3.6)} km/h`); } },
   { id: 'speed', title: '가속', art: 'speed', start: { mode: 'cruise', y: 180, v: 28 }, modes: ['cruise'], need: 0.5, demo: [[0.6, {}], [2.4, out(1)]],
-    text: '손을 뗐다가, 양손을 바깥으로 벌리세요.', res: '빨라집니다.', tip: '끝까지 벌릴수록 빨라집니다. 220 km/h까지 유지하세요.', now: (l) => [kmh(l.suit), 220, `${int(kmh(l.suit))}/220 km/h`] },
+    text: '손을 뗐다가, 양손을 바깥으로 벌리세요.', res: '빨라집니다.', key: [, '키를 뗐다가, Shift + A + L을 누르고 계세요.'], tip: '끝까지 벌릴수록 빨라집니다. 220 km/h까지 유지하세요.', now: (l) => [kmh(l.suit), 220, `${int(kmh(l.suit))}/220 km/h`] },
   { id: 'brake', title: '에어브레이크', art: 'brake', start: { mode: 'cruise', y: 220, v: 80 }, modes: ['cruise'], need: 0.3, demo: [[0.5, {}], [2, out(-0.55)]],
     text: '양손을 안쪽으로 절반만. 등판이 열리며 느려집니다.', res: '등판이 열리며 느려집니다.', tip: '끝까지 모으면 추력이 꺼집니다. 절반만 모으고 계세요.',
     now: (l) => [288 - kmh(l.suit), 158, `${int(kmh(l.suit))} → 130 km/h`] },
@@ -98,25 +100,25 @@ export const MISSIONS: Mission[] = [
   { id: 'tilt', title: '체중 이동 선회', art: 'tilt', start: { mode: 'cruise', y: 200, v: 50 }, modes: ['cruise'], need: 0.35, demo: [[0.5, {}], [2.4, { rx: 0.8, ry: -0.7 }]],
     text: '오른손을 오른쪽 아래 대각선으로. 왼쪽으로 깊게 돕니다.', res: '왼쪽으로 깊게 돕니다.', tip: '오른손 하나만, 대각선으로 당기고 계세요.', now: (l) => deg(l.turned, 90) },
   { id: 'stop', title: '급정지', art: 'stop', start: { mode: 'cruise', y: 160, v: 45 }, modes: ['cruise', 'hover'], need: 0.95, snap: true, demo: [[1.1, {}], [0.6, both(1)], [0.6, {}]],
-    text: '손을 뗐다가, 양손을 한 번에 위로 튕기세요.', res: '그 자리에 멈춥니다.', tip: '천천히 밀면 하강입니다. 스틱 끝까지 아주 빠르게 튕기세요.', now: (l) => yes(l.braked, 0, '0/1') },
+    text: '손을 뗐다가, 양손을 한 번에 위로 튕기세요.', res: '그 자리에 멈춥니다.', key: [, '키를 뗐다가, Shift + W + I를 한 번에 누르세요.'], tip: '천천히 밀면 하강입니다. 스틱 끝까지 아주 빠르게 튕기세요.', now: (l) => yes(l.braked, 0, '0/1') },
   // Aerobatics
   { id: 'wheel', title: '양손 반대로 롤', art: 'wheel', start: SKY, modes: ['cruise'], need: 0.6, demo: [[0.5, {}], [1.4, { ly: 0.9, ry: -0.9 }], [0.3, {}], [1.4, { ly: -0.9, ry: 0.9 }]],
-    text: '', res: '', tip: '자동차 핸들을 돌리듯 두 손을 서로 반대로. 손을 떼면 수평으로 돌아옵니다.', say: [, '① 왼손 위, 오른손 아래. 핸들처럼 오른쪽으로 눕습니다.', , '② 이번엔 반대로. 왼쪽으로 눕습니다.'],
+    text: '', res: '', tip: '자동차 핸들을 돌리듯 두 손을 서로 반대로. 손을 떼면 수평으로 돌아옵니다.', key: [, '① Shift + W + K를 누르고 계세요. 오른쪽으로 눕습니다.', , '② 이번엔 Shift + S + I. 왼쪽으로 눕습니다.'], say: [, '① 왼손 위, 오른손 아래. 핸들처럼 오른쪽으로 눕습니다.', , '② 이번엔 반대로. 왼쪽으로 눕습니다.'],
     hold: (s) => s.bank > 50 / D, hold2: (s) => s.bank < -50 / D, phase: (l) => (l.held >= 0.7 ? 3 : 1), now: (l) => sec(cap(l.held, 0.7) + cap(l.held2, 0.7), 1.4) },
   { id: 'rollpull', title: '롤하고 피치업', art: 'rollpull', limit: 16, start: SKY, modes: ['cruise'], need: 0.6, demo: [[0.5, {}], [0.8, { ly: 0.9, ry: -0.9 }], [2.6, { ry: -1 }]],
     text: '', res: '', tip: '오른손은 끝까지 아래로 둔 채, 왼손만 가운데로 돌려놓으세요. 두 손을 다 내리면 기울기가 풀립니다.',
-    say: [, '① 왼손 위, 오른손 아래로 눕히세요.', '② 오른손은 그대로, 왼손만 떼세요. 누운 채 당겨 돕니다.'], phase: (l) => (l.bank > 45 / D ? 2 : 1), now: (l) => deg(l.turnB, 90) },
+    key: [, '① Shift + W + K로 눕히세요.', '② W만 떼세요. Shift + K는 그대로.'], say: [, '① 왼손 위, 오른손 아래로 눕히세요.', '② 오른손은 그대로, 왼손만 떼세요. 누운 채 당겨 돕니다.'], phase: (l) => (l.bank > 45 / D ? 2 : 1), now: (l) => deg(l.turnB, 90) },
   barrel(1), barrel(-1),
   { id: 'loop', title: '루프', art: 'loop', limit: 16, start: { ...SKY, v: 70 }, modes: ['cruise'], need: 0.8, demo: [[0.5, {}], [4.5, both(-1)]],
     text: '양손을 끝까지 아래로 당기고 버티세요.', res: '한 바퀴 돌 때까지 버티세요.', tip: '손을 풀면 루프가 끊깁니다. 한 바퀴 돌 때까지 끝까지 당기세요.', now: (l) => deg(l.loop, 330) },
   { id: 'immel', title: '반 루프 뒤집기', art: 'immel', limit: 14, start: { ...SKY, v: 85 }, modes: ['cruise'], need: 0.8, demo: [[0.5, {}], [2.1, both(-1)], [1.6, {}]],
-    text: '', res: '', tip: '거꾸로 뒤집히는 순간 두 손을 모두 떼세요. 저절로 바로 섭니다.', say: [, '① 양손을 끝까지 당겨 뒤집힐 때까지.', '② 손을 떼세요. 반대 방향으로 바로 섭니다.'],
+    text: '', res: '', tip: '거꾸로 뒤집히는 순간 두 손을 모두 떼세요. 저절로 바로 섭니다.', key: [, '① Shift + S + K를 뒤집힐 때까지 누르세요.', '② 키를 떼세요. 반대 방향으로 바로 섭니다.'], say: [, '① 양손을 끝까지 당겨 뒤집힐 때까지.', '② 손을 떼세요. 반대 방향으로 바로 섭니다.'],
     phase: (l) => (l.inverted ? 2 : 1), now: (l) => yes(l.inverted && l.face > 2.1 && Math.abs(l.suit.bank) < 0.35, l.loop / Math.PI * 0.9, l.inverted ? '손 떼기' : `${int(cap(l.loop * D, 180))}/180°`) },
   { id: 'push', title: '푸시 다운', art: 'push', start: { ...SKY, y: 420 }, modes: ['cruise'], need: 0.3, demo: [[0.5, {}], [2.4, both(0.6)]],
     text: '양손을 천천히 위로. 몸이 뜨며 머리부터 내려갑니다.', res: '머리부터 내려갑니다.', tip: '빠르게 튕기면 급정지입니다. 천천히 절반만 미세요.',
     now: (l) => { const a = -Math.asin(l.suit.vel.y / Math.max(l.suit.vel.length(), 1)); return deg(a, 35); } },
   { id: 'vclimb', title: '수직 상승 비행', art: 'vclimb', limit: 18, start: { ...SKY, y: 160, v: 60 }, modes: ['cruise'], need: 0.4, demo: [[0.5, {}], [3.2, both(-0.65)], [1.6, {}]],
-    text: '', res: '', tip: '세게 당기면 루프가 됩니다. 절반쯤 당겨 가파르게 오르다가 손을 떼세요.', say: [, '① 양손을 절반쯤 당겨 가파르게 오르세요.', '② 손을 떼세요. 곧장 위로 계속 갑니다.'],
+    text: '', res: '', tip: '세게 당기면 루프가 됩니다. 절반쯤 당겨 가파르게 오르다가 손을 떼세요.', key: [, '① S + K를 누르고 가파르게 오르세요.', '② 키를 떼세요. 곧장 위로 계속 갑니다.'], say: [, '① 양손을 절반쯤 당겨 가파르게 오르세요.', '② 손을 떼세요. 곧장 위로 계속 갑니다.'],
     hold: (s) => s.vClimb, phase: (l) => (l.climbed ? 2 : 1), now: (l) => [cap(Math.asin(Math.max(l.suit.vel.y, 0) / Math.max(l.suit.vel.length(), 1)) * D / 60, 1) * 0.5 + l.held / 3, 1, l.climbed ? `${cap(l.held, 1.5).toFixed(1)}/1.5초` : `${int(cap(Math.asin(Math.max(l.suit.vel.y, 0) / Math.max(l.suit.vel.length(), 1)) * D, 60))}/60°`] },
   { id: 'over', title: '꼭대기 넘기', art: 'over', limit: 12, start: { mode: 'cruise', y: 160, v: 50, up: true }, modes: ['cruise'], need: 0.5, demo: [[0.8, {}], [2.6, both(-0.9)]],
     text: '수직으로 오르는 중입니다. 양손을 당겨 뒤로 넘기세요.', res: '꼭대기를 넘습니다.', tip: '뒤집혀 내려올 때까지 계속 당기세요. 위로 밀면 순항으로 돌아갑니다.', now: (l) => deg(l.loop, 130) },
@@ -125,7 +127,7 @@ export const MISSIONS: Mission[] = [
     now: (l) => yes(l.climbed, l.launched ? 0.5 + l.suit.launchHoldT / 2 : l.suit.launchT / 2, l.launched ? '계속 벌리기' : `${cap(l.suit.launchT, 1).toFixed(1)}/1.0초`) },
   // Falling and landing
   { id: 'drop', title: '자유 낙하', art: 'drop', start: { mode: 'cruise', y: 560, v: 45 }, modes: ['cruise', 'fall'], need: 0.8, demo: [[0.5, {}], [0.5, out(-1)], [2.4, {}]], hold: (s) => s.mode === 'fall',
-    text: '', res: '', tip: '절반만 모으면 에어브레이크입니다. 스틱 끝까지 모으세요.', say: [, '① 양손을 안쪽 끝까지 모으세요. 추력이 꺼집니다.', '② 손을 떼고 떨어지세요.'], phase: (l) => (l.suit.mode === 'fall' ? 2 : 1), now: (l) => sec(l.held, 2) },
+    text: '', res: '', tip: '절반만 모으면 에어브레이크입니다. 스틱 끝까지 모으세요.', key: [, '① Shift + D + J를 누르세요. 추력이 꺼집니다.', '② 키를 떼고 떨어지세요.'], say: [, '① 양손을 안쪽 끝까지 모으세요. 추력이 꺼집니다.', '② 손을 떼고 떨어지세요.'], phase: (l) => (l.suit.mode === 'fall' ? 2 : 1), now: (l) => sec(l.held, 2) },
   { id: 'dive', title: '머리부터 다이빙', art: 'dive', start: { mode: 'fall', y: 760, v: -35 }, modes: ['fall'], need: 0.35, demo: [[0.5, {}], [3, out(-0.7)]],
     text: '떨어지는 중입니다. 양손을 안쪽으로 모으고 계세요.', res: '머리부터 떨어집니다.', tip: '모으고 있는 동안만 머리부터 떨어집니다.', now: (l) => [kmh(l.suit), 230, `${int(kmh(l.suit))}/230 km/h`] },
   { id: 'relight', title: '추력 다시 켜기', art: 'relight', start: { mode: 'fall', y: 420, v: -40 }, modes: ['fall', 'cruise', 'hover'], need: 0.5, demo: [[0.8, {}], [1.6, out(0.95)]],
@@ -134,13 +136,13 @@ export const MISSIONS: Mission[] = [
     text: '양손을 살짝 위로 밀어 땅으로 내려가세요. 슈트가 구합니다.', res: '땅 앞에서 슈트가 끌어올립니다.', tip: '너무 가파르면 못 구합니다. 살짝만 미세요.',
     now: (l) => yes(l.gcas, 1 - (l.suit.pos.y - l.floor) / 80, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
   { id: 'soft', title: '사뿐히 착지', art: 'soft', start: { mode: 'hover', y: 5 }, modes: ['hover', 'ground'], need: 0.2, demo: [[0.5, {}], [0.65, out(-0.4)]],
-    text: '안쪽으로 살짝 모았다 떼기를 반복하세요.', res: '눌렀다 떼기를 반복하세요.', tip: '땅에 닿을 때 천천히 내려와야 합니다. 짧게 끊어서 모으세요.',
+    text: '안쪽으로 살짝 모았다 떼기를 반복하세요.', res: '', key: [, 'D + J를 톡톡 눌렀다 떼기를 반복하세요.'], tip: '땅에 닿을 때 천천히 내려와야 합니다. 짧게 끊어서 모으세요.',
     now: (l) => { const h = Math.max(0, l.suit.pos.y - cfg.comHeight - l.floor); return yes(l.suit.mode === 'ground' && !l.hard, 1 - h / 5, `남은 높이 ${h.toFixed(1)} m`); } },
   { id: 'roof', title: '옥상 착지', art: 'roof', start: { mode: 'hover', y: 14, spot: 'roof' }, modes: ['hover', 'ground'], lands: true, need: 0.25, demo: [[0.5, {}], [2, out(-0.5)]],
     text: '아래가 옥상입니다. 양손을 조금 모아 내려앉으세요.', res: '옥상에 내려앉습니다.', tip: '옥상 밖으로 나갔다면 앞뒤로 움직여 다시 위로 오세요.',
     now: (l) => { const h = Math.max(0, l.suit.pos.y - cfg.comHeight - l.floor); return yes(l.suit.onGround && l.floor > 3, 1 - h / 14, `남은 높이 ${Math.ceil(h)} m`); } },
   { id: 'hero', title: '히어로 착지', art: 'hero', start: { mode: 'fall', y: 170, v: -30 }, modes: ['fall', 'flip', 'hover', 'ground'], lands: true, need: 1, demo: [[3, {}]],
-    text: '손을 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.', res: '', tip: '양손을 벌리면 추력이 켜집니다. 아무것도 누르지 마세요.', now: (l) => yes(l.hard, 1 - (l.suit.pos.y - l.floor) / 170, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
+    key: ['키를 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.'], text: '손을 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.', res: '', tip: '양손을 벌리면 추력이 켜집니다. 아무것도 누르지 마세요.', now: (l) => yes(l.hard, 1 - (l.suit.pos.y - l.floor) / 170, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
   // Attacks
   { id: 'beam', title: '손 빔', art: 'aim', start: { mode: 'hover', y: 45 }, modes: ['hover'], shoot: 'beam', need: 1, demo: [[1.6, {}], [0.8, { rt: 1 }]],
     text: '', res: '', tip: '상자가 빨간색일 때 누르세요. 맞을 때까지 떼면 안 됩니다.', say: ['① 가운데 원을 노란 점에 1초. 빨간 상자가 뜹니다.', '② FIRE를 누르고 있으세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `손 빔 ${cap(l.kills, 3)}/3`] },
@@ -149,7 +151,7 @@ export const MISSIONS: Mission[] = [
   { id: 'chest', title: '가슴 빔', art: 'chest', start: { mode: 'hover', y: 45 }, modes: ['hover', 'ground'], shoot: 'chest', need: 1, demo: [[1.4, {}], [1.5, { lt: 1, rt: 1 }]],
     text: '', res: '', tip: '두 FIRE를 함께 1초 넘게 누르고 계세요. 한쪽만 누르면 손 빔입니다.', say: ['① 표적 무리에 원을 맞춰 락온하세요.', '② 양쪽 FIRE를 함께 누르고 1초 버티세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `가슴 빔 ${cap(l.kills, 3)}/3`] },
   { id: 'snipe', title: '저격', art: 'snipe', start: { mode: 'hover', y: 95 }, modes: ['hover'], shoot: 'rocket', need: 1, demo: [[0.8, {}], [2, { rt: 1 }], [0.8, {}]],
-    text: '락온 없이 FIRE를 누르고 겨눈 뒤, 두 겹 상자가 뜨면 떼세요.', res: '', tip: '누른 채 버튼을 끌면 조준이 움직입니다. 표적에 두 겹 상자가 뜨면 손을 떼세요.', now: (l) => [l.kills, 2, `저격 ${cap(l.kills, 2)}/2`] },
+    text: '', res: '', say: [, '① FIRE를 누르고 계세요. 락온 없이 누르면 저격입니다.', '② 두 겹 상자가 떴습니다. FIRE를 떼세요.'], phase: (l) => (l.sniped ? 2 : 1), tip: '누른 채 버튼을 끌면 조준이 움직입니다. 표적에 두 겹 상자가 뜨면 손을 떼세요.', now: (l) => [l.kills, 2, `저격 ${cap(l.kills, 2)}/2`] },
   { id: 'hunt', title: '표적 제거', art: 'hunt', start: { mode: 'hover', y: 45 }, modes: ['hover', 'cruise', 'fall', 'flip', 'ground'], lands: true, need: 1, demo: [[3, {}]],
     text: '화살표를 따라가 락온하고, 배운 공격으로 맞히세요.', res: '', tip: '화살표를 따라가세요. 건물 뒤의 표적은 락온되지 않습니다.', now: (l) => [l.kills, HUNT, `${cap(l.kills, HUNT)}/${HUNT}`] },
 ];
@@ -185,7 +187,7 @@ export class Track {
   l: Look; m: Mission | null = null;
   private p = new Vector3(); private v = new Vector3(); private h = 0; private h0 = 0; private turn = 0; private roll = 0;
   constructor(suit: Suit) {
-    this.l = { suit, floor: 0, kills: 0, lock: 0, locks: 0, t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false };
+    this.l = { suit, floor: 0, kills: 0, lock: 0, locks: 0, sniped: false, t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false };
   }
   begin(m: Mission) {
     const s = this.l.suit; this.m = m; this.p.copy(s.pos); this.v.copy(s.vel); this.h = this.h0 = s.heading; this.turn = this.roll = 0;
@@ -250,4 +252,15 @@ export function handOk(p: Pose, need: number, inp: Input, side: 'l' | 'r'): bool
   if (!x && !y) return null;
   const ok = (want: number, v: number) => !want || (Math.sign(v) === Math.sign(want) && Math.abs(v) >= Math.min(need, Math.abs(want) * 0.9));
   return ok(x, inp[`${side}x`]) && ok(y, inp[`${side}y`]);
+}
+
+/** The sentence for part `i` of a mission in the words of the device. */
+export function sentence(m: Mission, i: number, dev: 'touch' | 'key' | 'pad'): string {
+  const t = m.say?.[i] ?? m.text;
+  if (dev === 'touch') return t;
+  if (dev === 'pad') return t.replace('TAKE OFF를', 'A(✕) 버튼을').replace(/(양쪽|두) FIRE를/, 'LT와 RT를').replace('FIRE를', 'LT 또는 RT를');
+  if (m.key?.[i]) return m.key[i]!;
+  const p = m.demo[i]?.[1] ?? {}, { keys, shift } = keysFor(p);
+  if (!keys.length || p.to || p.lt || p.rt || m.shoot || m.id === 'hunt') return t.replace('TAKE OFF를', 'Space를').replace(/(양쪽|두) FIRE를/, 'Q와 E를').replace('FIRE를', 'Q 또는 E를');
+  return `${shift ? 'Shift + ' : ''}${keys.join(' + ')}${keys[keys.length - 1] === 'L' ? '을' : '를'} 누르고 계세요.${m.res ? ` ${m.res}` : ''}`;
 }
