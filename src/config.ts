@@ -25,6 +25,8 @@ export const cfg = {
   vsRamp: 7, // m/s^2: held trigger keeps raising the climb/descent speed
   vsMax: 20, // m/s climb/descent cap
   vsGain: 3, // 1/s vertical speed loop while a trigger is held
+  vertGrace: 0.25, // s: a climb / descent survives a slipping thumb this long; also how long a clear other command takes to end it
+  vertBrake: 1.2, // 1/s: sideways speed left over is braked this gently while climbing or descending (up to 5 m/s^2)
   vsStopGain: 5, // 1/s on release: fast stop back to hover
   minCos: 0.25, // feet thrust compensation floor (NaN guard)
   dragHover: 0.042, // 1/m, quadratic drag; ~20 m/s at 60 deg
@@ -58,12 +60,17 @@ export const cfg = {
   cruisePitchMaxDeg: 60, // wings-level pull stops at this flight path angle
   vClimbStick: 0.85, // full pull past this loops (latched until the pull eases under 0.5)
   cutStick: 0.8, // cruise: arms pulled in past this cut the thrust (free fall)
+  cutHold: 0.08, // s: ...held this long
   relightStick: 0.5, // free fall: arms spread out past this relight the thrust
   fallVtArch: 55, // m/s terminal speed, belly-down arch
   fallVtDive: 90, // m/s terminal speed, head-down dive
   vClimbDeg: 60, // climbing upright past this for 1 s (not looping) = straight-up vertical climb
+  vClimbOut: 0.35, // vertical climb: a pull or push past this...
+  vClimbHold: 0.15, // s: ...held this long leaves it (pull = over the top, push = back to cruise)
   rollDiffMin: 0.7, // barrel roll: half the up/down gap held past this...
   rollInStick: 0.6, // ...and both sticks pulled inward past this (cruise, free fall)
+  rollKeep: 0.6, // share of both marks that keeps a barrel roll going
+  rollGrace: 0.15, // s: ...and how long it survives below that with both thumbs on
   rollLimitDeg: 90, // cruise: bank limit (from level, or inverted over the top) except during a barrel roll
   diffBankMaxDeg: 90, // cruise: differential y alone banks like a steering wheel, up to this at the full gap
   diffBankDz: 0.05, // ...past this half-gap
@@ -102,6 +109,7 @@ export const cfg = {
   launchSpeed: 45, // m/s up at launch
   launchBrakeG: 5, // g the hands may push down to stop the launch at launchAlt
   launchAlt: 20, // m above the take-off point where the launch settles into hover
+  launchCatch: 0.7, // s after a launch in which spreading the arms still counts as keeping them spread
   launchClimbHold: 1, // s: arms kept spread after a launch go straight into the vertical climb
   hardLandTime: 0.8, // s of frozen input
   groundSkid: 0.6, // speed kept when cruise grazes the ground

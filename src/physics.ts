@@ -84,6 +84,11 @@ export class Suit {
   climbT = 0; // s spent climbing past vClimbDeg upright, not looping (vertical climb entry)
   looping = false; // cruise: full pull latched until the pull eases under half
   vcOut = false; // pushed out of the vertical climb: no re-entry until the path is below vClimbDeg
+  vert = 0; // hover: +1 climb / -1 descent held (arms spread / pulled in): straight up or down, latched (see vertical())
+  vertK = 0; // its throw 0..1: up at once, sagging slowly, so a thumb that slips for a moment does not stop it
+  private vertOff = 0; // s towards letting go of it
+  private cutT = 0; private rollOff = 0; private vcT = 0; // s: arms hard in; roll gesture lost; pull / push out of the vertical climb held
+  private launchAge = 9; // s since the last launch
   vcLoop = false; // looping started by a pull out of the vertical climb: latched until the pull is released
   ref = new Vector3(); // cruise: wings-level back direction, perpendicular to the velocity (carried along near vertical)
   anchorL = 0; anchorR = 0; // stick y at vertical-climb entry: that position reads as neutral until the stick comes back
@@ -121,7 +126,31 @@ export class Suit {
     this.slam = false;
     this.launchT = 0;
     this.launchLatch = false;
+    this.launchHoldT = 0;
     this.altHold = null;
+    this.vert = this.vertK = this.vertOff = this.cutT = this.rollOff = this.vcT = this.climbT = this.wheelBank = 0;
+    this.launchAge = 9;
+    this.looping = this.vcLoop = this.vcOut = this.rollArmed = this.running = this.jumping = this.fallLatch = this.groundLatch = false;
+    this.inv = this.bank = 0;
+    this.ref.set(0, 0, 0);
+  }
+
+  /** Hover climb / descent: a held state, so it survives shaky thumbs. It starts when the arms are opposed (spread or
+   * pulled in) and that clearly outweighs any lean, slide or turn command. While it holds, everything else the sticks
+   * say is ignored. It ends when both thumbs lift (0.06 s), or when the arms come back, are reversed, or another
+   * command takes over clearly, for vertGrace. Returns the signed throw. */
+  private vertical(inp: Input, dt: number): number {
+    const thr = armThrottle(inp.lx, inp.rx), a = Math.abs(thr);
+    const other = Math.max(Math.abs(inp.ly + inp.ry) / 2, Math.abs(inp.lx + inp.rx) / 2, Math.abs(inp.ly - inp.ry) / 2);
+    if (this.vert) {
+      const lifted = !inp.lx && !inp.ly && !inp.rx && !inp.ry, back = Math.sign(thr) === -this.vert && a >= 0.3;
+      const held = Math.sign(thr) === this.vert && a >= 0.08 && !(other > 0.5 && other > 1.6 * a);
+      this.vertOff = held ? 0 : this.vertOff + dt * (lifted ? cfg.vertGrace / 0.06 : back ? 2 : 1);
+      this.vertK = Math.max(held ? a : 0, this.vertK * (1 - dt / cfg.vertGrace));
+      if (this.vertOff >= cfg.vertGrace - 1e-9) this.vert = this.vertK = this.vertOff = 0;
+    }
+    if (!this.vert && a >= 0.15 && a >= 1.2 * other) { this.vert = Math.sign(thr); this.vertK = a; this.vertOff = 0; }
+    return this.vert * this.vertK;
   }
 
   up() { return Y.clone().applyQuaternion(this.q); }
@@ -143,8 +172,9 @@ export class Suit {
     if (this.mode === 'cruise' && this.gcasFail && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) this.startFlip();
     if (this.mode === 'flip') { this.flipStep(dt); return; }
     // Vertical climb entry re-centers the sticks: the held position reads as neutral until the stick comes back.
-    if (Math.abs(inp.ly) < 0.1) this.anchorL = 0;
-    if (Math.abs(inp.ry) < 0.1) this.anchorR = 0;
+    // The reference follows a thumb on its way back, so easing off is neither a pull nor a push.
+    const ease = (an: number, y: number) => (an * y <= 0 || Math.abs(y) < 0.1 ? 0 : Math.sign(an) * Math.min(Math.abs(an), Math.abs(y)));
+    this.anchorL = ease(this.anchorL, inp.ly); this.anchorR = ease(this.anchorR, inp.ry);
     if (this.anchorL || this.anchorR) inp = { ...inp, ly: inp.ly - this.anchorL, ry: inp.ry - this.anchorR };
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
@@ -157,8 +187,19 @@ export class Suit {
     // Barrel roll (cruise, free fall): sticks held apart in y (half the gap past rollDiffMin), then both pulled inward
     // past rollInStick; held = rolling, faster the further in. While it is held, the inward pull is no airbrake or cut.
     const diffY = (yL - yR) / 2, inward = -armThrottle(xL, xR);
-    this.rollArmed = (this.mode === 'cruise' || this.mode === 'fall') && Math.abs(diffY) >= cfg.rollDiffMin && inward >= cfg.rollInStick;
-    this.rollThrow = this.rollArmed ? Math.sign(diffY) * (0.5 + 0.5 * clamp((inward - cfg.rollInStick) / (1 - cfg.rollInStick), 0, 1)) : 0; // + = right
+    // Once rolling, a looser gesture keeps it going (rollKeep of both marks, and rollGrace s below that with both thumbs on).
+    const air = this.mode === 'cruise' || this.mode === 'fall', kp = cfg.rollKeep;
+    if (air && Math.abs(diffY) >= cfg.rollDiffMin && inward >= cfg.rollInStick) this.rollArmed = true, this.rollOff = 0;
+    else if (this.rollArmed) {
+      const on = (xL || yL) && (xR || yR), same = Math.sign(diffY) === Math.sign(this.rollThrow);
+      if (same && Math.abs(diffY) >= cfg.rollDiffMin * kp && inward >= cfg.rollInStick * kp) this.rollOff = 0; else this.rollOff += dt;
+      if (!air || !on || Math.abs(diffY) < 0.2 || this.rollOff > cfg.rollGrace) this.rollArmed = false;
+    }
+    this.rollThrow = !this.rollArmed ? 0 : this.rollOff ? this.rollThrow : Math.sign(diffY) * (0.5 + 0.5 * clamp((inward - cfg.rollInStick) / (1 - cfg.rollInStick), 0, 1)); // + = right
+    // Arms pulled hard in cut the thrust: held for cutHold, and not with the sticks far apart in y (that is a roll starting or ending).
+    this.cutT = inward >= cfg.cutStick && Math.abs(diffY) < 0.5 && !this.rollArmed ? this.cutT + dt : 0;
+    const cut = this.cutT >= cfg.cutHold;
+    this.launchAge += dt;
     if (this.mode !== 'cruise') this.wheelBank = 0;
     const u = this.up();
     const hq = new Quaternion().setFromAxisAngle(Y, this.heading);
@@ -175,13 +216,13 @@ export class Suit {
       if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
         this.mode = 'hover';
         if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
-      } else if (armThrottle(xL, xR) <= -cfg.cutStick && !this.rollArmed) { // arms pulled hard in: thrust off, free fall
+      } else if (cut) { // arms pulled hard in: thrust off, free fall
         this.mode = 'fall';
         this.fallLatch = true;
         this.vClimb = this.looping = this.gcas = this.gcasFail = false;
         this.climbT = this.rollAcc = this.inv = 0;
       }
-    } else if (this.mode === 'hover' && armThrottle(xL, xR) <= -cfg.cutStick && !this.launchLatch && !this.slam && this.stun <= 0 && this.pos.y > 5) {
+    } else if (this.mode === 'hover' && cut && !this.launchLatch && !this.slam && this.stun <= 0 && this.pos.y > 5) {
       this.mode = 'fall'; // hover too: arms pulled hard in cut the thrust (not in the last 5 m, so a fast descent still lands)
       this.fallLatch = true;
       this.altHold = null;
@@ -201,6 +242,8 @@ export class Suit {
       this.launchHoldT = 0;
       this.ref.set(0, 0, 0);
       this.vClimb = true;
+      this.vcT = 0;
+      this.anchorL = yL; this.anchorR = yR; // the thumbs as they are now read as neutral
     }
     const hover = this.mode === 'hover';
     const boost = agility(inp, hover ? cfg.hoverAgility : cfg.agility);
@@ -208,7 +251,10 @@ export class Suit {
     const force = new Vector3(0, -m * g, 0);
     let target: Quaternion;
 
+    if (this.mode !== 'hover') this.vert = this.vertK = this.vertOff = 0;
     if (this.mode === 'hover') {
+      let trig = this.vertical(inp, dt); // + = climb, - = descend
+      const vert = this.vert !== 0;
       // Attitude command: reaction pushes the body, body leans the same way.
       let pitch = shape(-sy); // + = forward
       if (pitch < 0) pitch *= cfg.backwardScale;
@@ -218,7 +264,8 @@ export class Suit {
       // Counter-tilt braking when released; a lighter share of it while steering keeps drift in check.
       pitch = Math.abs(sy) < 0.05 ? brake(vH.z) : pitch + cfg.hoverAssist * brake(vH.z);
       lean = Math.abs(sx) < 0.05 ? brake(vH.x) : lean + cfg.hoverAssist * brake(vH.x);
-      this.heading += cfg.yawRateMax * boost * ((yL - yR) / 2) * dt; // yL<0, yR>0 -> right turn (-)
+      if (vert) pitch = lean = 0; // straight up or down: upright, heading held
+      else this.heading += cfg.yawRateMax * boost * ((yL - yR) / 2) * dt; // yL<0, yR>0 -> right turn (-)
       // rotation.z < 0 leans the head toward +X (left).
       target = new Quaternion().setFromEuler(new Euler(pitch * DEG, this.heading, -lean * DEG, 'YXZ'));
 
@@ -226,16 +273,17 @@ export class Suit {
       const hand = (x: number, y: number) =>
         new Vector3(cfg.handAccel * x, 0, -cfg.handAccel * y * (y > 0 ? cfg.backwardScale : 1))
           .multiplyScalar(m).applyQuaternion(hq);
-      this.FL.copy(hand(xL, yL));
-      this.FR.copy(hand(xR, yR));
-      force.add(this.FL).add(this.FR);
+      if (vert) this.FL.copy(this.FR.set(0, 0, 0)); // set below: both palms push down
+      else force.add(this.FL.copy(hand(xL, yL))).add(this.FR.copy(hand(xR, yR)));
 
       // Feet thrust along body up, compensated for tilt, plus vertical speed hold.
       // Arms spread out = climb, pulled in = descend (the triggers fire); held keeps accelerating, release stops fast.
-      let trig = armThrottle(xL, xR);
+      // A launch from the button counts as kept spread too when the arms go out within launchCatch s (the button takes a thumb).
+      if (this.launched) this.launchAge = 0;
+      if (trig > 0 && this.altHold !== null && this.launchAge < cfg.launchCatch) this.launchLatch = true;
       // Arms kept spread after a launch: keep rising (the stop point moves ahead); after launchClimbHold s, vertical climb.
       // Let go earlier and the launch brakes to a stop where it is.
-      if (this.launchLatch && this.altHold !== null && trig > 0.5) {
+      if (this.launchLatch && this.altHold !== null && trig > (this.launchHoldT > 0 ? 0.3 : 0.5)) {
         this.launchHoldT += dt;
         if (this.launchHoldT > 0.25) this.altHold = this.pos.y + 100; // still held: full launch speed on (a quick release still stops at launchAlt)
       } else if (this.launchHoldT > 0) { // let go: stop where the brake can, not below the normal launch height
@@ -243,12 +291,13 @@ export class Suit {
         this.launchHoldT = 0;
       }
       // Arms held out past launchStick for launchTime (HUD ring): spring up like a ground launch.
-      this.launchT = !this.launchLatch && this.altHold === null && !this.onGround && trig >= cfg.launchStick ? this.launchT + dt : 0; // on the ground: the take-off button
+      this.launchT = !this.launchLatch && this.altHold === null && !this.onGround && trig >= (this.launchT > 0 ? 0.7 : 1) * cfg.launchStick ? this.launchT + dt : 0; // on the ground: the take-off button
       if (this.launchT >= cfg.launchTime) {
         this.launchT = 0;
         this.vel.y = Math.max(this.vel.y, cfg.launchSpeed);
         this.altHold = this.pos.y + cfg.launchAlt;
         this.launchLatch = this.launched = true;
+        this.launchAge = 0;
       }
       if (this.launchLatch) { if (Math.abs(trig) < 0.1) this.launchLatch = false; trig = 0; } // arms still out from the launch
       if (trig !== 0) this.altHold = null;
@@ -270,6 +319,16 @@ export class Suit {
       const uy = u.y >= cfg.minCos ? u.y : cfg.minCos ** 2 / Math.max(u.y, 1e-6);
       this.thrust = clamp((m * (g + ay)) / uy, 0, 6 * m * g);
       if (this.slam) this.thrust = 0.2 * m * g; // superhero landing: keep dropping until the feet hit
+      if (vert) {
+        // Straight up or down: the jets carry the weight and nothing else, whatever lean is left, and brake a slide calmly.
+        // The hands take a bigger share the harder the climb; coming down they only steady the suit.
+        const up = this.thrust * uy, share = this.vert > 0 ? 0.35 + 0.35 * this.vertK : 0.22, hs = Math.hypot(this.vel.x, this.vel.z);
+        const side = Math.min(cfg.vertBrake, 5 / Math.max(hs, 1e-6)), jet = new Vector3(-this.vel.x * side * m, up, -this.vel.z * side * m);
+        this.thrust = up;
+        this.FL.copy(jet).multiplyScalar(share / 2); this.FR.copy(this.FL);
+        this.Ffeet.copy(jet).multiplyScalar(1 - share);
+        force.add(this.FL).add(this.FR);
+      }
       force.addScaledVector(this.vel, -m * Math.min(cfg.dragHover * this.vel.length(), (cfg.maxDecelG * g) / Math.max(this.vel.length(), 1e-6)));
       this.bank = 0;
       this.rollAcc = 0;
@@ -370,18 +429,23 @@ export class Suit {
       }
       if (this.gcas) this.bank = this.rollAcc = this.inv = this.wheelBank = 0; // wings level for the pull-out
       // Vertical climb: upright past vClimbDeg for 1 s without a full pull (a full pull loops); latched until a push.
-      const upright = Math.abs(this.bank) < 15 * DEG;
+      const upright = Math.abs(this.bank) < 25 * DEG;
       // Full pull, wings level (or inverted over the top) = loop, latched until the pull eases under half.
       if (!this.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(this.bank)) < Math.sin(15 * DEG)) this.looping = true;
-      if (this.vClimb && p > 0.1) { this.vClimb = false; this.looping = this.vcLoop = true; } // pull out of the vertical climb: over the top, no path limit
+      // Leaving it takes a clear pull or push: past vClimbOut (more with the arms spread) for vClimbHold s.
+      const out = Math.abs(p) > cfg.vClimbOut + 0.2 * Math.abs(armThrottle(xL, xR));
+      this.vcT = this.vClimb && out && Math.sign(p) === (Math.sign(this.vcT) || Math.sign(p)) ? this.vcT + Math.sign(p) * dt : 0;
+      const leave = Math.abs(this.vcT) >= cfg.vClimbHold ? Math.sign(this.vcT) : 0;
+      if (leave > 0) { this.vClimb = false; this.looping = this.vcLoop = true; } // pull out of the vertical climb: over the top, no path limit
       if (p < (this.vcLoop ? 0.05 : 0.5) || this.vClimb) this.looping = this.vcLoop = false;
       if (this.vcOut && gamma < (cfg.vClimbDeg - 3) * DEG) this.vcOut = false;
-      this.climbT = !this.vClimb && !this.vcOut && !this.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? this.climbT + dt : 0; // the eased pull settles just under the path limit
+      this.climbT = !this.vClimb && !this.vcOut && !this.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? this.climbT + dt : Math.max(0, this.climbT - 2 * dt); // the eased pull settles just under the path limit
       if (this.climbT >= 1) {
         this.vClimb = true;
         this.climbT = 0;
+        this.vcT = 0;
         this.anchorL = inp.ly; this.anchorR = inp.ry;
-      } else if (this.vClimb && p < -0.05) { this.vClimb = false; this.vcOut = true; } // push: back to cruise
+      } else if (leave < 0) { this.vClimb = false; this.vcOut = true; } // push: back to cruise
       const aoa = Math.min(cfg.aoaPerG * Math.max(this.pullG, 0), 15) * DEG; // body leads the path: visible nose-up
       // Body axes: head (+Y) along the path, back (-Z) = the reference rolled by the bank (+ = right wing down).
       const left0 = vd.clone().cross(this.ref.clone().negate()); // body +X with wings level
@@ -435,7 +499,7 @@ export class Suit {
       this.FR.copy(hand(xR, yR));
     }
 
-    this.Ffeet.copy(u).multiplyScalar(this.thrust);
+    if (!this.vert) this.Ffeet.copy(u).multiplyScalar(this.thrust);
     force.add(this.Ffeet);
     this.gLoad = force.clone().addScaledVector(Y, m * g).length() / (m * g);
     this.JL.copy(this.FL).negate();
