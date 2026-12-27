@@ -83,6 +83,8 @@ export class Beam implements Fx {
   readonly impact: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   /** idle, charge, fire or fade. */
   state: 'idle' | 'charge' | 'fire' | 'fade' = 'idle';
+  /** 0..1: seen from right behind the source (body cam): a smaller glow and a slimmer beam, not drawn over the hand. */
+  close = 0;
   private from = new THREE.Vector3();
   private to = new THREE.Vector3(0, 0, 1);
   private normal = new THREE.Vector3();
@@ -144,7 +146,7 @@ export class Beam implements Fx {
     this.body.visible = on;
     camera.getWorldPosition(A);
     if (on) {
-      const b = this.body, w = R * 5.5 + A.distanceTo(this.from) * 0.004;
+      const b = this.body, w = R * 5.5 * (1 - 0.45 * this.close) + A.distanceTo(this.from) * 0.004;
       b.position.copy(this.from); b.quaternion.setFromUnitVectors(Z, D); b.updateMatrixWorld();
       u.uW.value = w; u.uLen.value = reach; u.uTime.value = this.time; u.uFade.value = fade * fade;
       u.uPow.value = 1 + 0.12 * Math.sin(this.time * 47) + 0.08 * Math.sin(this.time * 83) + this.flash;
@@ -153,7 +155,7 @@ export class Beam implements Fx {
     }
     const m = this.muzzle.material.uniforms, burn = firing ? 0.75 : this.state === 'fade' ? 0.75 * fade : 0;
     this.muzzle.visible = true; this.muzzle.position.copy(this.from).addScaledVector(D, R * 0.6);
-    m.uSize.value = R * (13 + 7 * this.flash); m.uK.value = Math.max(this.k * (1 + 0.1 * Math.sin(this.time * 39)), burn); m.uFlash.value = this.flash; m.uHit.value = on ? 0.2 : 0; m.uTime.value = this.time;
+    m.uSize.value = R * (13 + 7 * this.flash) * (1 - 0.35 * this.close); m.uLift.value = 0.3 * (1 - this.close); m.uK.value = Math.max(this.k * (1 + 0.1 * Math.sin(this.time * 39)), burn); m.uFlash.value = this.flash; m.uHit.value = on ? 0.2 : 0; m.uTime.value = this.time;
     const striking = on && this.hit && reach >= full;
     this.impact.visible = striking;
     if (striking) {

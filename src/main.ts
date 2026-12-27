@@ -18,6 +18,7 @@ import { createCity, softToneMapping, type CityInput } from './city/city';
 import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
+import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
 
 const mobile = matchMedia('(pointer: coarse)').matches;
@@ -338,6 +339,7 @@ const suit = new Suit();
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches; // no extra camera moves when the system asks for calm
 const thrustFeel = new ThrustFeel(); // weight of thrust (camera, flames, body, sound, rumble): FEEL in feel.ts
 let brakeCam = 0; // camera share of the airbrake, eased
+const shotCam = new ShotCam(); // camera motion of the attacks: SHOTCAM in shotcam.ts
 const airbrake = new Airbrake(); // back flaps: visual only, driven by the real slowdown and the brake input
 
 // Hostiles: unarmed cargo, taxi, film and ground drones (src/drones/; yellow points until their models are there). Every one on screen within CONTACT gets a green box (dashed
@@ -612,7 +614,7 @@ function fireChest() {
   chestBeam.aim(from, chestTo); chestBeam.fire(0.45);
   suit.vel.addScaledVector(dir, -CHEST_RECOIL);
   leanV -= 6; // chest kicked back, the brace pushes it forward again
-  landShake = Math.max(landShake, 0.3);
+  shotCam.shoot('chest'); atkHold = 0.8; // the view stays on the beam while it burns
   navigator.vibrate?.([40, 30, 60]);
 }
 // Repulsor shot: the arm snaps up to point at the target (0.15 s), then charges CHARGE_T s (a glow grows in the palm), fires,
@@ -622,12 +624,20 @@ function fireChest() {
 const RECOIL = 2, STANCE_T = 2.5;
 let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 0; // runS: 0 walk .. 1 run
 const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
+// The moment of a kill: time slows for a blink and the view leans towards the falling drone, then back. Real seconds; one per `gap`
+// (a chest beam takes several at once). Not with reduced motion; the view does not lean in first person.
+const KILL = { slow: 0.3, hold: 0.3, out: 0.25, look: 0.95, turn: 0.13, reach: 0.9, gap: 1.5 }; // time factor, s, s, s, rad at most, rad off the view, s
+let killT = 99, killAt: THREE.Vector3 | null = null;
+const killSlow = () => 1 - (1 - KILL.slow) * (1 - THREE.MathUtils.smoothstep(killT, KILL.hold, KILL.hold + KILL.out));
 const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number, by: Kind) {
+  const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
+  const at = enemies[i].clone();
   training.hit(by); if (drill) drillKills++;
-  if (drones.renderer) drones.crash(i, suit.pos, by === 'missile' || by === 'rocket');
-  else {
+  const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket') : null;
+  if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
+  if (!wreck) {
     const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true }));
     f.position.copy(enemies[i]);
     scene.add(f); flashes.push({ m: f, age: 0 });
@@ -656,6 +666,7 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Palm_Fire' + armSfx(side), wpnPre() + 'Palm_Lower' + armSfx(side)], t: 0, at: to.clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side)); // the body takes the kick
   if (i !== undefined) kill(i, 'beam');
+  shotCam.shoot('palm', side);
   leanV -= 4; // torso jolts back, the brace pulls it forward again
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
   navigator.vibrate?.(20);
@@ -667,7 +678,7 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
 // Fine aim: dragging the held FIRE button turns the aim (rate by throw); once used, it auto-fires after SNIPE_LONG s.
 const SNIPE_FOV = 35, SNIPE_LONG = 15, SNIPE_RATE = 0.25; // rad/s at full throw
 const SNIPE_LOCK_RANGE = 5000, ROCKET_SPEED = 5000; // m, m/s
-let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0;
+let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0, snipeHold = 0, snipeSide = 1, snipeT = 0;
 let snipeLock: number | null = null;
 const rockets: { p: THREE.Vector3; t: number; age: number }[] = [];
 /** World position of that forearm's weapon bay (side +1 = left arm). */
@@ -680,7 +691,7 @@ function fireRocket(side: 1 | -1, i: number) {
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side));
   suit.vel.addScaledVector(enemies[i].clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
   leanV -= 6;
-  landShake = Math.max(landShake, 0.3);
+  shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + enemies[i].distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
   navigator.vibrate?.([40, 30, 60]);
 }
 /** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
@@ -688,6 +699,7 @@ function launchMissile(i: number, side: 1 | -1) {
   const p = new THREE.Vector3(0.35 * side, 0.1, 0.2).applyQuaternion(suit.q).add(suit.pos);
   const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
   missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0 });
+  shotCam.shoot('missile', side);
 }
 function updateMissiles(dt: number) {
   for (let j = missiles.length - 1; j >= 0; j--) {
@@ -782,7 +794,10 @@ function updateMissiles(dt: number) {
 let ltWas = false, rtWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
-const atkAt = new THREE.Vector3();
+const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir = new THREE.Vector3(0, 0, 1);
+let killYaw = 0, killPitch = 0; const tmpQ = new THREE.Quaternion();
+const BODY_FOV = 44; // body cam of the hand beam: narrow, so the hand is large in the picture
+let atkV = 0, bodyCam = 0, atkSideS = 1, chestS = 0, atkChest = false; // eased shoulder, eased chest framing; the last attack was the chest beam
 let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0, camTilt = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
@@ -1076,7 +1091,7 @@ function drawTargets() {
     else if (t + dt >= LOCK_TIME) {
       detected.delete(i);
       if (locked.size >= LOCK_N) { const k = [...locked].sort((a, b) => scr[b].aim - scr[a].aim)[0]; if (scr[k].aim > scr[i].aim) { locked.delete(k); hidden.delete(k); } } // the one aimed at goes first
-      if (locked.size < LOCK_N) locked.add(i);
+      if (locked.size < LOCK_N) { locked.add(i); shotCam.lock(); }
     }
     else detected.set(i, t + dt);
   }
@@ -1176,7 +1191,7 @@ const training = new Training({
     const top = m.start.spot === 'roof' ? roof : undefined, far = m.start.mode === 'cruise' || m.start.mode === 'fall' || !!m.shoot || m.start.y > 60, hd = far && mapName === 'manhattan' ? Math.PI : 0;
     stage(suit, m.start, top?.x ?? 0, top?.z ?? 0, hd, top?.h ?? 0);
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); suit.water = waterAt(suit.pos.x, suit.pos.z);
-    camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; hardPose = softDip = landShake = 0; lastMode = suit.mode;
+    camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
     aims.length = 0; chestT = 0; chestFired = false; recenterTouch();
   },
   drill: setDrill,
@@ -1239,14 +1254,16 @@ function frame(now: number) {
       }
     }
   }
-  if (!snipe) snipeYaw = snipePitch = 0;
+  if (snipe) snipeHold = 0, snipeSide = snipe.side;
+  else if (!paused) { snipeHold = Math.max(0, snipeHold - real); if (!snipeHold) snipeYaw *= Math.exp(-real * 7), snipePitch *= Math.exp(-real * 7); if (snipeS < 0.01) snipeYaw = snipePitch = 0; } // eases back to the body's view after the shot
   // Cruise sniper: the free thumb flies alone. Its stick feeds both hands (full pitch, sum-x bank, no differential
   // roll, no throttle), so one stick steers the attitude and the path, and with it the chase-cam aim.
   if (snipe && suit.mode === 'cruise') {
     const x = snipe.side === 1 ? inp.rx : inp.lx, y = snipe.side === 1 ? inp.ry : inp.ly;
     Object.assign(inp, { lx: x / 2, rx: x / 2, ly: y, ry: y });
   }
-  const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : 1);
+  if (!paused) killT += real;
+  const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : killSlow());
   if (!paused) updateMissiles(real * ts);
   for (const t of tileMeshes) t.m.visible = Math.hypot(t.x - camera.position.x, t.z - camera.position.z) < 2600; // past the fog
   if (!paused) {
@@ -1689,9 +1706,9 @@ function frame(now: number) {
   if (!paused) man += (manWant - man) * Math.min(1, real * 4);
   const walk = suit.mode === 'ground';
   const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : walk ? 60 + 14 * runS : 55 + Math.min(speed, 20) * 0.3; // running: wide angle
-  if (!paused) snipeS += ((snipe ? 1 : 0) - snipeS) * Math.min(1, real * 10);
+  if (!paused) snipeS += ((snipe || snipeHold > 0 ? 1 : 0) - snipeS) * Math.min(1, real * (snipe ? 9 : 5)), snipeT += ((snipe ? Math.min(snipe.t / 1.5, 1) * 4 + (snipeLock !== null ? 3 : 0) : 0) - snipeT) * Math.min(1, real * 8);
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
-  const fovView = fovS + (SNIPE_FOV - fovS) * snipeS; // sniper: narrower, the aiming arm stays at the frame edge
+  const fovView = fovS + (SNIPE_FOV - snipeT - fovS) * snipeS; // sniper: narrower, closing in slowly and a notch more on a lock; the aiming arm stays at the frame edge
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
   const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
@@ -1710,21 +1727,28 @@ function frame(now: number) {
     .addScaledVector(rightV, cruise ? 0 : (walk ? 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) : 0) + 0.5 * dragS) // walking close in: over the right shoulder; drag turn: further aside
     // Steep climb, loop, vertical climb: one wingman spot ~3 m to the side, 1 m above (one target, so the hand-over is smooth).
     .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 3).addScaledVector(Y, 1), Math.max(climbS, vcS));
-  // Repulsor attack camera. Cruise: from the press, close in over the shoulder (~3 m) and look at the target.
-  // Hover / ground: in attack mode (charging, chest beam, braced stance) within 1 m over the shoulder away from the
-  // firing hand, the suit pushed to one side so the aimed target is clear.
-  const aimNow = aims[aims.length - 1];
-  if (aimNow) { atkAt.copy(alive(aimNow.i) ? enemies[aimNow.i] : aimNow.at); atkSide = aimNow.side; atkHold = 0.6; }
-  else if (chestT > 0 && chestAt) { atkAt.copy(chestAt); atkSide = 1; }
-  atkHold = Math.max(0, atkHold - real);
-  const atkOn = !fpv && !settling && (cruise ? atkHold > 0 : (suit.mode === 'hover' || suit.mode === 'ground') && (!!aimNow || chestT > 0 || stance > 0));
-  if (!paused) atkS += ((atkOn ? 1 : 0) - atkS) * Math.min(1, real * 8);
-  const toT = atkAt.clone().sub(suit.pos);
-  if (atkS > 0.001 && toT.lengthSq() > 1) {
-    toT.normalize();
-    const side = toT.clone().cross(Y).normalize().multiplyScalar(atkSide === 1 ? 1 : -1); // camera opposite the firing hand
-    want.lerp(cruise ? toT.clone().multiplyScalar(-3).addScaledVector(side, 1).addScaledVector(Y, 0.8)
-      : toT.clone().multiplyScalar(-0.55).addScaledVector(side, 0.7).addScaledVector(Y, 0.35), atkS); // ~0.96 m, head clear of the aim
+  // Attack camera: looks at the target and keeps what fires in the picture. Hand beam: body cam at the firing shoulder (below);
+  // chest beam: the upper body from behind, creeping in with the charge.
+  // The way to the target (`atkDir`) and the shoulder (`atkSideS`) are eased: a new target or the other hand is no jump.
+  const aimNow = aims[aims.length - 1], chestCam = chestT > 0 || (atkChest && atkHold > 0);
+  if (aimNow) { atkAt.copy(alive(aimNow.i) ? enemies[aimNow.i] : aimNow.at); atkSide = aimNow.side; atkHold = cruise ? 0.6 : 1; atkChest = false; }
+  else if (chestT > 0) { // no lock: straight on, where the view was at the press
+    if (!atkChest || chestT <= real * 1.5) camera.getWorldDirection(chestDir);
+    atkChest = true; if (chestAt) atkAt.copy(chestAt); else atkAt.copy(suit.pos).addScaledVector(chestDir, 100);
+  }
+  if (!paused) atkHold = Math.max(0, atkHold - real);
+  const atkOn = !fpv && !settling && !snipe && !snipeHold && (cruise || suit.mode === 'hover' || suit.mode === 'ground') && (atkHold > 0 || chestCam);
+  const toT = atkAt.clone().sub(suit.pos).normalize();
+  if (!paused) {
+    if (atkS < 0.02) atkDir.copy(toT), atkSideS = atkSide, chestS = chestCam ? 1 : 0; else { easeDir(atkDir, toT, 1 - Math.exp(-real * SHOTCAM.dirRate)); atkSideS += (atkSide - atkSideS) * Math.min(1, real * SHOTCAM.sideRate); chestS += ((chestCam ? 1 : 0) - chestS) * Math.min(1, real * 6); }
+    for (let t = real, w = atkOn ? 17 : 7; t > 1e-6; t -= 1 / 120) { const h = Math.min(t, 1 / 120); atkV += (w * w * ((atkOn ? 1 : 0) - atkS) - 2 * w * atkV) * h; atkS = THREE.MathUtils.clamp(atkS + atkV * h, 0, 1); } // in quickly, out softly, no jerk at either end
+  }
+  if (atkS > 0.001) {
+    const side = atkDir.clone().cross(Y).normalize(), load = chestT > 0 ? Math.min(chestT / CHEST_T, 1) : 0;
+    // Until the body cam below takes over (hand beam), a close spot behind the suit; the chest beam keeps this one: the upper body from behind.
+    const hand = atkDir.clone().multiplyScalar(-0.75).addScaledVector(side, -0.5 * atkSideS).addScaledVector(Y, 0.35);
+    const chest = atkDir.clone().multiplyScalar(-1.25 - 0.35 * (1 - load)).addScaledVector(side, 0.3).addScaledVector(Y, 0.34);
+    want.lerp(hand.lerp(chest, chestS), atkS);
   }
   const k = settling ? 8 : 40; // settling: soft follow into the hover framing
   for (let t = real; t > 1e-6; t -= 1 / 60) { // sub-stepped so a slow frame cannot throw the spring off
@@ -1733,6 +1757,14 @@ function frame(now: number) {
     camOff.addScaledVector(camVel, h);
   }
   camera.position.copy(suit.pos).add(camOff);
+  // Hand beam = body cam, like a first-person shooter: behind, above and a little outside the firing shoulder, so the arm and
+  // its hand run into the picture towards the target. The other hand: over the head to that shoulder.
+  bodyCam = THREE.MathUtils.smoothstep(atkS, 0, 0.9) * (1 - chestS) * (fpv ? 0 : 1);
+  for (const b of palmBeams) b.close = bodyCam;
+  if (bodyCam > 0.001) {
+    const right = atkDir.clone().cross(Y).normalize(), over = 1 - atkSideS * atkSideS;
+    camera.position.lerp(shoulder(-1).lerp(shoulder(1), (atkSideS + 1) / 2).addScaledVector(atkDir, -0.58 - 0.5 * over).addScaledVector(right, -0.45 * atkSideS).addScaledVector(Y, 0.07 + 0.4 * over), bodyCam);
+  }
   const att = attitude();
   landShake = Math.max(0, landShake - real);
   brakeFlash = Math.max(0, brakeFlash - real);
@@ -1750,7 +1782,7 @@ function frame(now: number) {
   } else camera.up.copy(Y);
   const lookP = suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22) + BRAKE_CAM.low * brakeCam, 0));
   if (atkS > 0.001) { // view held on the target
-    const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkAt.clone().sub(camera.position).normalize();
+    const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkDir.clone().multiplyScalar(Math.max(20, atkAt.distanceTo(suit.pos))).add(suit.pos).sub(camera.position).normalize();
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
   }
   if (Math.max(climbS, vcS) > 0.01) lookP.lerp(suit.pos, Math.max(climbS, vcS)); // wingman: look straight at the suit
@@ -1767,10 +1799,21 @@ function frame(now: number) {
   if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction: body cam behind and above the aiming shoulder,
     // a little outside it, so the aiming arm and the open bay on its outer side sit low at the side of the frame.
     const d = camera.getWorldDirection(new THREE.Vector3()), at = attitude();
-    const side = d.clone().cross(at.up).normalize().multiplyScalar(snipe?.side === -1 ? -1 : 1);
+    const side = d.clone().cross(at.up).normalize().multiplyScalar(snipeSide);
     camera.position.lerp(suit.pos.clone().addScaledVector(d, -0.9).addScaledVector(side, -0.55).addScaledVector(at.up, 0.25), snipeS);
     camera.lookAt(camera.position.clone().add(d));
     camera.rotateY(snipeYaw * snipeS); camera.rotateX(snipePitch * snipeS); // fine aim from the FIRE button drag
+  }
+  // Kick of a shot and push-in of a charge (shotcam.ts), on top of whichever camera frames it.
+  const kickOn = !calmMotion && !settling, ph = mobile ? SHOTCAM.phoneRumble : 1;
+  if (!paused) {
+    const a = aims.find((x) => x.t < AIM_T), load = chestT > 0 && !chestFired ? chestT / CHEST_T : a ? a.t / AIM_T : 0;
+    shotCam.step(real, Math.min(load, 1), chestT > 0 ? 'chest' : 'palm', snipe || atkS > 0.5 || !detected.size ? 0 : Math.min(1, Math.max(...detected.values()) / LOCK_TIME));
+  }
+  if (kickOn && !fpv) {
+    const e = shotCam.offset(tmp, ph).applyQuaternion(camera.quaternion);
+    e.y = Math.max(e.y, Math.min(0, floorN + 0.35 - camera.position.y));
+    camera.position.add(e);
   }
   // Out of the walls (camwall.ts): only the position moves, so the aim stays put; the climb camera looks back at the suit.
   if (!fpv) {
@@ -1788,9 +1831,16 @@ function frame(now: number) {
   // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
   // Ground: the right stick y tilts the view (held). Otherwise the tilt holds while hovering hands-off.
   if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
-  else if (lookId === -1 && !snipe && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
+  else if (lookId === -1 && !snipe && !snipeHold && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
-  camera.fov = fovView + thrustFeel.fov * feelGate * (1 - man); // the kick of an onset; hard g narrows the view instead
+  if (!paused) { // lean towards the falling drone, right and up angles in the view
+    const e = kickOn && !fpv && killAt && killT < KILL.look ? tmp.copy(killAt).sub(camera.position).applyQuaternion(tmpQ.copy(camera.quaternion).invert()) : null;
+    const off = e ? Math.atan2(Math.hypot(e.x, e.y), -e.z) : 9, g = e && off < KILL.reach && off > 1e-3 ? Math.min(off * 0.6, KILL.turn) / Math.hypot(e.x, e.y) : 0;
+    const f = Math.min(1, real * (g ? 6 : 4)); killYaw += ((e ? -e.x * g : 0) - killYaw) * f; killPitch += ((e ? e.y * g : 0) - killPitch) * f;
+  }
+  if (Math.abs(killYaw) + Math.abs(killPitch) > 1e-4 && !fpv) { camera.rotateY(killYaw); camera.rotateX(killPitch); }
+  if (kickOn) { const [p, y, z] = shotCam.turn(ph), g = fpv ? 0.6 : 1; camera.rotateX(p * g); camera.rotateY(y * g); camera.rotateZ(z * g); }
+  camera.fov = THREE.MathUtils.lerp(fovView, BODY_FOV, bodyCam) + thrustFeel.fov * feelGate * (1 - man) + (kickOn ? shotCam.fov * (1 - 0.5 * snipeS) : 0); // the kick of an onset; hard g narrows the view instead
   // Hover: the suit sits at the left third of the screen (view window shifted by 1/6 of the width).
   if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 : 0) - sideS) * Math.min(1, real * 3);
   if (sideS > 0.001) camera.setViewOffset(innerWidth, innerHeight, (innerWidth / 6) * sideS, 0, innerWidth, innerHeight); else camera.clearViewOffset();
@@ -1827,7 +1877,7 @@ function frame(now: number) {
     pa.needsUpdate = true;
   }
   speedFx.style.opacity = String(0.6 * sp);
-  fx.update(paused ? 0 : real * (slow ? 0.25 : 1) * (snipe ? 0.25 : 1), camera);
+  fx.update(paused ? 0 : real * ts, camera);
   if (city) {
     // Sun on the suit: dimmed in the shadow of a building, over ~0.15 s.
     const lit = city.sunAt(suit.pos);
@@ -1836,7 +1886,7 @@ function frame(now: number) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
-  drones.draw(alive, camera, paused ? 0 : real * (slow ? 0.25 : 1) * (snipe ? 0.25 : 1), now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
+  drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   renderer.render(scene, camera);
 
   frames++;
