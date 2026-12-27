@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { readCity } from '../city/data';
 import { breakUp, fall, makeWreck } from './fall';
-import { type Box, filmStart, fly, makeDrone, onRoad, pickGoal, SPEC, start, type Star, station, World } from './fly';
+import { type Box, filmStart, fly, makeDrone, onRoad, pickGoal, SPEC, start, type Star, station, World, wrap } from './fly';
 import { rng } from '../../effect/common';
 
 const boxes: Box[] = (() => { const b = readFileSync('public/city/nyc.bin'); return [...readCity(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer)]; })();
@@ -14,7 +14,7 @@ const roads = (() => { // as main.ts reads them
   for (let i = 0; i < ed.length; i += 2) { r.adj[ed[i]].push(ed[i + 1]); r.adj[ed[i + 1]].push(ed[i]); } return r;
 })();
 const city = new World(gridOf(boxes), roads), empty = new World(new Map()), dt = 1 / 60, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const star = (p = V(0, 60, 0), v = V()): Star => ({ pos: p, vel: v, eye: p.clone().add(V(0, 1, -5)), look: 0 });
+const star = (p = V(0, 60, 0), v = V()): Star => ({ pos: p, vel: v, eye: p.clone().add(V(0, 1, -5)), look: 0, rise: 0 });
 
 describe('rounds over the city', () => {
   for (const model of ['quad', 'lifter', 'courier', 'taxi'] as const) it(model, () => {
@@ -57,14 +57,20 @@ describe('film drone', () => {
     const rnd = rng(8); let arrive = 0; const st = { n: 0, near: 0, front: 0, ok: 0, r: 0, wall: 0 };
     for (let k = 0; k < 10; k++) {
       const p = V(); do p.set((rnd() - 0.5) * 2500, 30 + rnd() * 90, (rnd() - 0.5) * 2500); while (city.hit(p.x, p.y, p.z, 15)); const s = star(p), d = makeDrone('film', k); s.look = rnd() * 6.28; s.eye.copy(p).add(V(-Math.sin(s.look) * 5, 1, -Math.cos(s.look) * 5)); filmStart(d, city, s, rnd); const d0 = d.pos.distanceTo(p); expect(d0).toBeGreaterThan(230); expect(d0).toBeLessThan(520);
-      let at = -1; for (let t = 0; t < 60 * 60; t++) { fly(d, city, s, dt, rnd); const r = d.pos.distanceTo(p); if (at < 0 && r < 60) at = t / 60; if (city.hit(d.pos.x, d.pos.y, d.pos.z, 1)) st.wall++; if (at >= 0 && t / 60 > at + 4) { st.n++; st.r += r; if (r < 16) st.near++; if (r < 62) st.ok++; const a = Math.abs(Math.atan2(Math.sin(Math.atan2(d.pos.x - p.x, d.pos.z - p.z) - s.look), Math.cos(Math.atan2(d.pos.x - p.x, d.pos.z - p.z) - s.look))); if (a < 0.2) st.front++; } }
+      let at = -1; for (let t = 0; t < 60 * 60; t++) { fly(d, city, s, dt, rnd); const r = d.pos.distanceTo(p); if (at < 0 && r < 60) at = t / 60; if (city.hit(d.pos.x, d.pos.y, d.pos.z, 1)) st.wall++; if (at >= 0 && t / 60 > at + 4) { st.n++; st.r += r; if (r < 16) st.near++; if (r < 62) st.ok++; const a = Math.abs(Math.atan2(Math.sin(Math.atan2(d.pos.x - p.x, d.pos.z - p.z) - s.look), Math.cos(Math.atan2(d.pos.x - p.x, d.pos.z - p.z) - s.look))); if (a > 1.75) st.front++; } }
       arrive = Math.max(arrive, at < 0 ? 99 : at);
     }
-    console.log('film', { arrive, mean: (st.r / st.n).toFixed(1), tooNear: st.near / st.n, inAim: st.front / st.n, ok: st.ok / st.n, wall: st.wall });
-    expect(arrive).toBeLessThan(25); expect(st.near).toBe(0); expect(st.ok / st.n).toBeGreaterThan(0.95); expect(st.front / st.n).toBeLessThan(0.08); expect(st.wall).toBe(0);
+    console.log('film', { arrive, mean: (st.r / st.n).toFixed(1), tooNear: st.near / st.n, behind: st.front / st.n, ok: st.ok / st.n, wall: st.wall });
+    expect(arrive).toBeLessThan(25); expect(st.near).toBe(0); expect(st.ok / st.n).toBeGreaterThan(0.95); expect(st.front / st.n).toBeLessThan(0.05); expect(st.wall).toBe(0);
   });
   it('keeps up with moderate flight, falls behind a fast one, looks at him', () => {
     for (const [v, far] of [[25, false], [90, true]] as const) { const s = star(V(0, 80, 0), V(0, 0, v)), d = makeDrone('film'); filmStart(d, empty, s, rng(2)); for (let t = 0; t < 25 * 60; t++) { s.pos.z += v * dt; s.eye.copy(s.pos).add(V(0, 1, -6)); fly(d, empty, s, dt, Math.random); } const r = d.pos.distanceTo(s.pos); if (far) expect(r).toBeGreaterThan(200); else { expect(r).toBeLessThan(70); expect(V(0, 0, 1).applyQuaternion(d.head).dot(s.pos.clone().sub(d.pos).normalize())).toBeGreaterThan(0.98); } }
+  });
+  it('holds still when the player turns to it, and comes round when it is behind him', () => {
+    const s = star(), d = makeDrone('film'); start(d, V(0, 60, 36), 0, rng(3)); d.orbit = 1; for (let t = 0; t < 8 * 60; t++) fly(d, empty, s, dt, Math.random);
+    const at = () => Math.atan2(d.pos.x - s.pos.x, d.pos.z - s.pos.z); s.look = at(); let off = 0, up = 0; for (let t = 0; t < 3 * 60; t++) { fly(d, empty, s, dt, Math.random); off = Math.max(off, Math.abs(wrap(at() - s.look))); up = Math.max(up, Math.abs((d.pos.y - s.eye.y) / 40)); }
+    expect(off).toBeLessThan(0.1); expect(up).toBeLessThan(0.08);
+    s.look = wrap(at() + Math.PI); for (let t = 0; t < 6 * 60; t++) fly(d, empty, s, dt, Math.random); expect(Math.abs(wrap(at() - s.look))).toBeLessThan(1.7);
   });
   it('takes a free place when a wall is where it wants to stand', () => { const w = new World(gridOf([{ x: 30, z: 20, hx: 15, hz: 40, h: 120 }])), d = makeDrone('film'), o = V(), s = star(V(0, 40, 0)); d.side = 1; expect(station(d, w, s, o)).toBe(true); expect(w.hit(o.x, o.y, o.z, 3)).toBe(false); });
 });

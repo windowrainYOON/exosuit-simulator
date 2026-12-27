@@ -168,21 +168,28 @@ function road(d: Drone, w: World, player: THREE.Vector3, dt: number, rnd: () => 
   d.lean.y += ((d.v * d.v * Math.tan(d.steer)) / BASE / G * 0.12 - d.lean.y) * Math.min(1, dt * 5); d.bank = d.lean.y; d.pitch = 0; pose(d); d.clock += dt;
 }
 
-/** What a film drone needs to know of the player. look: direction the camera looks, level (x, z). */
-export interface Star { pos: THREE.Vector3; vel: THREE.Vector3; eye: THREE.Vector3; look: number }
-/** Where film drone d wants to stand now: in front or beside, 25-50 m off, off the aim line, clear of walls and in sight of him. */
+/** What a film drone needs to know of the player. eye: the chase camera; look: its direction, level (x, z); rise: slope of the line of aim. */
+export interface Star { pos: THREE.Vector3; vel: THREE.Vector3; eye: THREE.Vector3; look: number; rise: number }
+/** Which way from the player film drone d stands (d.orbit, a world direction): circles slowly; stays put when he turns to it, so that
+ *  he can aim at it, and moves off after a while; comes round when it is behind him; keeps off his path when he flies. */
+export function swing(d: Drone, p: Star, dt: number) {
+  const rel = wrap(d.orbit - p.look), v = Math.hypot(p.vel.x, p.vel.z), path = v > 8 ? wrap(d.orbit - Math.atan2(p.vel.x, p.vel.z)) : 9; let w = 0.05 * d.side; d.wait = Math.abs(rel) < 0.3 ? d.wait + dt : 0;
+  if (Math.abs(rel) > 1.5) w = -Math.sign(rel) * 0.7; else if (Math.abs(path) < 0.45) w = Math.sign(path || 1) * 0.6; else if (Math.abs(rel) < 0.3) w = d.wait > 5 ? Math.sign(rel || d.side) * 0.3 : 0;
+  d.orbit = wrap(d.orbit + w * dt);
+}
+/** Where film drone d wants to stand now: 25-50 m off, as high as the line of aim, clear of walls and in sight of him. */
 export function station(d: Drone, w: World, p: Star, out: THREE.Vector3) {
-  const base = p.look, a0 = clamp(d.orbit, 0.42, 2) * d.side;
-  for (let k = 0; k < 10; k++) { // the same place higher, then other angles, then the other side
-    const a = base + (k < 3 ? a0 : k < 7 ? (0.5 + (k - 3) * 0.45) * d.side : -(0.6 + (k - 7) * 0.5) * d.side), r = k < 3 ? d.range : 28, y = Math.max(7, p.pos.y + d.height + (k < 3 ? k : (k % 3)) * 9);
+  const base = d.orbit, rise = clamp(p.rise, -0.3, 0.3);
+  for (let k = 0; k < 12; k++) { // there; nearer; further round, both ways; the same higher up
+    const j = k % 6, a = base + (j < 2 ? 0 : (j % 2 ? 1 : -1) * (0.35 + 0.4 * ((j - 2) >> 1))), r = j === 0 ? d.range : 26, y = Math.max(7, p.eye.y + rise * (r + 6) + (d.height - 7) * 0.12 + (k > 5 ? 12 : 0));
     out.set(p.pos.x + Math.sin(a) * r + p.vel.x * 0.35, y + clamp(p.vel.y * 0.3, -6, 10), p.pos.z + Math.cos(a) * r + p.vel.z * 0.35);
     v1.copy(p.pos).sub(out); const l = v1.length(); v1.divideScalar(l || 1);
-    if (!w.hit(out.x, out.y, out.z, 4.5) && w.free(out.x, out.y, out.z, v1.x, v1.y, v1.z, l - 3, 0.6) >= l - 6) { if (k >= 7) d.side = -d.side; return true; }
+    if (!w.hit(out.x, out.y, out.z, 4.5) && w.free(out.x, out.y, out.z, v1.x, v1.y, v1.z, l - 3, 0.6) >= l - 6) return true;
   }
-  out.set(p.pos.x + Math.sin(base + a0) * 20, w.roof(p.pos.x, p.pos.z, 40) + 14, p.pos.z + Math.cos(base + a0) * 20); return false;
+  out.set(p.pos.x + Math.sin(base) * 20, w.roof(p.pos.x, p.pos.z, 40) + 14, p.pos.z + Math.cos(base) * 20); return false;
 }
 function film(d: Drone, w: World, p: Star, dt: number) {
-  const s = SPEC.film; d.t += dt; d.orbit = 1.15 + 0.72 * Math.sin(d.t * 0.17 + d.side); // swings between ahead and beside
+  const s = SPEC.film; d.t += dt; swing(d, p, dt);
   if ((d.think -= dt) <= 0) {
     d.think += THINK * 0.6; if (d.think < 0) d.think = 0.1; station(d, w, p, d.goal);
     const dx = d.goal.x - d.pos.x, dy = d.goal.y - d.pos.y, dz = d.goal.z - d.pos.z, r = Math.hypot(dx, dz) || 1, k = Math.min(r * 0.9, Math.sqrt(2 * 7 * r)) / r, near = Math.max(0, 1 - r / 150);
@@ -206,5 +213,5 @@ export function fly(d: Drone, w: World, star: Star, dt: number, rnd: () => numbe
 /** Where a film drone appears: 260-420 m away, ahead and to a side, above the roofs, so that it is seen coming. */
 export function filmStart(d: Drone, w: World, p: Star, rnd: () => number) {
   for (let k = 0; k < 14; k++) { const a = p.look + (rnd() < 0.5 ? -1 : 1) * (0.25 + rnd() * 0.8 + k * 0.06), r = 260 + rnd() * 160; v1.set(p.pos.x + Math.sin(a) * r, 0, p.pos.z + Math.cos(a) * r); const top = w.roof(v1.x, v1.z, 8); v1.y = Math.max(top + 12, p.pos.y + 15 + rnd() * 35); if (top < p.pos.y + 70 || k > 11) break; }
-  start(d, v1, Math.atan2(p.pos.x - v1.x, p.pos.z - v1.z), rnd);
+  start(d, v1, Math.atan2(p.pos.x - v1.x, p.pos.z - v1.z), rnd); d.orbit = Math.atan2(v1.x - p.pos.x, v1.z - p.pos.z);
 }

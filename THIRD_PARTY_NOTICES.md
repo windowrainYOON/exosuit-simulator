@@ -1,6 +1,6 @@
 # Third-party notices
 
-What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scripts/nyc/`) take from others.
+What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scripts/nyc/`) and the drones (`src/drones/`, `scripts/drones/`) take from others.
 
 ## Map data
 
@@ -37,3 +37,8 @@ SOFTWARE.
 ## Textures
 
 - `public/city/surfaces.webp`: made from ambientCG textures (https://ambientcg.com) as packaged by OSM2World-default-style, both CC0 1.0.
+
+## Drone models
+
+- **aircraft-models** (https://github.com/amvlab/aircraft-models), © 2026 amvlab, Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/): the logo-free `drone` and `EVTOL` models (`scripts/drones/lib/`), used as the delivery drone and the air taxi. Changed: scaled up, simplified, texture turned into vertex colours, rotors split off to turn, lamps and own paint added, a light version made.
+- The other drones (courier plane, heavy lifter, film drone, parcel van, hauler) are made for this project in `scripts/drones/models.ts`.

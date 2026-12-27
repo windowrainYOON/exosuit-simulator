@@ -370,10 +370,14 @@ function placeGround(k: number, cx: number, cz: number) {
   gFrom[k] = a; gTo[k] = road.adj[a][Math.floor(ernd() * road.adj[a].length)] ?? a; gT[k] = 0;
 }
 for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
-const drones = new Drones(scene, new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0 };
+const drones = new Drones(scene, new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0, rise: 0 };
 enemies.forEach((e, i) => (isGround(i) ? drones.road(i, gFrom[i - AIR_N], gTo[i - AIR_N], e) : drones.place(i, e, star)));
 for (let k = 0; k < FILMS; k++) { enemies[AIR_N - 1 - k].set(0, -1000, 0); respawnAt[AIR_N - 1 - k] = performance.now() + 9000 + k * 22000; } // the film drones come one after another
-drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || STEPS[gfxStep].look === 'low' ? 'low' : 'high').catch((e) => console.error('drones:', e));
+const drawn = () => { // credit for the two library models
+  let c = document.querySelector<HTMLElement>('.credit'); if (!c) { c = document.createElement('div'); c.className = 'credit'; c.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(c); } else c.append(' · ');
+  c.insertAdjacentHTML('beforeend', 'drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified');
+};
+drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || STEPS[gfxStep].look === 'low' ? 'low' : 'high').then(drawn).catch((e) => console.error('drones:', e));
 /** Respawn hostile i near the suit. */
 function respawnEnemy(i: number) {
   if (drill && i < DRILL_N && placeTarget(i)) return;
@@ -437,7 +441,7 @@ function tendDrill(dt: number) {
 // toward it, past 5 km they reappear near it (so most stay around the player). Film drones come to the player by themselves, not while a lesson is flown.
 function moveEnemies(dt: number) {
   tendDrill(dt);
-  const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z);
+  const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z); const ray = aimRay(); star.rise = ray.y / Math.max(0.2, Math.hypot(ray.x, ray.z));
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
     if (drones.isFilm(i) && training.now && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
@@ -1078,7 +1082,7 @@ function drawTargets() {
   c.font = `${Math.max(10, Math.round(H / 45))}px ui-monospace, Menlo, monospace`;
   c.textAlign = 'center';
   const box = (i: number, color: string, rkt = false) => {
-    const t = scr[i], b = Math.max(13, Math.min(H * 0.3, (drones.reach(i) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
+    const t = scr[i], b = Math.max(13, Math.min(H * 0.3, (0.85 * drones.reach(i) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
     c.strokeStyle = c.fillStyle = color;
     c.strokeRect(t.x - b, t.y - b, b * 2, b * 2);
     if (rkt) c.strokeRect(t.x - b - 6, t.y - b - 6, b * 2 + 12, b * 2 + 12);

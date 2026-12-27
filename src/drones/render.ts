@@ -43,7 +43,7 @@ export class DroneRenderer {
           if (vLayer > 4.5 && vLayer < 5.5) { if (dTex.r < 0.35) discard; dTex = vec4(1.0, 0.5, 0.5, 0.5); }
           dCol *= mix(1.0, dTex.r, 0.95);
           float soot = vState.x * smoothstep(0.15, 0.75, 0.5 + 0.5 * sin(vObj.x * 3.1 + vObj.z * 1.7) * sin(vObj.z * 2.3 - vObj.y * 4.0) + vState.x * 0.45);
-          dCol = mix(dCol, vec3(0.022, 0.02, 0.019), soot * 0.93);
+          dCol = mix(dCol * (1.0 - 0.75 * vState.x), vec3(0.022, 0.02, 0.019), soot * 0.93);
           dGlow = vSurf.z; if (dGlow > 1.5) dGlow *= step(0.72, fract(uNow * 0.9)); dGlow *= 1.0 - step(0.05, vState.x);
           diffuseColor.rgb = dCol;`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vSurf.x + (dTex.a - 0.5) * 0.35 + soot * 0.4, 0.04, 1.0);')
