@@ -803,7 +803,7 @@ describe('robustness', () => {
     let seed = 1;
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
     for (let i = 0; i < 120 / DT; i++) {
-      if (i % 30 === 0) var inp: Input = { lx: r(), ly: r(), rx: r(), ry: r(), lt: Math.abs(r()), rt: Math.abs(r()), to: r() > 0.5 ? 1 : 0 };
+      if (i % 30 === 0) var inp: Input = { lx: r(), ly: r(), rx: r(), ry: r(), lt: Math.abs(r()), rt: Math.abs(r()), to: r() > 0.5 ? 1 : 0 , rk: 0};
       s.step(inp!);
       expect(Number.isFinite(s.pos.y) && Number.isFinite(s.q.w)).toBe(true);
     }

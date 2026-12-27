@@ -547,16 +547,16 @@ const BEAM_RANGE = 300; // m: closer locks get the hand repulsor (instant), fart
 // ahead), destroys every hostile within CHEST_R m of it out to CHEST_LEN m, and kicks the suit back CHEST_RECOIL m/s.
 const CHEST_AIM = 0.3, CHEST_T = CHEST_AIM + 0.8, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
 const held: Record<number, boolean> = { 1: false, [-1]: false };
-let chestT = 0, chestFired = false, chestPose = 0, chestAt: THREE.Vector3 | null = null;
+let chestT = 0, chestFired = false, chestPose = 0, chestAt: THREE.Vector3 | null = null, chestI: number | null = null, chestTilt = 0; // chestAt / chestI: the locked target, followed until the shot
 // Beams (effect pack): one per hand (0 = left) and one for the chest reactor; each charges, fires, fades.
 const palmBeams = [fx.beam({ radius: 0.035 }), fx.beam({ radius: 0.035 })], chestBeam = fx.beam({ radius: 0.075 });
-const palmTo = [new THREE.Vector3(), new THREE.Vector3()], chestTo = new THREE.Vector3();
+const palmTo = [new THREE.Vector3(), new THREE.Vector3()], chestTo = new THREE.Vector3(), palmHit = [true, true];
 const palmPos = (k: number) => rig.hands[k].localToWorld(new THREE.Vector3(0, -0.09, 0)); // palm centre
 const chestPos = () => CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
-function fireChest() {
+/** Wide beam at the lock, or at `to` (aim mode). */
+function fireChest(to?: THREE.Vector3) {
   const from = CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
-  const dir = chestAt ? chestAt.clone().sub(from).normalize() : camera.getWorldDirection(new THREE.Vector3());
-  const len = chestAt ? Math.max(chestAt.distanceTo(from) + 50, 150) : CHEST_LEN;
+  const at = to ?? chestAt ?? aimPoint(CHEST_LEN).p, dir = at.clone().sub(from).normalize(), len = Math.min(CHEST_LEN, Math.max(at.distanceTo(from) + (to ? 5 : 50), 150));
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
     const t = e.clone().sub(from).dot(dir);
@@ -583,7 +583,7 @@ const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0);
 const KILL = { slow: 0.3, hold: 0.3, out: 0.25, look: 0.95, turn: 0.13, reach: 0.9, gap: 1.5 }; // time factor, s, s, s, rad at most, rad off the view, s
 let killT = 99, killAt: THREE.Vector3 | null = null;
 const killSlow = () => 1 - (1 - KILL.slow) * (1 - THREE.MathUtils.smoothstep(killT, KILL.hold, KILL.hold + KILL.out));
-const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3 }[] = [];
+const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3; rk?: boolean }[] = []; // rk: the forearm rocket at a lock
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
@@ -599,11 +599,19 @@ function kill(i: number, by: Kind) {
 function fire(side: 1 | -1) {
   const busy = new Set([...missiles.map((m) => m.t), ...aims.map((a) => a.i)]);
   const i = [...locked].filter((j) => alive(j) && !busy.has(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
-  if (i === undefined) { if (!snipe && !aims.length && (!drill || drill === 'rocket' || drill === 'hunt')) snipe = { side, t: 0, adj: false }; return; } // nothing locked: sniper mode (not while another attack is taught)
+  if (i === undefined) { if (!snipe && !aims.some((a) => a.t < AIM_T)) snipe = { kind: 'palm', side, t: 0, adj: false, rel: false }; return; } // nothing locked: aim mode
   // Under BEAM_RANGE a press starts a repulsor charge (letting go early drops it); the missile button sends a missile there
   // instead. Beyond BEAM_RANGE FIRE sends a missile at once. The same in every mode.
   if (enemies[i].distanceTo(suit.pos) < BEAM_RANGE) aims.push({ side, i, t: 0, at: enemies[i].clone() });
   else launchMissile(i, side);
+  navigator.vibrate?.(30);
+}
+/** Rocket button: at the lock closest to the aim, else aim mode. Left forearm. */
+function pressRocket() {
+  if (snipe || aims.some((a) => a.rk)) return;
+  const i = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
+  if (i !== undefined && drill !== 'rocket') { aims.length = 0; aims.push({ side: 1, i, t: 0, at: enemies[i].clone(), rk: true }); }
+  else snipe = { kind: 'rocket', side: 1, t: 0, adj: false, rel: false };
   navigator.vibrate?.(30);
 }
 /** The lock within beam range closest to the aim that no missile is chasing yet: what the missile button would hit. */
@@ -619,10 +627,10 @@ function fireNearMissile() {
   launchMissile(i, mslSide); mslSide = mslSide === 1 ? -1 : 1; navigator.vibrate?.(30);
 }
 /** Hand repulsor shot from that hand to `to`: short cyan beam, recoil, torso jolt, braced stance; kills hostile i. */
-function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
+function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number, hit = true) {
   const from = shoulder(side).addScaledVector(to.clone().sub(shoulder(side)).normalize(), 0.65);
   const k = side === 1 ? 0 : 1;
-  palmTo[k].copy(to); palmBeams[k].aim(palmPos(k), to, true); palmBeams[k].fire(0.25);
+  palmTo[k].copy(to); palmHit[k] = hit; palmBeams[k].aim(palmPos(k), to, hit); palmBeams[k].fire(0.25);
   const fp = palmPos(k).addScaledVector(tmp2.copy(to).sub(from).normalize(), 0.3); // the burst stands just beyond the open hand
   fx.particles.emit(Puff.glow, fp.x, fp.y, fp.z, suit.vel.x, suit.vel.y, suit.vel.z, 0.01, 0.3, 0.75, 0.16, 0, 0, PALM, 1.3);
   suit.vel.addScaledVector(to.clone().sub(from).normalize(), -RECOIL); // pushed back along the beam
@@ -636,27 +644,50 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number) {
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
   navigator.vibrate?.(20);
 }
-// Sniper mode (weapon bay, no beam charge): a trigger pressed with nothing locked moves the view to a body cam over the
-// aiming shoulder (the arm and its open bay low at the side of the frame) and slows time 4x while held. The aim held
-// close to a hostile in sight within SNIPE_LOCK_RANGE locks it (`snipeLock`, double red box); letting go fires the one
-// rocket in the bay (ROCKET_SPEED, chest-beam recoil). Nothing locked: the rocket folds back in.
-// Fine aim: dragging the held FIRE button turns the aim (rate by throw); once used, it auto-fires after SNIPE_LONG s.
-const SNIPE_FOV = 35, SNIPE_LONG = 15, SNIPE_RATE = 0.25; // rad/s at full throw
-const SNIPE_LOCK_RANGE = 5000, ROCKET_SPEED = 5000; // m, m/s
-let snipe: { side: 1 | -1; t: number; adj: boolean } | null = null, snipeS = 0, snipeYaw = 0, snipePitch = 0, snipeHold = 0, snipeSide = 1, snipeT = 0;
+// Aim mode: hand beam (FIRE), chest beam (both) or rocket (ROCKET) with nothing locked. While the button is held the view goes in
+// close behind what fires, time runs at a quarter, and dragging the held button (or the view) moves the aim; letting go fires at the
+// aim point, whatever is there. A hostile held close to the aim is taken as the target (`snipeLock`, double red box). A tap fires
+// straight ahead without the close view. The rocket flies ROCKET_SPEED and bursts where it hits; missiles need a lock.
+type AimKind = 'palm' | 'chest' | 'rocket';
+const AIM_MODE = { palm: { range: 330, fov: 42, zoom: 2, rate: 0.4 }, chest: { range: 600, fov: 50, zoom: 2, rate: 0.5 }, rocket: { range: 5000, fov: 35, zoom: 4, rate: 0.25 } }; // m, deg, deg closer over 1.5 s, rad/s at full throw
+const SNIPE_LONG = 15, SCOPE_T = 0.18, BLAST_R = 9; // s: a rocket aimed by dragging goes off by itself; s: a press this long opens the view; m
+const ROCKET_SPEED = 5000; // m/s
+let snipe: { kind: AimKind; side: 1 | -1 | 0; t: number; adj: boolean; rel: boolean } | null = null, snipeAt = new THREE.Vector3(), snipeC = 0, snipeFov = 35, // rel: let go before it was ready
+   snipeS = 0, snipeYaw = 0, snipePitch = 0, snipeHold = 0, snipeSide = 1, snipeT = 0;
 let snipeLock: number | null = null;
-const rockets: { p: THREE.Vector3; t: number; age: number; s: number }[] = [];
+const scoped = () => !!snipe && !snipe.rel && snipe.t > SCOPE_T;
+/** Where the aim point of the screen lies: the first wall or ground along it, or `range` m out in the open (hit false). */
+function aimPoint(range: number): { p: THREE.Vector3; hit: boolean } {
+  const o = camera.position, d = aimRay(), at = (k: number) => o.clone().addScaledVector(d, k);
+  if (clearLine(o, at(range))) return { p: at(range), hit: false };
+  let lo = 0, hi = range; for (let k = 0; k < 22; k++) { const m = (lo + hi) / 2; if (clearLine(o, at(m))) lo = m; else hi = m; }
+  return { p: at(lo), hit: true };
+}
+/** Fires the weapon being aimed at the aim point, or at the hostile there. */
+function fireAimed() {
+  if (!snipe) return;
+  const { kind, side } = snipe, close = snipeS > 0.3, { p, hit } = aimPoint(AIM_MODE[kind].range), o = camera.position, d = p.clone().sub(o), len = d.length(); d.normalize();
+  let i = snipeLock !== null && alive(snipeLock) ? snipeLock : undefined;
+  if (i === undefined) { let best = len; enemies.forEach((e, k) => { if (!alive(k)) return; const v = e.clone().sub(o), t = v.dot(d); if (t > 3 && t < best && v.addScaledVector(d, -t).length() < drones.hit(k) + 1) best = t, i = k; }); }
+  const to = i !== undefined ? enemies[i].clone() : p;
+  if (kind === 'palm') shootBeam(side as 1 | -1, to, i, hit || i !== undefined);
+  else if (kind === 'rocket') fireRocket(side as 1 | -1, i, to, hit);
+  else fireChest(to);
+  snipe = null;
+  if (close && kind !== 'rocket') snipeHold = kind === 'chest' ? 0.8 : 0.45; else if (!close) snipeHold = 0;
+}
+const rockets: { p: THREE.Vector3; t: number; age: number; s: number; to: THREE.Vector3; hit: boolean }[] = []; // t: hostile, -1 = the point `to` (hit: something is there)
 /** World position of that forearm's weapon bay (side +1 = left arm). */
 const bayPos = (side: 1 | -1) => arms[side === 1 ? 0 : 1].elbow.localToWorld(new THREE.Vector3(side * 0.06, -0.15, 0));
-function fireRocket(side: 1 | -1, i: number) {
+function fireRocket(side: 1 | -1, i: number | undefined, to: THREE.Vector3, hit = true) {
   const p = bayPos(side);
-  rockets.push({ p, t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 1);
+  rockets.push({ p, t: i ?? -1, age: 0, s: newSmoke(), to: to.clone(), hit }); fx.smoke.set(smokeSlot, p, 1);
   arms[side === 1 ? 0 : 1].fired = true; // the rocket left the bay
-  armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Forearm_Recoil' + armSfx(side), wpnPre() + 'Forearm_Lower' + armSfx(side)], t: 0, at: enemies[i].clone() };
+  armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Forearm_Recoil' + armSfx(side), wpnPre() + 'Forearm_Lower' + armSfx(side)], t: 0, at: to.clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side));
-  suit.vel.addScaledVector(enemies[i].clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
+  suit.vel.addScaledVector(to.clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
   leanV -= 6;
-  shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + enemies[i].distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
+  shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + to.distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
   navigator.vibrate?.([40, 30, 60]);
 }
 /** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
@@ -684,12 +715,15 @@ function updateMissiles(dt: number) {
   for (let j = rockets.length - 1; j >= 0; j--) { // straight to the lock at ROCKET_SPEED, on a line of smoke
     const r = rockets[j];
     r.age += dt;
-    if (!alive(r.t) || r.age > 3) { fx.smoke.set(r.s, r.p, 0); rockets.splice(j, 1); continue; }
-    const to = enemies[r.t].clone().sub(r.p), d = to.length(), step = ROCKET_SPEED * dt;
-    const hit = d <= step;
-    if (hit) r.p.copy(enemies[r.t]); else r.p.addScaledVector(to, step / d);
-    fx.smoke.set(r.s, r.p, hit ? 0.6 : 1);
-    if (hit) { kill(r.t, 'rocket'); rockets.splice(j, 1); }
+    if (r.age > 3) { fx.smoke.set(r.s, r.p, 0); rockets.splice(j, 1); continue; }
+    if (r.t >= 0 && alive(r.t)) r.to.copy(enemies[r.t]); else r.t = -1; // its target is gone: on to the last place
+    const to = r.to.clone().sub(r.p), d = to.length(), step = ROCKET_SPEED * dt, there = d <= step;
+    if (there) r.p.copy(r.to); else r.p.addScaledVector(to, step / d);
+    fx.smoke.set(r.s, r.p, there ? 0.6 : 1);
+    if (!there) continue;
+    if (r.t >= 0) kill(r.t, 'rocket'); else if (r.hit) explode(r.p.clone(), 8);
+    if (r.hit || r.t >= 0) enemies.forEach((e, i) => { if (alive(i) && e.distanceTo(r.p) < BLAST_R) kill(i, 'rocket'); });
+    rockets.splice(j, 1);
   }
   fill(missileGeo, [...missiles, ...rockets].map((m) => m.p));
   for (let j = aims.length - 1; j >= 0; j--) {
@@ -697,6 +731,7 @@ function updateMissiles(dt: number) {
     if (alive(a.i)) a.at.copy(enemies[a.i]); // the arm tracks the target live (after the hit it holds the last spot)
     // The charge needs its button held; both buttons held means a chest charge instead.
     const chestOk = suit.mode === 'hover' || suit.mode === 'ground';
+    if (a.rk) { a.t += dt; if (was < AIM_T && a.t >= AIM_T) fireRocket(a.side, alive(a.i) ? a.i : undefined, a.at.clone()); if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1); continue; }
     if (a.t < AIM_T && (!held[a.side] || (chestOk && held[1] && held[-1]))) {
       aims.splice(j, 1); continue;
     }
@@ -710,23 +745,25 @@ function updateMissiles(dt: number) {
   }
   // Palm charge: grows over the last CHARGE_T s before the shot; a firing beam keeps leaving the palm.
   palmBeams.forEach((b, k) => {
-    const a = aims.filter((x) => x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
-    if (a && alive(a.i)) { palmTo[k].copy(a.at); b.charge(THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1)); } else b.charge(0);
-    if (b.state !== 'idle') b.aim(palmPos(k), palmTo[k], true);
+    const a = aims.filter((x) => !x.rk && x.side === (k === 0 ? 1 : -1) && x.t < AIM_T).pop();
+    if (snipe?.kind === 'palm' && snipe.side === (k === 0 ? 1 : -1)) { palmTo[k].copy(snipeAt); palmHit[k] = true; b.charge(THREE.MathUtils.clamp(1 - (AIM_T - snipe.t) / CHARGE_T, 0, 1)); }
+    else if (a && alive(a.i)) { palmTo[k].copy(a.at); b.charge(THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1)); } else b.charge(0);
+    if (b.state !== 'idle') b.aim(palmPos(k), palmTo[k], palmHit[k]);
   });
   // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
   if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) {
-    if (chestT === 0) { // aim first: pick the lock closest to the aim and turn the body to face it
-      const i = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
-      chestAt = i !== undefined ? enemies[i].clone() : null;
+    if (chestT === 0) chestI = [...locked].filter(alive).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0] ?? null, chestAt = null; // the lock closest to the aim
+    if (chestI !== null && !chestFired) { // the body turns to it and follows it until the shot
+      if (alive(chestI)) (chestAt ??= new THREE.Vector3()).copy(enemies[chestI]);
       if (chestAt) dragYaw = THREE.MathUtils.euclideanModulo(Math.atan2(chestAt.x - suit.pos.x, chestAt.z - suit.pos.z) - (suit.mode === 'ground' ? suit.look : suit.heading) + Math.PI, 2 * Math.PI) - Math.PI;
     }
-    chestT += dt;
+    chestT += snipe ? realDt : dt;
   } else chestT = 0, chestFired = false; // hover / ground only
-  if (chestT >= CHEST_T && !chestFired) { chestFired = true; fireChest(); }
+  if (chestT >= CHEST_T && !chestFired && !snipe) { // in aim mode the charge waits for the hand to let go
+    chestFired = true; fireChest(); }
   // Chest charge over the last CHEST_T - CHEST_AIM s (toward the lock, else straight ahead); the beam follows the chest.
-  chestBeam.charge(chestT > CHEST_AIM && !chestFired ? (chestT - CHEST_AIM) / (CHEST_T - CHEST_AIM) : 0);
-  if (chestBeam.state === 'charge') chestTo.copy(chestAt ?? chestPos().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 50));
+  chestBeam.charge(chestT > CHEST_AIM && !chestFired ? Math.min(1, (chestT - CHEST_AIM) / (CHEST_T - CHEST_AIM)) : 0);
+  if (chestBeam.state === 'charge') chestTo.copy(chestAt ?? snipeAt);
   if (chestBeam.state !== 'idle') chestBeam.aim(chestPos(), chestTo);
   chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
   const now = performance.now();
@@ -735,7 +772,7 @@ function updateMissiles(dt: number) {
   enemyDots.visible = !drones.renderer;
   if (enemyDots.visible) enemyGeo.setFromPoints(enemies);
 }
-let ltWas = false, rtWas = false, msWas = false;
+let ltWas = false, rtWas = false, msWas = false, rkWas = false;
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
 const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir = new THREE.Vector3(0, 0, 1);
@@ -1067,18 +1104,24 @@ function drawTargets() {
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
   c.lineWidth = 1.5;
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
-  // Sniper lock: the aim held within 5% of the screen height of a hostile in sight, up to SNIPE_LOCK_RANGE. Kept until it is lost.
+  // Sniper lock: the aim held within 5% of the screen height of a hostile in sight, within the weapon's range. Kept while it stays near the aim.
   if (snipe) {
-    if (snipeLock !== null && (!alive(snipeLock) || !scr[snipeLock].on)) snipeLock = null;
-    if (snipeLock === null) snipeLock = scr.map((t, i) => [t, i] as const).filter(([t, i]) => alive(i) && t.on && t.d <= SNIPE_LOCK_RANGE && t.aim < H * 0.05)
+    if (snipeLock !== null && (!alive(snipeLock) || !scr[snipeLock].on || scr[snipeLock].aim > H * 0.09)) snipeLock = null;
+    if (snipeLock === null) snipeLock = scr.map((t, i) => [t, i] as const).filter(([t, i]) => alive(i) && t.on && t.d <= AIM_MODE[snipe!.kind].range && t.aim < H * 0.05)
       .sort((a, b) => a[0].aim - b[0].aim)[0]?.[1] ?? null;
   } else snipeLock = null;
-  for (const r of rockets) if (scr[r.t].on) { // a rocket's target keeps its lock until the hit
+  for (const r of rockets) if (r.t >= 0 && scr[r.t].on) { // a rocket's target keeps its lock until the hit
     box(r.t, 'rgba(255,60,60,0.95)', true);
   }
   if (snipeLock !== null) {
     const b = box(snipeLock, 'rgba(255,60,60,0.95)', true);
-    c.fillText('RKT', scr[snipeLock].x, scr[snipeLock].y - b - 11);
+    c.fillText(snipe?.kind === 'palm' ? 'BEAM' : snipe?.kind === 'chest' ? 'CHEST' : 'RKT', scr[snipeLock].x, scr[snipeLock].y - b - 11);
+  }
+  if (scoped() && snipe) { // the aim: a ring that closes with the charge, solid when letting go will fire; the distance under it
+    const f = Math.min(1, snipe.kind === 'chest' ? chestT / CHEST_T : snipe.t / AIM_T), r = H * 0.045, on = f >= 1 ? 'rgba(255,90,90,1)' : 'rgba(120,255,160,1)', d = snipeAt.distanceTo(suit.pos);
+    c.lineWidth = 2; c.strokeStyle = 'rgba(120,255,160,0.35)'; c.beginPath(); c.arc(ax, ay, r, 0, 7); c.stroke();
+    c.strokeStyle = c.fillStyle = on; c.lineWidth = 3; c.beginPath(); c.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + f * 2 * Math.PI); c.stroke(); c.beginPath(); c.arc(ax, ay, 1.8, 0, 7); c.fill();
+    if (d < AIM_MODE[snipe.kind].range * 0.99) c.fillText(d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`, ax, ay + r + 14);
   }
   // Radar: heading-up (camera), CONTACT range, top right.
   const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
@@ -1108,7 +1151,7 @@ const training = new Training({
   device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
   floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), suit.water ? WATER_FLOOR : 0),
   lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
-  locks: () => locked.size, sniped: () => snipeLock !== null,
+  locks: () => locked.size, sniped: () => snipeLock !== null && snipe?.kind === 'rocket',
   near: () => {
     let k = -1, best = Infinity;
     const f = camera.getWorldDirection(new THREE.Vector3());
@@ -1181,34 +1224,41 @@ function frame(now: number) {
   for (const btn of padPressed()) actions[padActions[btn]]?.();
   if (inp.lt > 0 && !ltWas) fire(1);
   if (inp.rt > 0 && !rtWas) fire(-1);
+  if (inp.rk > 0 && !rkWas && !paused) pressRocket();
+  rkWas = inp.rk > 0;
   const ms = missileHeld(); if (ms && !msWas && !paused) fireNearMissile(); msWas = ms;
   ltWas = held[1] = inp.lt > 0; rtWas = held[-1] = inp.rt > 0;
-  if (snipe && !paused) { // charge runs in real time; both buttons in hover / ground = chest beam instead
-    snipe.t += real;
-    if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) snipe = null;
-    else if (!held[snipe.side] || (snipe.adj && snipe.t >= SNIPE_LONG)) {
-      if (snipeLock !== null && alive(snipeLock)) fireRocket(snipe.side, snipeLock); // nothing locked: the rocket folds back in
-      else armSeq[snipe.side === 1 ? 0 : 1] = { names: [wpnPre() + 'Forearm_Lower' + armSfx(snipe.side)], t: 0, at: camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 200) };
-      snipe = null;
+  if (!paused) {
+    if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground') && snipe?.kind !== 'rocket' && !chestFired) { // both: the chest beam
+      if ([...locked].some(alive) && snipe?.kind !== 'chest') { if (snipe) snipe = null; }
+      else if (snipe?.kind !== 'chest' && chestT === 0) snipe = { kind: 'chest', side: 0, t: 0, adj: false, rel: false };
     }
-    else {
-      const fs = source === 'pad' ? padDpad() : fireStick[snipe.side === 1 ? 'lt' : 'rt']; // pad: D-pad fine aim
-      if (Math.hypot(fs.x, fs.y) > 0.1) {
-        snipe.adj = true;
-        snipeYaw -= fs.x * SNIPE_RATE * real; snipePitch = THREE.MathUtils.clamp(snipePitch + fs.y * SNIPE_RATE * real, -0.6, 0.6);
+    if (snipe) { // runs in real time
+      const K = AIM_MODE[snipe.kind], down = snipe.kind === 'rocket' ? rkWas : snipe.kind === 'chest' ? held[1] && held[-1] : held[snipe.side];
+      snipe.t += real; if (!down) snipe.rel = true;
+      snipeAt.copy(snipeLock !== null && alive(snipeLock) ? enemies[snipeLock] : aimPoint(K.range).p);
+      if (snipe.kind === 'chest' && snipe.rel && chestT < CHEST_T) snipe = null; // let go before it was charged
+      else if (snipe.rel ? snipe.kind === 'chest' || snipe.t >= AIM_T : snipe.kind === 'rocket' && snipe.adj && snipe.t >= SNIPE_LONG) fireAimed();
+      else if (!snipe.rel) {
+        const { lt, rt, rk } = fireStick, fs = source === 'pad' ? padDpad() : snipe.kind === 'rocket' ? rk : snipe.kind === 'palm' ? (snipe.side === 1 ? lt : rt) : Math.hypot(lt.x, lt.y) > Math.hypot(rt.x, rt.y) ? lt : rt; // pad: D-pad
+        if (Math.hypot(fs.x, fs.y) > 0.1) {
+          snipe.adj = true;
+          if (snipe.kind === 'chest') dragYaw -= fs.x * K.rate * real; else snipeYaw -= fs.x * K.rate * real; // the chest points where the body faces
+          snipePitch = THREE.MathUtils.clamp(snipePitch + fs.y * K.rate * real, -0.6, 0.6);
+        }
       }
     }
   }
-  if (snipe) snipeHold = 0, snipeSide = snipe.side;
+  if (snipe) { snipeHold = 0; if (snipe.side) snipeSide = snipe.side; }
   else if (!paused) { snipeHold = Math.max(0, snipeHold - real); if (!snipeHold) snipeYaw *= Math.exp(-real * 7), snipePitch *= Math.exp(-real * 7); if (snipeS < 0.01) snipeYaw = snipePitch = 0; } // eases back to the body's view after the shot
   // Cruise sniper: the free thumb flies alone. Its stick feeds both hands (full pitch, sum-x bank, no differential
   // roll, no throttle), so one stick steers the attitude and the path, and with it the chase-cam aim.
-  if (snipe && suit.mode === 'cruise') {
+  if (snipe && scoped() && suit.mode === 'cruise') {
     const x = snipe.side === 1 ? inp.rx : inp.lx, y = snipe.side === 1 ? inp.ry : inp.ly;
     Object.assign(inp, { lx: x / 2, rx: x / 2, ly: y, ry: y });
   }
   if (!paused) killT += real;
-  const ts = (slow ? 0.25 : 1) * (snipe ? 0.25 : killSlow());
+  const ts = (slow ? 0.25 : 1) * (scoped() ? 0.25 : killSlow());
   if (!paused) updateMissiles(real * ts);
   for (const t of tileMeshes) t.m.visible = Math.hypot(t.x - camera.position.x, t.z - camera.position.z) < 2600; // past the fog
   if (!paused) {
@@ -1373,6 +1423,10 @@ function frame(now: number) {
     rig.root.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, 0.4 * aimTw)); rig.waist.rotation.y += 0.25 * aimTw;
     rig.chest.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, 0.35 * aimTw));
   }
+  // The chest beam: the trunk leans back or forward so the reactor looks at its target.
+  const ct = chestAt ?? (snipe?.kind === 'chest' ? snipeAt : null), tiltT = chestT > 0 && ct ? THREE.MathUtils.clamp(Math.asin(tmp.copy(ct).sub(suit.pos).normalize().applyQuaternion(tmpQ.copy(suit.q).invert()).y), -0.7, 0.7) : chestPose > 0 ? chestTilt : 0;
+  chestTilt += (tiltT - chestTilt) * Math.min(1, real * 8);
+  if (Math.abs(chestTilt) > 1e-3) { rig.waist.rotation.x -= 0.45 * chestTilt; rig.chest.quaternion.premultiply(tmpQ.setFromAxisAngle(tmp.set(1, 0, 0), -0.35 * chestTilt)); }
   const pointK = Math.min(1, Math.abs(aimTw) / AIM_TWIST);
   const chestQ = rig.root.quaternion.clone().multiply(rig.waist.quaternion).multiply(rig.chest.quaternion); // chest in the body frame
   const chestQi = chestQ.clone().invert();
@@ -1412,7 +1466,7 @@ function frame(now: number) {
     // Chest beam: arms pulled back and a little out, chest pushed forward, to take the kick.
     if (chestPose > 0 && hardPose <= 0 && suit.mode !== 'flip' && !suit.slam) dir.lerp(new THREE.Vector3(i === 0 ? 0.35 : -0.35, -1, -0.6).normalize(), chestPose).normalize();
     const aim = aims.filter((x) => x.side === (i === 0 ? 1 : -1)).pop()
-      ?? (snipe?.side === (i === 0 ? 1 : -1) ? { side: snipe.side, at: camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 200) } : undefined); // sniper: arm along the aim
+      ?? (snipe?.side === (i === 0 ? 1 : -1) ? { side: snipe.side as 1 | -1, at: snipeAt, rk: snipe.kind === 'rocket' } : undefined); // aim mode: arm along the aim
     if (aim && hardPose <= 0) dir = aim.at.clone().sub(shoulder(aim.side)).applyQuaternion(inv).normalize(); // arm points at the target
     else if (suit.mode === 'ground') dir.set(0, -1, -(i === 0 ? 1 : -1) * walkAmp * (0.6 + 0.9 * runS) * Math.sin(walkPh)).normalize(); // arms swing against the legs, big pumps on a run
     const foreT = aim ? dir.clone() : dir.clone().add(new THREE.Vector3(0, 0, 0.25 + 1.2 * runS)).normalize(); // aiming: straight arm; else relaxed elbow bends slightly forward; running: bent ~90 deg
@@ -1440,14 +1494,11 @@ function frame(now: number) {
     if (anims && hardPose <= 0) {
       const C = anims.clips, sd = i === 0 ? 1 : -1, sfx = armSfx(sd), pre = wpnPre(), ae = aims.filter((x) => x.side === sd).pop();
       let wc: [string, number, boolean] | null = null, ref = '', cw = 1, wAt: THREE.Vector3 | undefined;
-      if (snipe?.side === sd) {
-        const d = C[pre + 'Forearm_Aim' + sfx].dur;
-        ref = pre + 'Forearm_Hold' + sfx; wc = snipe.t < d ? [pre + 'Forearm_Aim' + sfx, snipe.t / d, true] : [ref, (snipe.t - d) / C[ref].dur, false];
-        cw = Math.min(1, snipe.t / d); wAt = aim?.at;
-      } else if (ae && ae.t < AIM_T) {
-        const d = Math.min(C[pre + 'Palm_Aim' + sfx].dur, AIM_T);
-        ref = pre + 'Palm_Hold' + sfx; wc = ae.t < d ? [pre + 'Palm_Aim' + sfx, ae.t / d, true] : [ref, (ae.t - d) / C[ref].dur, false];
-        cw = Math.min(1, ae.t / d); wAt = ae.at;
+      const q = snipe?.side === sd ? { t: snipe.t, at: snipeAt, rk: snipe.kind === 'rocket' } : ae && ae.t < AIM_T ? ae : null; // aim mode, or a shot at a lock
+      if (q) {
+        const nm = q.rk ? 'Forearm' : 'Palm', d = Math.min(C[pre + nm + '_Aim' + sfx].dur, AIM_T);
+        ref = pre + nm + '_Hold' + sfx; wc = q.t < d ? [pre + nm + '_Aim' + sfx, q.t / d, true] : [ref, (q.t - d) / C[ref].dur, false];
+        cw = Math.min(1, q.t / d); wAt = q.at;
       } else if (armSeq[i]) {
         const q = armSeq[i]!;
         let t = (q.t += real), k = 0;
@@ -1463,7 +1514,7 @@ function frame(now: number) {
         const tD = wAt.clone().sub(shoulder(sd)).applyQuaternion(inv).normalize();
         const corr = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(rd, tD), cw);
         if (wc[0].includes('Palm')) { // hand beam: the clip gives the hand; the arm itself is raised from the shoulder and reaches out to the target
-          const o = i === 0 ? 1 : -1, q = armSeq[i], kick = !ae || ae.t >= AIM_T ? Math.exp(-(q?.t ?? 0) / 0.11) : 0; // the kick folds the elbow and throws the hand up
+          const o = i === 0 ? 1 : -1, q = armSeq[i], kick = snipe?.side !== sd && (!ae || ae.t >= AIM_T) ? Math.exp(-(q?.t ?? 0) / 0.11) : 0; // the kick folds the elbow and throws the hand up
           const ua = tD.clone().add(tmp2.set(o * (0.1 + 0.3 * kick), -0.2 - 0.25 * kick, 0)).addScaledVector(tD, -0.35 * kick).normalize(), fa = tD.clone().add(tmp2.set(0, 0.03 + 0.5 * kick, 0)).normalize();
           dir.lerp(ua, cw).normalize(); foreT.lerp(fa, cw).normalize();
         } else { dir = wp.ua[i].applyQuaternion(corr); foreT.copy(wp.fa[i].applyQuaternion(corr)); }
@@ -1506,7 +1557,7 @@ function frame(now: number) {
     const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist, or a hand that aims, fires no palm plume
     a.f.set(fistNow || pointing[i] ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6)) * thrustFeel.plume);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
-    a.bayS += ((snipe?.side === (i === 0 ? 1 : -1) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
+    a.bayS += (((snipe?.kind === 'rocket' && snipe.side === (i === 0 ? 1 : -1)) || aims.some((x) => x.rk && x.side === (i === 0 ? 1 : -1)) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
     a.rack.position.x = a.sg * 0.045 * a.bayS;
     if (a.bayS < 0.05) a.fired = false; // reloaded once the bay is shut
@@ -1663,9 +1714,10 @@ function frame(now: number) {
   if (!paused) man += (manWant - man) * Math.min(1, real * 4);
   const walk = suit.mode === 'ground';
   const baseFov = cruise ? 75 + Math.min(speed, 90) * 0.2 : walk ? 60 + 14 * runS : 55 + Math.min(speed, 20) * 0.3; // running: wide angle
-  if (!paused) snipeS += ((snipe || snipeHold > 0 ? 1 : 0) - snipeS) * Math.min(1, real * (snipe ? 9 : 5)), snipeT += ((snipe ? Math.min(snipe.t / 1.5, 1) * 4 + (snipeLock !== null ? 3 : 0) : 0) - snipeT) * Math.min(1, real * 8);
+  if (!paused && snipe) snipeC += ((snipe.kind === 'chest' ? 1 : 0) - snipeC) * (snipeS < 0.02 ? 1 : Math.min(1, real * 9)), snipeFov += (AIM_MODE[snipe.kind].fov - snipeFov) * (snipeS < 0.02 ? 1 : Math.min(1, real * 9));
+  if (!paused) snipeS += ((scoped() || snipeHold > 0 ? 1 : 0) - snipeS) * Math.min(1, real * (snipe ? 9 : 5)), snipeT += ((snipe ? Math.min(snipe.t / 1.5, 1) * AIM_MODE[snipe.kind].zoom + (snipeLock !== null ? 3 : 0) : 0) - snipeT) * Math.min(1, real * 8);
   fovS += (baseFov - 30 * man - fovS) * Math.min(1, real * 3);
-  const fovView = fovS + (SNIPE_FOV - snipeT - fovS) * snipeS; // sniper: narrower, closing in slowly and a notch more on a lock; the aiming arm stays at the frame edge
+  const fovView = fovS + (snipeFov - snipeT - fovS) * snipeS; // sniper: narrower, closing in slowly and a notch more on a lock; the aiming arm stays at the frame edge
   const dolly = Math.tan(Math.PI / 6) / Math.tan((fovS * Math.PI) / 360); // keeps the suit size as FOV changes
   // Lead framing: the suit drifts off-center so there is open space toward the turn / sideways motion.
   const rightV = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw)); // from heading (cruise) / camera yaw (hover): stays valid in steep climbs
@@ -1753,11 +1805,13 @@ function frame(now: number) {
     e.y = Math.max(e.y, Math.min(0, floorN + 0.35 - camera.position.y)); // never sinks into the floor
     camera.position.add(e);
   }
-  if (snipeS > 0.01 && !fpv) { // sniper, keeping the view direction: body cam behind and above the aiming shoulder,
+  if (snipeS > 0.01 && fpv) { camera.rotateY(snipeYaw * snipeS); camera.rotateX(snipePitch * snipeS); }
+  if (snipeS > 0.01 && !fpv) { // aim mode, keeping the view direction: body cam behind and above the aiming shoulder,
     // a little outside it, so the aiming arm and the open bay on its outer side sit low at the side of the frame.
     const d = camera.getWorldDirection(new THREE.Vector3()), at = attitude();
     const side = d.clone().cross(at.up).normalize().multiplyScalar(snipeSide);
-    camera.position.lerp(suit.pos.clone().addScaledVector(d, -0.9).addScaledVector(side, -0.55).addScaledVector(at.up, 0.25), snipeS);
+    const arm = suit.pos.clone().addScaledVector(d, -0.9).addScaledVector(side, -0.55).addScaledVector(at.up, 0.25);
+    camera.position.lerp(arm.lerp(suit.pos.clone().addScaledVector(d, -1.7).addScaledVector(d.clone().cross(at.up).normalize(), 0.5).addScaledVector(at.up, 0.42), snipeC), snipeS); // chest: the upper body from behind
     camera.lookAt(camera.position.clone().add(d));
     camera.rotateY(snipeYaw * snipeS); camera.rotateX(snipePitch * snipeS); // fine aim from the FIRE button drag
   }
@@ -1856,7 +1910,7 @@ function frame(now: number) {
       ? `BANK ${Math.round(att.roll * 57.3)}° PITCH ${Math.round(att.pitch * 57.3)}°`
       : `TILT ${tilt}°`;
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' SNIPER' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' AIM' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
   }
 }
 requestAnimationFrame(frame);

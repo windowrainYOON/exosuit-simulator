@@ -8,8 +8,9 @@ export interface Input {
   lx: number; ly: number; rx: number; ry: number; // sticks, -1..1
   lt: number; rt: number; // triggers, 0..1
   to: number; // take-off button (ground), 0 / 1
+  rk: number; // rocket button, 0 / 1 (weapons only)
 }
-export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, to: 0 };
+export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, to: 0, rk: 0 };
 
 const DEG = Math.PI / 180;
 const Y = new Vector3(0, 1, 0);

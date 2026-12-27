@@ -153,8 +153,8 @@ export const MISSIONS: Mission[] = [
     text: '', res: '', tip: '순항 중에 멀리 있는 표적을 락온하고 짧게 누르세요.', say: ['① 멀리 있는 드론에 원을 1초 맞추세요.', '② FIRE를 톡 누르세요. 알아서 쫓아갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `미사일 ${cap(l.kills, 3)}/3`] },
   { id: 'chest', title: '가슴 빔', art: 'chest', start: { mode: 'hover', y: 45 }, modes: ['hover', 'ground'], shoot: 'chest', need: 1, demo: [[1.4, {}], [1.5, { lt: 1, rt: 1 }]],
     text: '', res: '', tip: '두 FIRE를 함께 1초 넘게 누르고 계세요. 한쪽만 누르면 손 빔입니다.', say: ['① 표적 무리에 원을 맞춰 락온하세요.', '② 양쪽 FIRE를 함께 누르고 1초 버티세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `가슴 빔 ${cap(l.kills, 3)}/3`] },
-  { id: 'snipe', title: '저격', art: 'snipe', start: { mode: 'hover', y: 95 }, modes: ['hover'], shoot: 'rocket', need: 1, demo: [[0.8, {}], [2, { rt: 1 }], [0.8, {}]],
-    text: '', res: '', say: [, '① FIRE를 누르고 계세요. 락온 없이 누르면 저격입니다.', '② 두 겹 상자가 떴습니다. FIRE를 떼세요.'], phase: (l) => (l.sniped ? 2 : 1), tip: '누른 채 버튼을 끌면 조준이 움직입니다. 표적에 두 겹 상자가 뜨면 손을 떼세요.', now: (l) => [l.kills, 2, `저격 ${cap(l.kills, 2)}/2`] },
+  { id: 'snipe', title: '로켓 정밀 조준', art: 'snipe', start: { mode: 'hover', y: 95 }, modes: ['hover'], shoot: 'rocket', need: 1, demo: [[0.8, {}], [2, { rk: 1 }], [0.8, {}]],
+    text: '', res: '', say: [, '① ROCKET을 누르고 계세요. 정밀 조준이 됩니다.', '② 두 겹 상자가 떴습니다. ROCKET을 떼세요.'], phase: (l) => (l.sniped ? 2 : 1), tip: '누른 채 끌면 조준이 움직입니다. 락온이 없으면 FIRE(손 빔, 가슴 빔)도 똑같이 조준합니다.', now: (l) => [l.kills, 2, `로켓 ${cap(l.kills, 2)}/2`] },
   { id: 'hunt', title: '표적 제거', art: 'hunt', start: { mode: 'hover', y: 45 }, modes: ['hover', 'cruise', 'fall', 'flip', 'ground'], lands: true, need: 1, demo: [[3, {}]],
     text: '화살표를 따라가 락온하고, 배운 공격으로 맞히세요.', res: '', tip: '가까운 적에게 FIRE는 손 빔, MISSILE은 미사일입니다. 건물 뒤는 락온되지 않습니다.', now: (l) => [l.kills, HUNT, `${cap(l.kills, HUNT)}/${HUNT}`] },
 ];
@@ -168,7 +168,7 @@ export const CHAPTERS: Chapter[] = [
   { id: 'cruise', name: '순항', about: '가속, 감속, 선회, 급정지', ids: ['cruise', 'speed', 'brake', 'turn', 'flat', 'tilt', 'stop'] },
   { id: 'acro', name: '곡예', about: '롤, 피치업, 배럴 롤, 루프', ids: ['wheel', 'rollpull', 'barrelR', 'barrelL', 'loop', 'immel', 'push', 'vclimb', 'over', 'rocket'] },
   { id: 'fall', name: '낙하와 착지', about: '자유 낙하, 옥상, 히어로 착지', ids: ['drop', 'dive', 'relight', 'gcas', 'soft', 'roof', 'hero'] },
-  { id: 'attack', name: '공격', about: '손 빔, 미사일, 가슴 빔, 저격', ids: ['beam', 'missile', 'chest', 'snipe', 'hunt'] },
+  { id: 'attack', name: '공격', about: '손 빔, 미사일, 가슴 빔, 로켓', ids: ['beam', 'missile', 'chest', 'snipe', 'hunt'] },
 ];
 
 /** Puts the suit where a mission begins: at rest or flying along `heading`, floor = height of the ground or roof there. */
@@ -224,6 +224,7 @@ export function keysFor(p: Pose): { keys: string[]; shift: boolean } {
   axis(p.ly, 'S', 'W'); axis(p.lx, 'A', 'D'); axis(p.ry, 'K', 'I'); axis(p.rx, 'J', 'L');
   if (p.lt) keys.push('Q');
   if (p.rt) keys.push('E');
+  if (p.rk) keys.push('X');
   if (p.to) keys.push('Space');
   return { keys, shift: [p.lx, p.ly, p.rx, p.ry].some((v) => Math.abs(v ?? 0) > 0.7) };
 }
@@ -240,7 +241,7 @@ export function poseAt(d: Demo, u: number, to: Input = { ...ZERO_INPUT }, snap =
   let t = u % demoLength(d), i = 0;
   while (i < d.length - 1 && t >= d[i][0]) t -= d[i++][0];
   const a = d[(i + d.length - 1) % d.length][1], b = d[i][1], k = Math.min(1, t / (snap ? 0.06 : EASE)), e = k * k * (3 - 2 * k);
-  for (const n of Object.keys(to) as (keyof Input)[]) to[n] = n === 'to' || n === 'lt' || n === 'rt' ? b[n] ?? 0 : (a[n] ?? 0) + ((b[n] ?? 0) - (a[n] ?? 0)) * e;
+  for (const n of Object.keys(to) as (keyof Input)[]) to[n] = n === 'to' || n === 'lt' || n === 'rt' || n === 'rk' ? b[n] ?? 0 : (a[n] ?? 0) + ((b[n] ?? 0) - (a[n] ?? 0)) * e;
   return to;
 }
 /** Which part of the demo the player should be doing: the mission's own rule, else its longest part with any input. */
@@ -261,9 +262,9 @@ export function handOk(p: Pose, need: number, inp: Input, side: 'l' | 'r'): bool
 export function sentence(m: Mission, i: number, dev: 'touch' | 'key' | 'pad'): string {
   const t = m.say?.[i] ?? m.text;
   if (dev === 'touch') return t;
-  if (dev === 'pad') return t.replace('TAKE OFF를', 'A(✕) 버튼을').replace(/(양쪽|두) FIRE를/, 'LT와 RT를').replace('FIRE를', 'LT 또는 RT를');
+  if (dev === 'pad') return t.replace('ROCKET을', 'LB(L1)를').replace('TAKE OFF를', 'A(✕) 버튼을').replace(/(양쪽|두) FIRE를/, 'LT와 RT를').replace('FIRE를', 'LT 또는 RT를');
   if (m.key?.[i]) return m.key[i]!;
   const p = m.demo[i]?.[1] ?? {}, { keys, shift } = keysFor(p);
-  if (!keys.length || p.to || p.lt || p.rt || m.shoot || m.id === 'hunt') return t.replace('TAKE OFF를', 'Space를').replace(/(양쪽|두) FIRE를/, 'Q와 E를').replace('FIRE를', 'Q 또는 E를');
+  if (!keys.length || p.to || p.lt || p.rt || p.rk || m.shoot || m.id === 'hunt') return t.replace('ROCKET을', 'X를').replace('TAKE OFF를', 'Space를').replace(/(양쪽|두) FIRE를/, 'Q와 E를').replace('FIRE를', 'Q 또는 E를');
   return `${shift ? 'Shift + ' : ''}${keys.join(' + ')}${keys[keys.length - 1] === 'L' ? '을' : '를'} 누르고 계세요.${m.res ? ` ${m.res}` : ''}`;
 }

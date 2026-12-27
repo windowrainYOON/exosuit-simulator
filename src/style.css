@@ -34,6 +34,7 @@ body.nohud #show { display: block; }
 .trig { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 64px); width: 64px; z-index: 2; }
 .trig.lt { left: calc(10vw + 84px); }
 .trig.rt { right: calc(10vw + 84px); }
+.trig.rk { left: calc(10vw + 76px); top: calc(max(8px, env(safe-area-inset-top)) + 116px); width: 80px; font-size: 13px; } /* under the left FIRE */
 .msl { position: fixed; right: calc(10vw + 76px); top: calc(max(8px, env(safe-area-inset-top)) + 116px); width: 80px; font-size: 13px; z-index: 2; opacity: 0.6; border-style: dashed; } /* under the right FIRE */
 .msl.ready { opacity: 1; border: 2px solid #ff6b6b; background: rgba(160, 24, 24, 0.75); color: #fff; } /* a target within beam range is locked: hand beam (FIRE) or missile (this) */
 .msl.ready.on { background: #ff6b6b; }
@@ -50,7 +51,8 @@ body.nohud #show { display: block; }
 .lil-gui.root { z-index: 4; max-height: 80vh; }
 #hudc { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
 body.nohud #hudc { display: none; }
-.trig { color: #ff6b6b; border-color: rgba(255, 107, 107, 0.6); } /* LT / RT fire the left / right hand */
+.trig, .msl { background: rgba(10, 16, 24, 0.38); }
+.trig { color: #ff8585; border-color: rgba(255, 107, 107, 0.7); } /* LT / RT fire the left / right hand */
 /* Flight training card (onboarding.ts): under the tool bar; on phones in its place, a strip above FIRE and the radar. */
 #ob { --c: #7fff9f; position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 52px); left: 50%; transform: translateX(-50%); width: min(660px, calc(100vw - 24px)); display: flex; gap: 12px; align-items: center; padding: 10px 10px 12px; background: rgba(4, 16, 12, 0.72); border: 1px solid rgba(127, 255, 159, 0.55); border-radius: 12px; color: #fff; z-index: 3; pointer-events: none; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
 #ob[hidden], #obm[hidden] { display: none; }
