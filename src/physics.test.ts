@@ -679,6 +679,19 @@ describe('free fall (thrust cut)', () => {
     expect(s.mode).toBe('cruise');
     expect(s.vel.length()).toBeLessThan(v0 - 2);
   });
+  it('hover keeps its altitude: thumbs resting inward, leaning, and the recoil of shots do not lower it', () => {
+    for (const [lx, rx, y] of [[0.2, -0.2, 0], [0.27, -0.27, 0], [0.25, -0.6, 0], [0.2, -0.2, 0.8], [0, 0, 1], [1, 1, 0], [0.1, -0.05, -0.5]]) {
+      const s = new Suit(); s.pos.y = 150; run(s, { lx, rx, ly: y, ry: y }, 10); expect(Math.abs(s.pos.y - 150)).toBeLessThan(0.5);
+    }
+    const s = new Suit(); s.pos.y = 150; run(s, {}, 0.5);
+    for (let k = 0; k < 10; k++) { s.vel.y -= 5; run(s, {}, 1.2); } // ten shots upward
+    run(s, {}, 3); expect(Math.abs(s.pos.y - 150)).toBeLessThan(0.3);
+  });
+  it('a descent goes as fast as the arms are pulled in, and stops at a new altitude it keeps', () => {
+    const v = [0.4, 0.7, 1].map((x) => { const s = new Suit(); s.pos.y = 400; for (let t = 0; t < 6; t += DT) { const k = Math.min(1, t / 0.4) * x; s.step({ ...ZERO_INPUT, lx: k, rx: -k }); } expect(s.mode).toBe('hover'); return -s.vel.y; });
+    expect(v[0]).toBeGreaterThan(2); expect(v[0]).toBeLessThan(7); expect(v[1]).toBeGreaterThan(v[0] + 3); expect(v[2]).toBeGreaterThan(v[1] + 3);
+    const s = new Suit(); s.pos.y = 150; run(s, { lx: 0.5, rx: -0.5 }, 3); run(s, {}, 2); const y = s.pos.y; expect(y).toBeLessThan(145); run(s, {}, 10); expect(Math.abs(s.pos.y - y)).toBeLessThan(0.2);
+  });
   it('only a snap to the stop cuts the thrust, as quick as the emergency stop; a slower pull descends or brakes', () => {
     const pull = (s: Suit, time: number) => { for (let t = 0; t < 2; t += DT) { const v = Math.min(1, t / time); s.step({ ...ZERO_INPUT, lx: v, rx: -v }); if (s.mode === 'fall') return true; } return false; };
     const hover = () => { const s = new Suit(); s.pos.y = 150; run(s, {}, 0.5); return s; };

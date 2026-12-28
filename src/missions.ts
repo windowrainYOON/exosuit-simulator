@@ -138,7 +138,7 @@ export const MISSIONS: Mission[] = [
   { id: 'gcas', title: '자동 충돌 회피', art: 'gcas', start: { mode: 'cruise', y: 75, v: 40 }, modes: ['cruise'], need: 0.2, demo: [[0.5, {}], [2.6, both(0.4)]],
     text: '양손을 살짝 위로 밀어 땅으로 내려가세요. 슈트가 구합니다.', res: '땅 앞에서 슈트가 끌어올립니다.', tip: '너무 가파르면 못 구합니다. 살짝만 미세요.',
     now: (l) => yes(l.gcas, 1 - (l.suit.pos.y - l.floor) / 80, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
-  { id: 'soft', title: '사뿐히 착지', art: 'soft', start: { mode: 'hover', y: 5 }, modes: ['hover', 'ground'], need: 0.2, demo: [[0.5, {}], [0.65, out(-0.4)]],
+  { id: 'soft', title: '사뿐히 착지', art: 'soft', start: { mode: 'hover', y: 5 }, modes: ['hover', 'ground'], need: 0.2, demo: [[0.5, {}], [0.65, out(-0.55)]],
     text: '안쪽으로 살짝 모았다 떼기를 반복하세요.', res: '', key: [, 'D + J를 톡톡 눌렀다 떼기를 반복하세요.'], tip: '땅에 닿을 때 천천히 내려와야 합니다. 짧게 끊어서 모으세요.',
     now: (l) => { const h = Math.max(0, l.suit.pos.y - cfg.comHeight - l.floor); return yes(l.suit.mode === 'ground' && !l.hard, 1 - h / 5, `남은 높이 ${h.toFixed(1)} m`); } },
   { id: 'roof', title: '옥상 착지', art: 'roof', start: { mode: 'hover', y: 14, spot: 'roof' }, modes: ['hover', 'ground'], lands: true, need: 0.25, demo: [[0.5, {}], [2, out(-0.5)]],

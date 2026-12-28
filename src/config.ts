@@ -22,6 +22,8 @@ export const cfg = {
   // Hover
   handAccel: 2, // m/s^2 per hand at full stick (reaction force)
   climbKick: 9, // m/s climb speed command the moment a climb starts, times the stick throw (push off the ground)
+  downStick: 0.3, // hover: both arms pulled in at least this far start a descent (thumbs resting a little inward do not)
+  downKeep: 0.12, // ...and it ends when they come back under this
   vsRamp: 7, // m/s^2: held trigger keeps raising the climb/descent speed
   vsMax: 20, // m/s climb/descent cap
   vsGain: 3, // 1/s vertical speed loop while a trigger is held

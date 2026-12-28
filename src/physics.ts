@@ -69,6 +69,7 @@ export class Suit {
   braked = false; // true for the step an emergency stop happens
   throttle = 0; // cruise arm throttle, -1..1
   pitchLatch = false; // cruise pitch ignored until sticks return to neutral
+  holdY: number | null = null; // hover: the altitude it keeps while nothing asks for a climb or a descent
   vsCmd = 0; // hover vertical speed command, ramps while a trigger is held
   launchT = 0; // seconds the take-off charge has been held (ground: the take-off button; hover in the air: arms out)
   jumping = false; // ground: in the air after a jump
@@ -131,7 +132,7 @@ export class Suit {
     this.launchT = 0;
     this.launchLatch = false;
     this.launchHoldT = 0;
-    this.altHold = null;
+    this.altHold = this.holdY = null;
     this.vert = this.vertK = this.vertOff = this.rollOff = this.vcT = this.climbT = this.wheelBank = 0;
     this.launchAge = 9;
     this.looping = this.vcLoop = this.vcOut = this.rollArmed = this.running = this.jumping = this.fallLatch = this.groundLatch = false;
@@ -148,12 +149,12 @@ export class Suit {
     const other = Math.max(Math.abs(inp.ly + inp.ry) / 2, Math.abs(inp.lx + inp.rx) / 2, Math.abs(inp.ly - inp.ry) / 2);
     if (this.vert) {
       const lifted = !inp.lx && !inp.ly && !inp.rx && !inp.ry, back = Math.sign(thr) === -this.vert && a >= 0.3;
-      const held = Math.sign(thr) === this.vert && a >= 0.08 && !(other > 0.5 && other > 1.6 * a);
+      const held = Math.sign(thr) === this.vert && a >= (this.vert < 0 ? cfg.downKeep : 0.08) && !(other > 0.5 && other > 1.6 * a);
       this.vertOff = held ? 0 : this.vertOff + dt * (lifted ? cfg.vertGrace / 0.06 : back ? 2 : 1);
       this.vertK = Math.max(held ? a : 0, this.vertK * (1 - dt / cfg.vertGrace));
       if (this.vertOff >= cfg.vertGrace - 1e-9) this.vert = this.vertK = this.vertOff = 0;
     }
-    if (!this.vert && a >= 0.15 && a >= 1.2 * other) { this.vert = Math.sign(thr); this.vertK = a; this.vertOff = 0; }
+    if (!this.vert && a >= (thr < 0 ? cfg.downStick : 0.15) && a >= 1.2 * other) { this.vert = Math.sign(thr); this.vertK = a; this.vertOff = 0; }
     return this.vert * this.vertK;
   }
 
@@ -257,7 +258,7 @@ export class Suit {
     const force = new Vector3(0, -m * g, 0);
     let target: Quaternion;
 
-    if (this.mode !== 'hover') this.vert = this.vertK = this.vertOff = 0;
+    if (this.mode !== 'hover') this.vert = this.vertK = this.vertOff = 0, this.holdY = null;
     if (this.mode === 'hover') {
       let trig = this.vertical(inp, dt); // + = climb, - = descend
       const vert = this.vert !== 0;
@@ -314,9 +315,13 @@ export class Suit {
       } else {
         if (trig === 0 || Math.sign(trig) !== Math.sign(this.vsCmd)) this.vsCmd = 0;
         if (trig > 0) this.vsCmd = Math.max(this.vsCmd, cfg.climbKick * trig); // climb start: kick in by the throw, no slow build-up
-        this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax, cfg.vsMax);
+        this.vsCmd = clamp(this.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax * Math.min(1, Math.abs(trig)) ** 1.5, cfg.vsMax); // down: the throw sets how fast at most
       }
-      let ay = (trig === 0 ? cfg.vsStopGain : trig > 0 ? cfg.vsGain * (1 + 2 * trig) : cfg.vsGain) * (this.vsCmd - this.vel.y); // climb: harder push, more with more throw
+      // Nothing asked: stop, then keep that altitude. What pushes the suit off it (a shot's recoil, a bump) is flown back.
+      if (trig !== 0 || this.altHold !== null || this.onGround || this.slam || this.stun > 0) this.holdY = null;
+      else if (this.holdY === null || Math.abs(this.holdY - this.pos.y) > 12) this.holdY = Math.abs(this.vel.y) < 0.4 ? this.pos.y : null;
+      const back = this.holdY === null ? 0 : clamp(1.6 * (this.holdY - this.pos.y), -4, 4);
+      let ay = (trig === 0 ? cfg.vsStopGain : trig > 0 ? cfg.vsGain * (1 + 2 * trig) : cfg.vsGain) * (this.vsCmd + back - this.vel.y); // climb: harder push, more with more throw
       if (this.altHold !== null) {
         ay = Math.max(8 * (this.vsCmd - this.vel.y), -cfg.launchBrakeG * g);
         if (g + ay < 0) force.y += m * (g + ay); // feet cannot pull down: the hands push the suit down to stop the launch
