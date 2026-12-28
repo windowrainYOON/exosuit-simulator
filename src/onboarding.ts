@@ -160,7 +160,7 @@ export class Training {
   /** Glow on the real buttons the mission needs now. */
   private hints(p: Pose | null) {
     const on = (q: string, v: boolean) => document.querySelector(q)?.classList.toggle('obhint', v), chest = this.now?.shoot === 'chest';
-    on('.takeoff', !!p?.to); on('.trig.lt', !!p?.lt || (!!p?.rt && !chest)); on('.trig.rt', !!(p?.lt || p?.rt)); on('.trig.rk', !!p?.rk);
+    on('.takeoff', !!p?.to); on('.trig.lt', !!p?.lt || (!!p?.rt && !chest)); on('.trig.rt', !!(p?.lt || p?.rt)); on('.trig.rk', !!p?.rk); on('.msl', !!p?.ms);
     if (!p) for (const k of this.ghosts) { k.on = 0; k.cv.style.opacity = '0'; }
   }
   private ding() {
@@ -254,7 +254,7 @@ export class Training {
     const art = m.art, still = !D.some(([, q]) => Object.keys(q).length), any = (f: (q: Pose) => boolean) => D.some(([, q]) => f(q));
     if (art === 'hunt' || (m.shoot && m.shoot !== 'rocket' && this.part === 0)) { this.aim(c, this.u); this.arrow(c, 136, 30); }
     else {
-      if (any((q) => !!(q.lt || q.rt || q.rk)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt || q.rk)![1]);
+      if (any((q) => !!(q.lt || q.rt || q.rk || q.ms)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt || q.rk || q.ms)![1]);
       else if (dev === 'key') this.keys(c, p, inp);
       else for (const side of ['l', 'r'] as const) this.stick(c, side === 'l' ? 29 : 85, 28, 24, p[`${side}x`], p[`${side}y`], inp[`${side}x`], inp[`${side}y`], still || !any((q) => !!(q[`${side}x`] || q[`${side}y`])) ? null : handOk(want, m.need, inp, side) ?? true);
       if (p.to && any((q) => !!q.ly)) { c.fillStyle = GREEN; c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(dev === 'key' ? 'Space' : dev === 'pad' ? 'A / ✕' : 'TAKE OFF', dev === 'key' ? 85 : 85, dev === 'key' ? 51 : 31); }
@@ -317,9 +317,10 @@ export class Training {
       const f = Math.min(this.h.suit.launchT > 0 ? this.h.suit.launchT / cfg.takeoffHold : p.to ? this.charge : 0, 1); // hold ring: the player's own charge first
       c.lineWidth = 4; c.strokeStyle = 'rgba(127,255,159,.25)'; c.beginPath(); c.arc(95, 30, 12, 0, 7); c.stroke();
       if (f > 0) { c.strokeStyle = GREEN; c.beginPath(); c.arc(95, 30, 12, -Math.PI / 2, -Math.PI / 2 + Math.max(0, f) * Math.PI * 2); c.stroke(); }
-    } else if (want.rk) one(dev === 'touch' ? 'ROCKET' : dev === 'key' ? 'X' : 'LB / L1', 24, 66, p.rk > 0, inp.rk > 0, true);
+    } else if (want.ms) one(dev === 'touch' ? 'MISSILE' : dev === 'key' ? 'F' : 'LB / L1', 22, 70, p.ms > 0, inp.ms > 0, true);
+    else if (want.rk) one(dev === 'touch' ? 'ROCKET' : dev === 'key' ? 'X' : 'RB / R1', 24, 66, p.rk > 0, inp.rk > 0, true);
     else {
-      const [a, b] = dev === 'touch' ? ['FIRE', 'FIRE'] : dev === 'key' ? ['Q', 'E'] : ['LT', 'RT'];
+      const [a, b] = dev === 'touch' ? ['BEAM', 'BEAM'] : dev === 'key' ? ['Q', 'E'] : ['LT', 'RT'];
       one(a, 6, 46, p.lt > 0, inp.lt > 0, true); one(b, 60, 46, p.rt > 0, inp.rt > 0, true);
     }
   }
@@ -422,7 +423,7 @@ function drawArt(c: CanvasRenderingContext2D, a: Art, x: number, y: number, k: n
   else if (a === 'soft' || a === 'roof') { const f = a === 'roof', d = (f ? -10 : -8) + (f ? 12 : 14) * t; at2(0, d, 0, () => { c.scale(0.8, 0.8); back(c, 0, 0.4); c.strokeStyle = '#6fd0ff'; for (const q of [-1, 1]) line(c, q * 6, 6, q * 6, 11); }); if (f) { c.strokeStyle = WHITE; c.lineWidth = 2; c.strokeRect(-16, 17, 32, 13); } else floor(22); go(20, -14, 20, 8); }
   else if (a === 'hero') { const d = Math.min(1, k * 1.5); if (d < 1) at2(-2, -18 + 26 * d, 170 * deg * (1 - d), () => { c.scale(0.8, 0.8); side(c, 0, 0); }); else { c.strokeStyle = c.fillStyle = WHITE; c.lineWidth = 4; c.beginPath(); c.arc(4, 1, 3.6, 0, 7); c.fill(); line(c, 1, 6, -5, 12); c.lineWidth = 3; line(c, -5, 12, 2, 14, 0, 21); line(c, -5, 12, -10, 20, -16, 21); line(c, 1, 6, 7, 13, 8, 21); c.strokeStyle = GREEN; line(c, -22, 18, -26, 13); line(c, 18, 18, 23, 12); } floor(22, -26, 26); }
   else if (a === 'aim' || a === 'missile' || a === 'chest' || a === 'snipe') { // the box on the target, the shot, the shooter
-    const f = p.lt > 0 || p.rt > 0 || p.rk > 0, red = '#ff5050', dot = (dx: number, dy: number) => { c.fillStyle = AMBER; c.fillRect(dx - 2.5, dy - 2.5, 5, 5); };
+    const f = p.lt > 0 || p.rt > 0 || p.rk > 0 || p.ms > 0, red = '#ff5050', dot = (dx: number, dy: number) => { c.fillStyle = AMBER; c.fillRect(dx - 2.5, dy - 2.5, 5, 5); };
     c.fillStyle = c.strokeStyle = WHITE; c.beginPath(); c.arc(-13, 12, 3.4, 0, 7); c.fill(); c.lineWidth = 4; line(c, -13, 18, -13, 28);
     c.strokeStyle = red; c.lineWidth = 2; const boxed = a !== 'snipe' || at === 2 || t > 0.45; if (boxed) c.strokeRect(4, -20, 17, 17);
     dot(12.5, -11.5);

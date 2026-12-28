@@ -9,8 +9,9 @@ export interface Input {
   lt: number; rt: number; // triggers, 0..1
   to: number; // take-off button (ground), 0 / 1
   rk: number; // rocket button, 0 / 1 (weapons only)
+  ms: number; // missile button, 0 / 1 (weapons only)
 }
-export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, to: 0, rk: 0 };
+export const ZERO_INPUT: Input = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, to: 0, rk: 0, ms: 0 };
 
 const DEG = Math.PI / 180;
 const Y = new Vector3(0, 1, 0);
@@ -81,8 +82,8 @@ export class Suit {
   altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
   running = false; // ground: stick past runStick
   runT = 0; // ground: s the stick has been held past runStick
-  look = 0; // ground: where the view faces (rad about +Y, like heading); the left stick is read in it, the body turns on its own. Elsewhere = heading
-  faceLook = false; // ground, set by the attacks: the body turns to the view
+  look = 0; // ground and hover: where the view faces (rad about +Y, like heading); the sticks are read in it, the body turns on its own to where it goes. Elsewhere = heading
+  faceLook = false; // ground and hover, set by the attacks: the body turns to the view
   private lastLook = 0; private follow = false; private runGap = 0; // follow: standing, the body is turning after the view; runGap: s the stick has been off full throw on a run
   groundLatch = false; // ground: input ignored after touchdown until the sticks come back to neutral
   vClimb = false; // cruise: steep climb held, body aligned straight up, gravity compensated; latched
@@ -91,6 +92,9 @@ export class Suit {
   vcOut = false; // pushed out of the vertical climb: no re-entry until the path is below vClimbDeg
   vert = 0; // hover: +1 climb / -1 descent held (arms spread / pulled in): straight up or down, latched (see vertical())
   vertK = 0; // its throw 0..1: up at once, sagging slowly, so a thumb that slips for a moment does not stop it
+  private stopLatch = false; // emergency stop: thumbs still up from the snap are no flight backward until they have come back
+  private downLatch = false; // came out of cruise: arms still pulled in from the stop or the airbrake are no descent until they have come back once
+  private steerK = 0; // hover, flying forward: how much sideways steers, 0..1
   private vertOff = 0; // s towards letting go of it
   private inT = 0; private rollOff = 0; private vcT = 0; // s: arms last not pulled in; roll gesture lost; pull / push out of the vertical climb held
   private launchAge = 9; // s since the last launch
@@ -145,7 +149,9 @@ export class Suit {
    * say is ignored. It ends when both thumbs lift (0.06 s), or when the arms come back, are reversed, or another
    * command takes over clearly, for vertGrace. Returns the signed throw. */
   private vertical(inp: Input, dt: number): number {
-    const thr = armThrottle(inp.lx, inp.rx), a = Math.abs(thr);
+    let thr = armThrottle(inp.lx, inp.rx);
+    if (thr > -0.12) this.downLatch = false; else if (this.downLatch) thr = 0;
+    const a = Math.abs(thr);
     const other = Math.max(Math.abs(inp.ly + inp.ry) / 2, Math.abs(inp.lx + inp.rx) / 2, Math.abs(inp.ly - inp.ry) / 2);
     if (this.vert) {
       const lifted = !inp.lx && !inp.ly && !inp.rx && !inp.ry, back = Math.sign(thr) === -this.vert && a >= 0.3;
@@ -183,10 +189,12 @@ export class Suit {
     const past = (an: number, y: number) => (!an || an * y < 0 ? y : Math.sign(an) * Math.max(0, Math.abs(y) - Math.abs(an)));
     this.anchorL = ease(this.anchorL, inp.ly); this.anchorR = ease(this.anchorR, inp.ry);
     if (this.anchorL || this.anchorR) inp = { ...inp, ly: past(this.anchorL, inp.ly), ry: past(this.anchorR, inp.ry) };
+    if (this.stopLatch) { if (Math.max(inp.ly, inp.ry) < 0.12 || this.mode !== 'hover') this.stopLatch = false; else inp = { ...inp, ly: Math.min(inp.ly, 0), ry: Math.min(inp.ry, 0) }; }
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
     // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
-    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; this.look = this.lastLook = this.heading; this.follow = false; }
+    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; this.lastLook = this.look; this.follow = false; }
     if (this.mode === 'ground') { this.groundStep(inp, dt); return; }
+    const wasHover = this.mode === 'hover';
     const sx = clamp(xL + xR, -1, 1); // + = lean left
     const sy = (yL + yR) / 2; // - = lean forward. Average: both thumbs need full throw for full command.
     const handsUp = Math.min(yL, yR); // both hands must go up for the emergency stop
@@ -209,7 +217,7 @@ export class Suit {
     this.launchAge += dt;
     if (this.mode !== 'cruise') this.wheelBank = 0;
     const u = this.up();
-    const hq = new Quaternion().setFromAxisAngle(Y, this.heading);
+    const hq = new Quaternion().setFromAxisAngle(Y, wasHover ? this.look : this.heading); // hover: the frame of the view
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
     const tiltDeg = Math.acos(clamp(u.y, -1, 1)) / DEG;
     const fwdLean = u.dot(new Vector3(0, 0, 1).applyQuaternion(hq));
@@ -221,7 +229,7 @@ export class Suit {
       // Emergency stop: hands snapped up fast (not a slow full nose-down).
       this.braked = handsUp >= cfg.brakeStick && this.t - this.lowT <= cfg.brakeWindow;
       if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
-        this.mode = 'hover';
+        this.mode = 'hover'; this.stopLatch = this.braked;
         if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
       } else if (cut) { // arms pulled hard in: thrust off, free fall
         this.mode = 'fall';
@@ -259,6 +267,8 @@ export class Suit {
     let target: Quaternion;
 
     if (this.mode !== 'hover') this.vert = this.vertK = this.vertOff = 0, this.holdY = null;
+    if (!wasHover && this.mode === 'hover') this.downLatch = true;
+    if (!wasHover || this.mode !== 'hover') this.look = this.lastLook = this.heading, this.follow = false, hq.setFromAxisAngle(Y, this.heading);
     if (this.mode === 'hover') {
       let trig = this.vertical(inp, dt); // + = climb, - = descend
       const vert = this.vert !== 0;
@@ -271,10 +281,27 @@ export class Suit {
       // Counter-tilt braking when released; a lighter share of it while steering keeps drift in check.
       pitch = Math.abs(sy) < 0.05 ? brake(vH.z) : pitch + cfg.hoverAssist * brake(vH.z);
       lean = Math.abs(sx) < 0.05 ? brake(vH.x) : lean + cfg.hoverAssist * brake(vH.x);
+      // Flying forward (sticks down), sideways steers like a car: the arm pushed further out turns the suit away from it (left
+      // arm out = right, right arm out = left). View, body and path turn together, the body leans into the turn; uneven thumbs
+      // in y do nothing then. Without forward, sideways moves the suit sideways and the y difference turns the view.
+      const steer = vert ? 0 : clamp((-sy - 0.12) / 0.25, 0, 1);
+      this.steerK = steer;
+      if (steer) {
+        const w = Math.sign(sx) * Math.max(0, (Math.abs(sx) - cfg.steerDz) / (1 - cfg.steerDz)) ** 1.2 * cfg.steerRate * steer;
+        this.look += w * dt; this.vel.applyAxisAngle(Y, w * dt);
+        lean = lean * (1 - steer) + steer * (cfg.hoverAssist * brake(vH.x) + clamp((w * vH.z) / g / DEG, -30, 30));
+      }
       if (vert) pitch = lean = 0; // straight up or down: upright, heading held
-      else this.heading += cfg.yawRateMax * boost * ((yL - yR) / 2) * dt; // yL<0, yR>0 -> right turn (-)
-      // rotation.z < 0 leans the head toward +X (left).
-      target = new Quaternion().setFromEuler(new Euler(pitch * DEG, this.heading, -lean * DEG, 'YXZ'));
+      else this.look += cfg.yawRateMax * boost * ((yL - yR) / 2) * (1 - steer) * dt; // yL<0, yR>0 -> right turn (-): the view turns
+      // As on a run: the sticks move the suit in the view, the view stays, and the body turns to where it goes. Hands off
+      // it keeps facing there until the view turns; an attack makes it face the view.
+      const turn = (to: number) => { const e = wrapPi(to - this.heading); this.heading += Math.sign(e) * Math.min(Math.abs(e), cfg.hoverTurnRate * dt); return Math.abs(e) <= cfg.hoverTurnRate * dt; };
+      if (Math.abs(wrapPi(this.look - this.lastLook)) > 1e-5) this.follow = true;
+      this.lastLook = this.look;
+      if (this.faceLook || (this.follow && Math.hypot(sx, sy) < 0.15)) { if (turn(this.look)) this.follow = false; }
+      else if (!vert && Math.hypot(sx, sy) >= 0.15 && !(this.stopLatch && sy > 0)) { turn(this.look + Math.atan2(sx * (1 - steer), -sy)); this.follow = false; }
+      // The lean is the view's (rotation.z < 0 leans the head toward +X, left), whichever way the body faces.
+      target = new Quaternion().setFromEuler(new Euler(pitch * DEG, this.look, -lean * DEG, 'YXZ')).multiply(new Quaternion().setFromAxisAngle(Y, this.heading - this.look));
 
       // Hand reaction forces in the heading frame.
       const hand = (x: number, y: number) =>
@@ -411,7 +438,7 @@ export class Suit {
       // Only a stick pushed diagonally (x and y both past diagDz) shifts the weight and banks, by that stick's x.
       // A thumb pulled straight down swings sideways a little: x within diagArc of the y throw is that arc, not a diagonal.
       const diag = (x: number, y: number) => (Math.abs(x) > Math.max(cfg.diagDz, cfg.diagArc * Math.abs(y)) && Math.abs(y) > cfg.diagDz ? x : 0);
-      const bx = clamp(diag(xL, yL) + diag(xR, yR), -1, 1), bxOn = Math.abs(bx) >= 0.05;
+      const bx = clamp(diag(xL, yL) + diag(xR, yR), -1, 1) * (this.pitchLatch && !this.gcas ? 0 : 1), bxOn = Math.abs(bx) >= 0.05;
       const yawIn = bxOn ? 0 : sxOn ? sx : 0;
       if (yawIn && !this.gcas) this.vel.applyAxisAngle(Y, shape(clamp(yawIn, -1, 1)) / 82 * cfg.cruiseYawRate * heavy * dt); // shape() tops out at 82
       this.bank = bxOn ? shape(clamp(-bx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
@@ -513,6 +540,10 @@ export class Suit {
 
     if (!this.vert) this.Ffeet.copy(u).multiplyScalar(this.thrust);
     force.add(this.Ffeet);
+    if (hover && this.steerK) { // steering turns the path itself: the lean into the turn is for show, a side slip dies out
+      const L = new Vector3(Math.cos(this.look), 0, -Math.sin(this.look));
+      force.addScaledVector(L, this.steerK * (-force.dot(L) - 3 * m * this.vel.dot(L)));
+    }
     this.gLoad = force.clone().addScaledVector(Y, m * g).length() / (m * g);
     this.JL.copy(this.FL).negate();
     this.JR.copy(this.FR).negate();

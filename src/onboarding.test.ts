@@ -18,7 +18,7 @@ describe('saved progress', () => {
   });
   it('the first training: check marks carry over, a half-way player goes on, a finished one is offered the new chapters', () => {
     const half = load(JSON.stringify({ i: 6, kills: 0, time: 9, hunt: 0, done: false }), false);
-    expect(half.saved.ok).toEqual(['fwd', 'yaw', 'up', 'land', 'walk', 'takeoff']); expect(half.saved.at).toBe('cruise'); expect(half.saved.done).toBe(false);
+    expect(half.saved.ok).toEqual(['fwd', 'yaw', 'up', 'land', 'walk', 'takeoff']); expect(half.saved.at).toBe('steer'); expect(half.saved.done).toBe(false);
     const full = load(JSON.stringify({ i: 11, kills: HUNT, time: 9, hunt: 5, done: true }), true);
     expect(full.saved.ok).toContain('hunt'); expect(full.saved.ok).toContain('beam'); expect(full.old).toBe(true);
   });
@@ -32,7 +32,7 @@ describe('sentences', () => {
   it('every part to do has a short one for every device; no touch words on a keyboard or pad', () => {
     for (const m of MISSIONS) m.demo.forEach(([, p], i) => {
       if (!Object.keys(p).length && !(m.say?.[i]) && m.id !== 'hero' && m.id !== 'hunt') return;
-      for (const d of ['touch', 'key', 'pad'] as const) { const t = sentence(m, i, d); expect(t.length, `${m.id} ${i} ${d}`).toBeGreaterThan(4); expect(t.length, `${m.id} ${i} ${d}: ${t}`).toBeLessThanOrEqual(44); if (d !== 'touch') expect(t, m.id).not.toMatch(/TAKE OFF|FIRE/); if (d === 'key') expect(t, m.id).not.toMatch(/손(을|만|은)|엄지|스틱/); }
+      for (const d of ['touch', 'key', 'pad'] as const) { const t = sentence(m, i, d); expect(t.length, `${m.id} ${i} ${d}`).toBeGreaterThan(4); expect(t.length, `${m.id} ${i} ${d}: ${t}`).toBeLessThanOrEqual(44); if (d !== 'touch') expect(t, m.id).not.toMatch(/TAKE OFF|BEAM|ROCKET|MISSILE/); if (d === 'key') expect(t, m.id).not.toMatch(/손(을|만|은)|엄지|스틱/); }
     });
   });
 });

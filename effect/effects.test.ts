@@ -63,9 +63,9 @@ describe('effect pack', () => {
   });
   it('vapour cone: grows only while asked, hides after, one ring', () => {
     const fx = new Effects(new THREE.Scene()), d = new THREE.Vector3(0, 0, 1);
-    fx.cone.ring(at, d); fx.cone.set(at, d, true); for (let i = 0; i < 30; i++) fx.update(DT, cam);
+    fx.cone.ring(at, d); fx.cone.set(at, d, new THREE.Vector3(0, 1, 0), true); for (let i = 0; i < 30; i++) fx.update(DT, cam);
     expect(fx.cone.mesh.visible).toBe(true); expect(fx.cone.strength).toBeGreaterThan(0.9); expect(fx.particles.alive).toBe(1);
-    fx.cone.set(at, d, false); for (let i = 0; i < 90; i++) fx.update(DT, cam);
+    fx.cone.set(at, d, new THREE.Vector3(0, 1, 0), false); for (let i = 0; i < 90; i++) fx.update(DT, cam);
     expect(fx.cone.mesh.visible).toBe(false); fx.dispose();
   });
   it('missile smoke: a slot starts anew without a line from its last place, and is gone after its life', () => {

@@ -679,6 +679,37 @@ describe('free fall (thrust cut)', () => {
     expect(s.mode).toBe('cruise');
     expect(s.vel.length()).toBeLessThan(v0 - 2);
   });
+  it('hover: the view stays, the body turns to where it goes and flies there facing forward', () => {
+    for (const [lx, ly] of [[0, -0.6], [0, 1], [1, 0], [-1, 0], [0.7, 0.7], [-0.7, 0.5]]) {
+      const s = new Suit(); s.pos.y = 150; s.look = s.heading = 0.6; run(s, {}, 0.3); run(s, { lx, rx: lx, ly, ry: ly }, 1.2);
+      expect(s.look).toBeCloseTo(0.6, 6);
+      const go = Math.atan2(s.vel.x, s.vel.z), nose = new Vector3(0, 0, 1).applyQuaternion(s.q); expect(Math.hypot(s.vel.x, s.vel.z)).toBeGreaterThan(3);
+      expect(Math.abs(Math.atan2(Math.sin(go - s.heading), Math.cos(go - s.heading)))).toBeLessThan(0.2);
+      expect(Math.abs(Math.atan2(Math.sin(go - Math.atan2(nose.x, nose.z)), Math.cos(go - Math.atan2(nose.x, nose.z))))).toBeLessThan(0.35);
+    }
+    const s = new Suit(); s.pos.y = 150; run(s, { lx: 1, rx: 1 }, 1.5); const h = s.heading; run(s, {}, 2); expect(s.heading).toBeCloseTo(h, 5); // hands off: stays
+    run(s, { ly: -0.6, ry: 0.6 }, 0.5); run(s, {}, 1); expect(s.look).not.toBeCloseTo(0, 1); expect(s.heading).toBeCloseTo(s.look, 3); // the view turned: the body goes with it
+    s.faceLook = true; run(s, { lx: 1, rx: 1 }, 1.5); expect(s.heading).toBeCloseTo(s.look, 3); // aiming: faces the view, moves sideways
+  });
+  it('hover, flying forward: the arm further out turns the suit away from it, view, body and path together; uneven y does nothing', () => {
+    const go = (lx: number, rx: number, ly = -0.6, ry = -0.6) => { const s = new Suit(); s.pos.y = 150; run(s, { ly: -0.6, ry: -0.6 }, 2); run(s, { lx, rx, ly, ry }, 1.5); return s; };
+    const path = (s: Suit) => Math.atan2(s.vel.x, s.vel.z), near = (a: number, b: number) => expect(Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))).toBeLessThan(0.15);
+    for (const [lx, rx, dir] of [[-0.8, 0.3, -1], [-0.6, 0, -1], [-0.3, 0.8, 1], [0, 0.6, 1]]) {
+      const s = go(lx, rx); expect(s.mode).toBe('hover'); expect(Math.sign(s.look)).toBe(dir); expect(Math.abs(s.look)).toBeGreaterThan(0.4); near(path(s), s.look); near(s.heading, s.look);
+      expect(Math.hypot(s.vel.x, s.vel.z)).toBeGreaterThan(5); expect(Math.abs(s.pos.y - 150)).toBeLessThan(0.5);
+    }
+    for (const [lx, rx, ly, ry] of [[-0.5, 0.5, -0.6, -0.6], [0, 0, -0.9, -0.4], [-0.05, 0.12, -0.6, -0.6]]) expect(Math.abs(go(lx, rx, ly, ry).look)).toBeLessThan(0.02);
+    expect(Math.abs(go(-0.8, 0.2).look)).toBeGreaterThan(1.8 * Math.abs(go(-0.4, 0.1).look)); // further = tighter
+  });
+  it('emergency stop with the thumbs swinging inward, or slowed to a stop by the airbrake: no descent until the arms have come back', () => {
+    const s = new Suit(); s.pos.y = 300; s.mode = 'cruise'; s.vel.set(0, 0, 40); s.q.setFromEuler(new Euler(Math.PI / 2, 0, 0)); run(s, {}, 0.5); const y = s.pos.y;
+    run(s, { ly: 1, ry: 1, lx: 0.5, rx: -0.5 }, 0.4); expect(s.mode).toBe('hover'); run(s, { ly: 0.2, ry: 0.2, lx: 0.45, rx: -0.45 }, 2); run(s, { lx: 0.4, rx: -0.4 }, 2); expect(Math.abs(s.pos.y - y)).toBeLessThan(0.5);
+    run(s, {}, 0.2); run(s, { lx: 0.5, rx: -0.5 }, 2); expect(s.pos.y).toBeLessThan(y - 3);
+    const h = new Suit(); h.pos.y = 300; h.mode = 'cruise'; h.vel.set(0, 0, 40); h.q.setFromEuler(new Euler(Math.PI / 2, 0, 0)); run(h, {}, 0.5); run(h, { ly: 1, ry: 1 }, 5); // thumbs left up: stops, faces on
+    expect(h.mode).toBe('hover'); expect(Math.hypot(h.vel.x, h.vel.z)).toBeLessThan(1); expect(Math.abs(h.heading)).toBeLessThan(0.1); expect(Math.abs(h.pos.y - y)).toBeLessThan(0.5);
+    run(h, {}, 0.2); run(h, { ly: 0.8, ry: 0.8 }, 1.5); expect(h.vel.z).toBeLessThan(-3);
+    // a new pull is a descent
+  });
   it('hover keeps its altitude: thumbs resting inward, leaning, and the recoil of shots do not lower it', () => {
     for (const [lx, rx, y] of [[0.2, -0.2, 0], [0.27, -0.27, 0], [0.25, -0.6, 0], [0.2, -0.2, 0.8], [0, 0, 1], [1, 1, 0], [0.1, -0.05, -0.5]]) {
       const s = new Suit(); s.pos.y = 150; run(s, { lx, rx, ly: y, ry: y }, 10); expect(Math.abs(s.pos.y - 150)).toBeLessThan(0.5);
@@ -816,7 +847,7 @@ describe('robustness', () => {
     let seed = 1;
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
     for (let i = 0; i < 120 / DT; i++) {
-      if (i % 30 === 0) var inp: Input = { lx: r(), ly: r(), rx: r(), ry: r(), lt: Math.abs(r()), rt: Math.abs(r()), to: r() > 0.5 ? 1 : 0 , rk: 0};
+      if (i % 30 === 0) var inp: Input = { lx: r(), ly: r(), rx: r(), ry: r(), lt: Math.abs(r()), rt: Math.abs(r()), to: r() > 0.5 ? 1 : 0 , rk: 0, ms: 0};
       s.step(inp!);
       expect(Number.isFinite(s.pos.y) && Number.isFinite(s.q.w)).toBe(true);
     }

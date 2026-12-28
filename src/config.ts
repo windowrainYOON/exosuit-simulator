@@ -101,6 +101,9 @@ export const cfg = {
   runStick: 0.98, // ground: stick throw that switches walk to run (held runHold; near full throw)
   runHold: 0.3, // s past runStick before a walk becomes a run
   runGrace: 0.25, // s a run outlives the stick leaving full throw (flicking to another direction)
+  steerRate: 1.5, // rad/s hover, flying forward: turn at full sideways difference of the arms
+  steerDz: 0.1, // ...and the difference that still means straight on
+  hoverTurnRate: 6, // rad/s the body turns in hover toward where it goes
   turnRate: 9, // rad/s the body turns on the ground toward where it goes
   walkStick: 0.9, // ground: up to this throw is always a walk (walkSpeed here); a run drops back to a walk under it
   lookRate: 2.5, // rad/s ground turn with the right stick

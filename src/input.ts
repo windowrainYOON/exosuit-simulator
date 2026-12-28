@@ -23,13 +23,13 @@ function readPad(): Input | null {
   const a = p.axes, b = p.buttons;
   // Axes y are down-positive, so negate. Buttons 6/7 = L2/R2 (LT/RT).
   if (p.mapping === 'standard' || !isPS(p) || a.length < 6)
-    return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0, to: b[0]?.pressed ? 1 : 0, rk: b[4]?.pressed ? 1 : 0 }; // A / Cross = take-off
+    return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0, to: b[0]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // A / Cross = take-off
   const trig = (k: 0 | 1) => {
     const v = a[3 + k] ?? 0;
     if (v !== 0) trigSeen[k] = true;
     return Math.max(b[6 + k]?.value ?? 0, trigSeen[k] ? (v + 1) / 2 : 0);
   };
-  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)), to: b[1]?.pressed ? 1 : 0, rk: b[4]?.pressed ? 1 : 0 }; // raw PS HID: Cross = 1
+  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)), to: b[1]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // raw PS HID: Cross = 1
 }
 
 // Pad buttons for the test tools, in standard numbering (raw PS HID: create 8, options 9, triangle 3, PS 12, pad 13).
@@ -71,18 +71,15 @@ function readKeys(): Input {
   return {
     lx: s * (k('KeyD') - k('KeyA')), ly: s * (k('KeyW') - k('KeyS')),
     rx: s * (k('KeyL') - k('KeyJ')), ry: s * (k('KeyI') - k('KeyK')),
-    lt: k('KeyQ'), rt: k('KeyE'), to: k('Space'), rk: k('KeyX'),
+    lt: k('KeyQ'), rt: k('KeyE'), to: k('Space'), rk: k('KeyX'), ms: k('KeyF'),
   };
 }
 
 const touch: Input = { ...ZERO_INPUT };
 const triggerHeld = { lt: false, rt: false, rk: false };
 const stick = () => ({ x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } });
-/** Drag on a held FIRE or ROCKET button, x right / y up, -1..1 (fine aim). */
+/** Drag on a held BEAM or ROCKET button, x right / y up, -1..1 (fine aim). */
 export const fireStick = { lt: stick(), rt: stick(), rk: stick() };
-let missileTouch = false;
-/** The missile button (touch, F, RB / R1) is held. */
-export const missileHeld = () => missileTouch || keys.has('KeyF') || !!gamepad()?.buttons[5]?.pressed;
 const recenters: (() => void)[] = [];
 
 /** Held touch sticks: the finger's current spot becomes the new center (vertical-climb entry). */
@@ -155,13 +152,13 @@ export function setupTouch(root: HTMLElement) {
     const on = (v: boolean) => () => { triggerHeld[t] = v; b.classList.toggle('on', v); if (!v) fireStick[t].set(0, 0); };
     let x0 = 0, y0 = 0;
     b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); x0 = e.clientX; y0 = e.clientY; on(true)(); });
-    // Held FIRE button doubles as a small joystick (sniper fine aim): drag from the press point, 60 px = full.
+    // Held BEAM or ROCKET button doubles as a small joystick (sniper fine aim): drag from the press point, 60 px = full.
     b.addEventListener('pointermove', (e) => { if (triggerHeld[t]) fireStick[t].set(Math.max(-1, Math.min(1, (e.clientX - x0) / 60)), Math.max(-1, Math.min(1, (y0 - e.clientY) / 60))); });
     b.addEventListener('pointerup', on(false));
     b.addEventListener('pointercancel', on(false));
   }
   const ms = root.querySelector<HTMLElement>('.msl')!;
-  const setMs = (v: boolean) => () => { missileTouch = v; ms.classList.toggle('on', v); };
+  const setMs = (v: boolean) => () => { touch.ms = v ? 1 : 0; ms.classList.toggle('on', v); };
   ms.addEventListener('pointerdown', (e) => { ms.setPointerCapture(e.pointerId); setMs(true)(); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) ms.addEventListener(t, setMs(false));
   const to = root.querySelector<HTMLElement>('.takeoff')!; // take-off button (shown on the ground only)

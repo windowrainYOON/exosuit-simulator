@@ -34,9 +34,9 @@ body.nohud #show { display: block; }
 .trig { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 64px); width: 64px; z-index: 2; }
 .trig.lt { left: calc(10vw + 84px); }
 .trig.rt { right: calc(10vw + 84px); }
-.trig.rk { left: calc(10vw + 76px); top: calc(max(8px, env(safe-area-inset-top)) + 116px); width: 80px; font-size: 13px; } /* under the left FIRE */
-.msl { position: fixed; right: calc(10vw + 76px); top: calc(max(8px, env(safe-area-inset-top)) + 116px); width: 80px; font-size: 13px; z-index: 2; opacity: 0.6; border-style: dashed; } /* under the right FIRE */
-.msl.ready { opacity: 1; border: 2px solid #ff6b6b; background: rgba(160, 24, 24, 0.75); color: #fff; } /* a target within beam range is locked: hand beam (FIRE) or missile (this) */
+.trig.rk { right: calc(10vw + 76px); top: calc(max(8px, env(safe-area-inset-top)) + 116px); width: 80px; font-size: 13px; } /* under the right BEAM */ 
+.msl { position: fixed; left: calc(10vw + 76px); top: calc(max(8px, env(safe-area-inset-top)) + 116px); width: 80px; font-size: 13px; z-index: 2; opacity: 0.6; border-style: dashed; } /* under the left BEAM */
+.msl.ready { opacity: 1; border: 2px solid #ff6b6b; background: rgba(160, 24, 24, 0.75); color: #fff; } /* a target is locked */
 .msl.ready.on { background: #ff6b6b; }
 /* On the ground: no right stick. TAKE OFF stands in its place, and a drag anywhere else on that side turns the view. */
 .takeoff { position: fixed; right: calc(max(40px, env(safe-area-inset-right)) + 8px); bottom: calc(max(40px, env(safe-area-inset-bottom)) + 8px); width: 104px; height: 104px; border-radius: 50%; font-size: 14px; z-index: 2; }
@@ -53,7 +53,7 @@ body.nohud #show { display: block; }
 body.nohud #hudc { display: none; }
 .trig, .msl { background: rgba(10, 16, 24, 0.38); }
 .trig { color: #ff8585; border-color: rgba(255, 107, 107, 0.7); } /* LT / RT fire the left / right hand */
-/* Flight training card (onboarding.ts): under the tool bar; on phones in its place, a strip above FIRE and the radar. */
+/* Flight training card (onboarding.ts): under the tool bar; on phones in its place, a strip above BEAM and the radar. */
 #ob { --c: #7fff9f; position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 52px); left: 50%; transform: translateX(-50%); width: min(660px, calc(100vw - 24px)); display: flex; gap: 12px; align-items: center; padding: 10px 10px 12px; background: rgba(4, 16, 12, 0.72); border: 1px solid rgba(127, 255, 159, 0.55); border-radius: 12px; color: #fff; z-index: 3; pointer-events: none; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
 #ob[hidden], #obm[hidden] { display: none; }
 #ob canvas { width: 238px; height: 84px; flex: none; }
