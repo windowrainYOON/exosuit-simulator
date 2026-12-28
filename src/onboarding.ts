@@ -3,11 +3,11 @@
 // places the suit and the practice targets.
 import { cfg } from './config';
 import { type Input, type Suit, ZERO_INPUT } from './physics';
-import { type Art, CHAPTERS, type Chapter, demoLength, handOk, HUNT, keysFor, type Kind, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, sentence, Track } from './missions';
+import { type Art, CHAPTERS, type Chapter, demoLength, handOk, HUNT, keysFor, type Kind, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, sentence, Track, PAD_NAMES, type Pad, tipFor } from './missions';
 
 export type Device = 'touch' | 'key' | 'pad';
 export type Hooks = {
-  suit: Suit; input: () => Input; device: () => Device; floor: () => number; lock: () => number; locks: () => number; sniped: () => boolean;
+  suit: Suit; input: () => Input; device: () => Device; pad: () => Pad; floor: () => number; lock: () => number; locks: () => number; sniped: () => boolean;
   near: () => { d: number; right: number; up: number } | null; // closest target: metres, angle right of the view (rad), metres above
   fits: (m: Mission) => boolean; stage: (m: Mission) => void; // is the suit already where the mission can begin / put it there
   drill: (k: Kind | 'hunt' | null) => void; // practice targets for one attack, easier free targets, or the normal ones again
@@ -64,7 +64,7 @@ export class Training {
       + '<button type="button" class="r" aria-label="이 미션 다시 하기">다시</button><button type="button" class="s" aria-label="다음 미션으로">다음</button><button type="button" class="l" aria-label="미션 목록과 훈련 끝내기">목록</button>';
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
     this.n = q('.n'); this.t = q('.t'); this.v = q('.v'); this.bar = q('.p'); this.cv = q<HTMLCanvasElement>('canvas');
-    q('.r').addEventListener('click', () => { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); });
+    q('.r').addEventListener('click', () => this.redo());
     q('.s').addEventListener('click', () => this.next());
     q('.l').addEventListener('click', () => this.show(true));
     // Phones: the card takes the place of the tool bar; this button swaps them.
@@ -119,9 +119,10 @@ export class Training {
     this.el.hidden = this.menu.hidden = false; document.body.classList.add('training'); this.el.classList.remove('ok', 'warn', 'sum');
     this.saved.at = id; this.saved.ch = this.ch.id; this.saved.done = false; this.save();
   }
+  redo() { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); }
   private blink() { this.veil.classList.remove('on'); void this.veil.offsetWidth; this.veil.classList.add('on'); }
   /** The next mission of the chapter (without a check mark, unless the chapter is flown again), or its summary. */
-  private next() {
+  next() {
     if (this.state === 'sum') { const c = this.nextChapter(); if (c) this.start(c, c.ids.find((k) => !this.saved.ok.includes(k)), true); else this.end(); return; }
     const i = this.ch.ids.indexOf(this.now?.id ?? ''), n = this.ch.ids.find((k, j) => j > i && (this.again || !this.saved.ok.includes(k)));
     if (n) this.go(n); else this.summary();
@@ -223,13 +224,13 @@ export class Training {
     if (f > this.best + 0.01) { this.best = f; this.idle = 0; this.strong = false; } else this.idle += dt;
     if (this.idle > (m.shoot || hunt ? 14 : 8)) this.strong = true;
     this.wrong = Math.max(0, this.wrong - dt);
-    const part = phaseOf(m, l, inp), dev = this.h.device(), key = `${m.id}${part}${this.strong}${dev}${this.wrong > 0}`;
+    const part = phaseOf(m, l, inp), dev = this.h.device(), key = `${m.id}${part}${this.strong}${dev}${dev === 'pad' ? this.h.pad() : ''}${this.wrong > 0}`;
     if (key !== this.seen) {
       if (part !== this.part) this.idle = 0;
       this.seen = key; this.part = part; this.hints(m.demo[part][1]);
       this.put(this.n, `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length} · ${m.title}`);
       // A stuck keyboard player keeps the keys in view: the tips talk about thumbs.
-      this.put(this.t, this.wrong > 0 ? `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || hunt) ? m.tip : sentence(m, part, dev));
+      this.put(this.t, this.wrong > 0 ? `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || hunt) ? tipFor(m, dev, this.h.pad()) : sentence(m, part, dev, this.h.pad()));
       this.el.classList.toggle('warn', this.strong || this.wrong > 0);
     }
     this.put(this.v, label); this.fill(f);
@@ -257,7 +258,7 @@ export class Training {
       if (any((q) => !!(q.lt || q.rt || q.rk || q.ms)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt || q.rk || q.ms)![1]);
       else if (dev === 'key') this.keys(c, p, inp);
       else for (const side of ['l', 'r'] as const) this.stick(c, side === 'l' ? 29 : 85, 28, 24, p[`${side}x`], p[`${side}y`], inp[`${side}x`], inp[`${side}y`], still || !any((q) => !!(q[`${side}x`] || q[`${side}y`])) ? null : handOk(want, m.need, inp, side) ?? true);
-      if (p.to && any((q) => !!q.ly)) { c.fillStyle = GREEN; c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(dev === 'key' ? 'Space' : dev === 'pad' ? 'A / ✕' : 'TAKE OFF', dev === 'key' ? 85 : 85, dev === 'key' ? 51 : 31); }
+      if (p.to && any((q) => !!q.ly)) { c.fillStyle = GREEN; c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(dev === 'key' ? 'Space' : dev === 'pad' ? this.h.pad() === 'ps' ? '✕' : 'A' : 'TAKE OFF', dev === 'key' ? 85 : 85, dev === 'key' ? 51 : 31); }
       drawArt(c, art, 141, 29, this.h.calm ? 0.6 : (this.u % 1.2) / 1.2, p, this.h.calm ? 0.7 : u / L, at);
     }
     // Timing of the parts: one bar per part, as long as it takes; the cursor runs with the film, the part to do now is bright.
@@ -313,14 +314,14 @@ export class Training {
       c.fillStyle = '#fff'; c.font = '700 11px ui-monospace, Menlo, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, x + w / 2, (on ? 19 : 17) + 14);
     };
     if (want.to) {
-      one(dev === 'touch' ? 'TAKE OFF' : dev === 'key' ? 'Space' : 'A / ✕', 6, 66, p.to > 0, inp.to > 0);
+      one(dev === 'touch' ? 'TAKE OFF' : dev === 'key' ? 'Space' : this.h.pad() === 'ps' ? '✕' : 'A', 6, 66, p.to > 0, inp.to > 0);
       const f = Math.min(this.h.suit.launchT > 0 ? this.h.suit.launchT / cfg.takeoffHold : p.to ? this.charge : 0, 1); // hold ring: the player's own charge first
       c.lineWidth = 4; c.strokeStyle = 'rgba(127,255,159,.25)'; c.beginPath(); c.arc(95, 30, 12, 0, 7); c.stroke();
       if (f > 0) { c.strokeStyle = GREEN; c.beginPath(); c.arc(95, 30, 12, -Math.PI / 2, -Math.PI / 2 + Math.max(0, f) * Math.PI * 2); c.stroke(); }
-    } else if (want.ms) one(dev === 'touch' ? 'MISSILE' : dev === 'key' ? 'F' : 'LB / L1', 22, 70, p.ms > 0, inp.ms > 0, true);
-    else if (want.rk) one(dev === 'touch' ? 'ROCKET' : dev === 'key' ? 'X' : 'RB / R1', 24, 66, p.rk > 0, inp.rk > 0, true);
+    } else if (want.ms) one(dev === 'touch' ? 'MISSILE' : dev === 'key' ? 'F' : PAD_NAMES[this.h.pad()].lb, 22, 70, p.ms > 0, inp.ms > 0, true);
+    else if (want.rk) one(dev === 'touch' ? 'ROCKET' : dev === 'key' ? 'X' : PAD_NAMES[this.h.pad()].rb, 24, 66, p.rk > 0, inp.rk > 0, true);
     else {
-      const [a, b] = dev === 'touch' ? ['BEAM', 'BEAM'] : dev === 'key' ? ['Q', 'E'] : ['LT', 'RT'];
+      const [a, b] = dev === 'touch' ? ['BEAM', 'BEAM'] : dev === 'key' ? ['Q', 'E'] : [PAD_NAMES[this.h.pad()].lt, PAD_NAMES[this.h.pad()].rt];
       one(a, 6, 46, p.lt > 0, inp.lt > 0, true); one(b, 60, 46, p.rt > 0, inp.rt > 0, true);
     }
   }

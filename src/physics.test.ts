@@ -892,3 +892,16 @@ describe('building collision', () => {
     expect(s.stun).toBeGreaterThan(0);
   });
 });
+
+describe('pad buttons', () => {
+  it('stop brakes a cruise into a hover, cut drops it, stop in the fall lights it again; an ask is used once', () => {
+    const s = new Suit(); s.mode = 'cruise'; s.pos.y = 500; s.vel.set(0, 0, 60); run(s, ZERO_INPUT, 0.5);
+    s.ask = 'stop'; s.step({ ...ZERO_INPUT }); expect(s.mode).toBe('hover'); expect(s.ask).toBeNull();
+    run(s, ZERO_INPUT, 3); expect(s.pos.y).toBeGreaterThan(495);
+    s.ask = 'cut'; s.step({ ...ZERO_INPUT }); expect(s.mode).toBe('fall'); run(s, ZERO_INPUT, 1); expect(s.mode).toBe('fall');
+    s.ask = 'stop'; s.step({ ...ZERO_INPUT }); expect(s.mode).not.toBe('fall');
+  });
+  it('neither does anything on the ground', () => {
+    const s = new Suit(); s.pos.y = 0; s.mode = 'ground'; for (const a of ['stop', 'cut'] as const) { s.ask = a; run(s, ZERO_INPUT, 0.3); expect(s.mode).toBe('ground'); }
+  });
+});

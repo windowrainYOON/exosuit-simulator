@@ -9,15 +9,24 @@ const dz = (v: number) => (Math.abs(v) < DZ ? 0 : v);
 const active = (i: Input) => Object.values(i).some((v) => v !== 0);
 
 export function gamepad(): Gamepad | null {
-  return navigator.getGamepads?.().find((p) => p) ?? null;
+  const all = [...(navigator.getGamepads?.() ?? [])].filter((p) => p) as Gamepad[];
+  return all.find((p) => p.mapping === 'standard' || isPS(p)) ?? all[0] ?? null;
 }
 
 // PlayStation pads (DualShock 4 / DualSense) show up with the "standard" mapping in Chrome / Edge / Safari:
 // same layout as Xbox (L2/R2 = buttons 6/7). Without it (Firefox, some macOS / Android builds) the raw HID layout is
 // used: right stick on axes 2 / 5, L2 / R2 as axes 3 / 4 (-1 released .. 1 full).
-const isPS = (p: Gamepad) => /054c|playstation|dualsense|dualshock|wireless controller/i.test(p.id);
+const isXbox = (p: Gamepad) => /xbox|xinput|045e/i.test(p.id), isPS = (p: Gamepad) => !isXbox(p) && /054c|playstation|dualsense|dualshock|^wireless controller/i.test(p.id);
+/** Which button faces to show while the pad is in use: only an Xbox pad says so by name, everything else gets the PlayStation ones. */
+export const padKind = (): 'ps' | 'xbox' | null => { const p = source === 'pad' ? gamepad() : null; return p ? (isXbox(p) ? 'xbox' : 'ps') : null; };
+let muted = false;
+/** The take-off button was used in a menu: it does nothing in flight until it is let go. */
+export function muteTakeoff() { muted = true; }
 const trigSeen = [false, false]; // raw trigger axes read 0 (not -1) until first moved on some browsers
 function readPad(): Input | null {
+  const i = readPadRaw(); if (i && muted) { if (i.to) i.to = 0; else muted = false; } return i;
+}
+function readPadRaw(): Input | null {
   const p = gamepad();
   if (!p) return null;
   const a = p.axes, b = p.buttons;
@@ -32,7 +41,14 @@ function readPad(): Input | null {
   return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)), to: b[1]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // raw PS HID: Cross = 1
 }
 
-// Pad buttons for the test tools, in standard numbering (raw PS HID: create 8, options 9, triangle 3, PS 12, pad 13).
+// Pad buttons in standard numbering: 0 cross / A, 1 circle / B, 2 square / X, 3 triangle / Y, 8 create, 9 options, 17 touchpad
+// (raw PS HID: square 0, cross 1, circle 2, triangle 3, create 8, options 9, PS 12, pad 13).
+const RAW: Record<number, number> = { 0: 2, 1: 0, 2: 1, 12: 16, 13: 17 };
+/** Is that button (standard number) held? */
+export function padHeld(std: number): boolean {
+  const p = gamepad(); if (!p) return false;
+  return p.buttons.some((b, i) => b.pressed && (p.mapping !== 'standard' && isPS(p) ? RAW[i] ?? i : i) === std);
+}
 const padWas = new Set<number>();
 /** Standard-numbered pad buttons pressed since the last call (rising edge). */
 export function padPressed(): number[] {
@@ -41,7 +57,7 @@ export function padPressed(): number[] {
   const raw = p.mapping !== 'standard' && isPS(p);
   const out: number[] = [];
   p.buttons.forEach((btn, i) => {
-    const std = raw ? ({ 12: 16, 13: 17 } as Record<number, number>)[i] ?? i : i;
+    const std = raw ? RAW[i] ?? i : i;
     if (btn.pressed && !padWas.has(std)) out.push(std);
     if (btn.pressed) padWas.add(std); else padWas.delete(std);
   });
@@ -169,7 +185,10 @@ export function setupTouch(root: HTMLElement) {
   to.addEventListener('lostpointercapture', setTo(0)); // hidden mid-press (left the ground)
 }
 
+let hadPad = false;
 export function readInput(dt: number): Input {
+  const on = !!gamepad(); // a pad that turns up is in use at once (browsers show it from its first button press on)
+  if (on !== hadPad) { hadPad = on; if (on) source = 'pad'; else if (source === 'pad') source = matchMedia('(pointer: coarse)').matches ? 'touch' : 'key'; }
   // Touch triggers ramp 0 -> 1 over 0.3 s to approximate an analog trigger.
   for (const t of ['lt', 'rt', 'rk'] as const) touch[t] = triggerHeld[t] ? Math.min(1, touch[t] + dt / 0.3) : 0;
   const all: [Source, Input | null][] = [['pad', readPad()], ['key', readKeys()], ['touch', { ...touch }]];

@@ -112,3 +112,24 @@ body.nohud #ob, body.nohud #obm, body.nohud #obc { display: none; }
 }
 #speedfx { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(220, 235, 255, 0.55) 100%); }
 .credit a { color: inherit; }
+/* A gamepad is connected (padui.ts): button faces, the pause menu with the button map, the ring of a held Create. */
+.pg { display: inline-block; vertical-align: middle; } svg.pg { width: 24px; height: 24px; }
+.pl { width: 24px; height: 24px; line-height: 22px; border: 2px solid currentColor; border-radius: 50%; text-align: center; font: 700 14px/20px system-ui, sans-serif; box-sizing: border-box; }
+.pk { padding: 1px 7px; border: 1.5px solid rgba(255, 255, 255, 0.65); border-radius: 6px; color: #fff; font: 700 13px/18px system-ui, sans-serif; white-space: nowrap; }
+.pad .trig, .pad .msl { width: 80px; padding: 4px 0; line-height: 1.1; } .pad .trig.lt { left: calc(10vw + 76px); } .pad .trig.rt { right: calc(10vw + 76px); }
+.pad .trig small, .pad .msl small, .pad .takeoff small { display: block; margin-top: 2px; font-size: 11px; }
+.pad .trig, .pad .msl, .pad .takeoff:not([hidden]) { display: block; }
+.pad .takeoff svg, .pad .takeoff .pl { width: 34px; height: 34px; } .pad .takeoff .pl { line-height: 30px; font-size: 20px; }
+.pad #bar button .pk { font-size: 10px; padding: 0 3px; border: 0; }
+.pad:not(.training) .base:not(.on) { opacity: 0; }
+.pad #obl button:focus, #padm button:focus { outline: 3px solid #ffd24a; outline-offset: 2px; }
+#padm { position: fixed; inset: 0; z-index: 5; overflow-y: auto; padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); background: rgba(3, 13, 10, 0.88); color: #eafff0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+#padm[hidden], #padh[hidden] { display: none; }
+#padm .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; justify-content: center; } #padm .top b { font-size: 18px; }
+#padm .btns { display: flex; flex-wrap: wrap; gap: 8px; } #padm .btns button { padding: 0 14px; font-family: inherit; touch-action: manipulation; }
+#padm .cols { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 34px; }
+#padm ul { list-style: none; margin: 0; padding: 0; } #padm li { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; } #padm li span { min-width: 92px; text-align: right; } #padm ul:last-child li span { min-width: 30px; }
+#padm em { font-style: normal; margin: 0 3px; } #padm p { margin: 0 auto; max-width: 760px; font-size: 13px; line-height: 1.5; opacity: 0.85; text-align: center; word-break: keep-all; }
+#padh { position: fixed; left: 50%; top: 60%; transform: translateX(-50%); z-index: 5; padding: 6px 14px 9px; background: rgba(4, 16, 12, 0.8); border-radius: 8px; font: 700 14px system-ui, sans-serif; }
+#padh i { display: block; height: 4px; margin-top: 5px; background: #ffd24a; border-radius: 2px; transform-origin: left; }
+.pad #obc { display: none; }

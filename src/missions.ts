@@ -261,13 +261,29 @@ export function handOk(p: Pose, need: number, inp: Input, side: 'l' | 'r'): bool
   return ok(x, inp[`${side}x`]) && ok(y, inp[`${side}y`]);
 }
 
-/** The sentence for part `i` of a mission in the words of the device. */
-export function sentence(m: Mission, i: number, dev: 'touch' | 'key' | 'pad'): string {
-  const t = m.say?.[i] ?? m.text;
+export type Pad = 'ps' | 'xbox';
+export const PAD_NAMES: Record<Pad, Record<'lt' | 'rt' | 'lb' | 'rb' | 'a', string>> = { ps: { lt: 'L2', rt: 'R2', lb: 'L1', rb: 'R1', a: '✕' }, xbox: { lt: 'LT', rt: 'RT', lb: 'LB', rb: 'RB', a: 'A' } };
+/** The names on the touch buttons (TAKE OFF, BEAM, MISSILE, ROCKET) in the words of the device, with the particle that fits. */
+export function words(t: string, dev: 'touch' | 'key' | 'pad', pad: Pad = 'ps'): string {
   if (dev === 'touch') return t;
-  if (dev === 'pad') return t.replace('MISSILE을', 'LB(L1)를').replace('ROCKET을', 'RB(R1)를').replace('TAKE OFF를', 'A(✕) 버튼을').replace(/(양쪽|두) BEAM을/, 'LT와 RT를').replace('BEAM을', 'LT 또는 RT를');
+  const P = PAD_NAMES[pad], N = dev === 'pad' ? { m: P.lb, r: P.rb, t: P.a, l: P.lt, k: P.rt } : { m: 'F', r: 'X', t: 'Space', l: 'Q', k: 'E' };
+  const j = (n: string, p = '') => n + (/1$/.test(n) ? p : ({ 을: '를', 은: '는', 이: '가', 이나: '나' } as Record<string, string>)[p] ?? p); // L1, R1 end in a consonant (원)
+  const s = t.replace(/(양쪽|두) BEAM(을|은)?/g, (_, __, p) => `${N.l}와 ${j(N.k, p)}`).replace(/BEAM(을|은)?/g, (_, p) => `${N.l} 또는 ${j(N.k, p)}`)
+    .replace(/MISSILE(을|은|이나|이)?/g, (_, p) => j(N.m, p)).replace(/ROCKET(을|은|이나|이)?/g, (_, p) => j(N.r, p)).replace(/TAKE OFF(를|는)?/g, (_, p) => j(N.t, p));
+  return dev === 'pad' ? s.replace(/왼손/g, '왼쪽 스틱').replace(/오른손/g, '오른쪽 스틱').replace(/양손/g, '두 스틱') : s;
+}
+const PAD_TIP: Record<string, string> = { stop: ' 동그라미 버튼으로도 멈춥니다.', drop: ' 네모 버튼으로도 꺼집니다.', relight: ' 동그라미 버튼으로도 켜집니다.' };
+/** The tip of a mission (shown when stuck) in the words of the device; a pad has buttons of its own for some of them. */
+export function tipFor(m: Mission, dev: 'touch' | 'key' | 'pad', pad: Pad = 'ps'): string {
+  const t = words(dev === 'pad' ? m.tip.replace('누른 채 끌면 조준이 움직입니다.', '누른 채 쏘는 손 쪽 스틱으로 조준합니다.') : m.tip, dev, pad);
+  const x = dev === 'pad' ? PAD_TIP[m.id] ?? '' : ''; return t + (pad === 'xbox' ? x.replace('동그라미', 'B').replace('네모', 'X') : x);
+}
+/** The sentence for part `i` of a mission in the words of the device. */
+export function sentence(m: Mission, i: number, dev: 'touch' | 'key' | 'pad', pad: Pad = 'ps'): string {
+  const t = m.say?.[i] ?? m.text;
+  if (dev !== 'key') return words(t, dev, pad);
   if (m.key?.[i]) return m.key[i]!;
   const p = m.demo[i]?.[1] ?? {}, { keys, shift } = keysFor(p);
-  if (!keys.length || p.to || p.lt || p.rt || p.rk || p.ms || m.shoot || m.id === 'hunt') return t.replace('MISSILE을', 'F를').replace('ROCKET을', 'X를').replace('TAKE OFF를', 'Space를').replace(/(양쪽|두) BEAM을/, 'Q와 E를').replace('BEAM을', 'Q 또는 E를');
+  if (!keys.length || p.to || p.lt || p.rt || p.rk || p.ms || m.shoot || m.id === 'hunt') return words(t, dev);
   return `${shift ? 'Shift + ' : ''}${keys.join(' + ')}${keys[keys.length - 1] === 'L' ? '을' : '를'} 누르고 계세요.${m.res ? ` ${m.res}` : ''}`;
 }

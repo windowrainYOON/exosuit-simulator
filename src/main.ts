@@ -9,7 +9,7 @@ import { FEEL, ThrustFeel } from './feel';
 import { ThrustAudio } from './thrustAudio';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
-import { fireStick, gamepad, padDpad, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
+import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
 import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
@@ -18,6 +18,7 @@ import { createCity, softToneMapping, type CityInput } from './city/city';
 import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
+import { PadUI } from './padui';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
 
@@ -566,7 +567,7 @@ function fireChest(to?: THREE.Vector3) {
   chestHit = !!wall; chestBeam.aim(from, chestTo, chestHit); chestBeam.fire(0.45);
   suit.vel.addScaledVector(dir, -CHEST_RECOIL);
   leanV -= 6; // chest kicked back, the brace pushes it forward again
-  shotCam.shoot('chest'); atkHold = 0.8; // the view stays on the beam while it burns
+  buzz(1, 1, 420); shotCam.shoot('chest'); atkHold = 0.8; // the view stays on the beam while it burns
   navigator.vibrate?.([40, 30, 60]);
 }
 // Repulsor shot: the arm snaps up to point at the target (0.15 s), then charges CHARGE_T s (a glow grows in the palm), fires,
@@ -587,6 +588,7 @@ const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: num
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
+  if (by === 'missile' || by === 'rocket') buzz(0.25 + 0.6 * Math.max(0, near), 0.4, 160); // the beams' own kick is felt already
   const at = enemies[i].clone();
   training.hit(by); if (drill) drillKills++;
   const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
@@ -637,7 +639,7 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number, hit = true) {
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Palm_Fire' + armSfx(side), wpnPre() + 'Palm_Lower' + armSfx(side)], t: 0, at: to.clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side)); // the body takes the kick
   if (i !== undefined) kill(i, 'beam');
-  shotCam.shoot('palm', side);
+  buzz(0.55, 0.6, 130); shotCam.shoot('palm', side);
   aimTwV += side * 7; // the firing shoulder is driven back
   leanV -= 4; // torso jolts back, the brace pulls it forward again
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
@@ -690,7 +692,7 @@ function fireRocket(side: 1 | -1, i: number | undefined, to: THREE.Vector3, hit 
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side));
   suit.vel.addScaledVector(to.clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
   leanV -= 6;
-  shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + to.distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
+  buzz(0.95, 0.6, 260); shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + to.distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
   navigator.vibrate?.([40, 30, 60]);
 }
 /** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
@@ -698,7 +700,7 @@ function launchMissile(i: number, side: 1 | -1) {
   const p = new THREE.Vector3(0.35 * side, 0.1, 0.2).applyQuaternion(suit.q).add(suit.pos);
   const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
   missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 0.02);
-  shotCam.shoot('missile', side);
+  buzz(0.35, 0.7, 180); shotCam.shoot('missile', side);
 }
 function updateMissiles(dt: number) {
   for (let j = missiles.length - 1; j >= 0; j--) {
@@ -834,9 +836,15 @@ const actions: Record<string, () => void> = {
   KeyC: () => (fpv = !fpv),
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
-// Pad tools (standard numbering; Xbox / PlayStation): Options/Menu = pause, Create/View = reset, Triangle/Y = camera
-// view (C), touchpad = HUD. Polled each frame.
-const padActions: Record<number, string> = { 9: 'KeyP', 8: 'KeyR', 3: 'KeyC', 17: 'KeyH' };
+// Pad buttons (standard numbering; Xbox / PlayStation): Options = pause and menu, Triangle = camera view, touchpad = HUD, Circle =
+// emergency stop (in a free fall: thrust back), Square = thrust off; Create held 1 s = reset. Polled each frame; menus: padui.ts.
+const padActions: Record<number, () => void> = { 9: actions.KeyP, 3: actions.KeyC, 17: actions.KeyH, 1: () => (suit.ask = 'stop'), 2: () => (suit.ask = 'cut') };
+let holdReset = 0; // s Create / View is held: 1 s = back to the start
+/** A pulse on the pad in use; the steady thrust rumble waits for it. */
+function buzz(strong: number, weak: number, ms: number) {
+  if (source !== 'pad') return;
+  gamepad()?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }); lastRumble = performance.now() + ms - 60;
+}
 for (const b of document.querySelectorAll<HTMLElement>('[data-k]')) {
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); actions[b.dataset.k!]?.(); });
 }
@@ -891,7 +899,7 @@ function feel(now: number, ratio: number, speed: number) {
   } else if (suit.hardLanded) {
     act?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 });
     navigator.vibrate?.(200);
-  } else if (act && now - lastRumble > 100) {
+  } else if (act && !paused && source === 'pad' && now - lastRumble > 100) {
     lastRumble = now;
     act.playEffect('dual-rumble', { duration: 120, strongMagnitude: Math.min(ratio * 0.15, 0.6), weakMagnitude: Math.min(speed / 90, 1) * 0.4 });
   }
@@ -1084,7 +1092,7 @@ function drawTargets() {
     else if (t + dt >= LOCK_TIME) {
       detected.delete(i);
       if (locked.size >= LOCK_N) { const k = [...locked].sort((a, b) => scr[b].aim - scr[a].aim)[0]; if (scr[k].aim > scr[i].aim) { locked.delete(k); hidden.delete(k); } } // the one aimed at goes first
-      if (locked.size < LOCK_N) { locked.add(i); shotCam.lock(); }
+      if (locked.size < LOCK_N) { locked.add(i); shotCam.lock(); buzz(0, 0.35, 50); }
     }
     else detected.set(i, t + dt);
   }
@@ -1193,9 +1201,11 @@ const training = new Training({
     camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
     aims.length = 0; chestT = 0; chestFired = false; recenterTouch();
   },
-  drill: setDrill,
+  drill: setDrill, pad: () => padKind() ?? 'ps',
   pause: (v) => (paused = v),
 });
+
+const padUI = new PadUI({ paused: () => paused, pause: (v) => (paused = v), reset: resetAll, listOpen: () => training.open, list: (v) => training.show(v), mission: () => (training.now ? { again: () => training.redo(), next: () => training.next() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -1223,6 +1233,14 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => { // ev
 });
 document.addEventListener('visibilitychange', () => watch.reset(2000));
 
+let aimFree = false; // the aiming stick has been let back to the middle since the aim began (until then it still holds the flight)
+/** Pad, aim mode: the stick of the hand that fires aims (chest beam: the right one), the other flies; the D-pad trims. */
+function padAim(i: Input, side: number) {
+  const x = side === 1 ? i.lx : i.rx, y = side === 1 ? i.ly : i.ry, d = padDpad(), m = Math.hypot(x, y);
+  if (snipe && snipe.t < 0.05) aimFree = false; if (m < 0.3) aimFree = true;
+  const k = aimFree && m > 0.12 ? m : 0; // finer near the middle
+  return { x: x * k + d.x * 0.35, y: y * k + d.y * 0.35 };
+}
 function frame(now: number) {
   if (gfxAuto && !old && !changing) { const n = slower(gfxStep, devicePixelRatio); if (n !== null && watch.add(now - last)) void takeStep(n); }
   requestAnimationFrame(frame);
@@ -1233,9 +1251,12 @@ function frame(now: number) {
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
   // Hand repulsors charge only while their button stays held (see the aims loop).
-  for (const btn of padPressed()) actions[padActions[btn]]?.();
+  padUI.set(padKind());
+  for (const btn of padPressed()) { if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
+  holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; resetAll(); buzz(0.4, 0.4, 120); }
+  if (padKind()) { const d = padDpad(); padUI.update(now, d.x || d.y ? d : { x: inp.lx, y: inp.ly }, Math.max(0, holdReset)); }
   for (const [sd, v, was] of [[1, inp.lt, ltWas], [-1, inp.rt, rtWas]] as const) { // a press while another weapon is being aimed counts once that one is done
-    if (!v) waiting[sd] = false; else if (!was || waiting[sd]) { waiting[sd] = !!snipe && snipe.kind === 'rocket'; if (!waiting[sd]) fire(sd); }
+    if (!v) waiting[sd] = false; else if (!paused && (!was || waiting[sd])) { waiting[sd] = !!snipe && snipe.kind === 'rocket'; if (!waiting[sd]) fire(sd); }
   }
   if (inp.rk > 0 && !rkWas && !paused) pressRocket();
   rkWas = inp.rk > 0;
@@ -1254,7 +1275,7 @@ function frame(now: number) {
       if (snipe.kind === 'chest' && snipe.rel && chestT < CHEST_T) snipe = null; // let go before it was charged
       else if (snipe.rel ? snipe.kind === 'chest' || snipe.t >= AIM_T : snipe.kind === 'rocket' && snipe.adj && snipe.t >= SNIPE_LONG) fireAimed();
       else if (!snipe.rel) {
-        const { lt, rt, rk } = fireStick, fs = source === 'pad' ? padDpad() : snipe.kind === 'rocket' ? rk : snipe.kind === 'palm' ? (snipe.side === 1 ? lt : rt) : Math.hypot(lt.x, lt.y) > Math.hypot(rt.x, rt.y) ? lt : rt; // pad: D-pad
+        const { lt, rt, rk } = fireStick, fs = source === 'pad' ? padAim(inp, snipe.side) : snipe.kind === 'rocket' ? rk : snipe.kind === 'palm' ? (snipe.side === 1 ? lt : rt) : Math.hypot(lt.x, lt.y) > Math.hypot(rt.x, rt.y) ? lt : rt; // pad: D-pad
         if (Math.hypot(fs.x, fs.y) > 0.1) {
           snipe.adj = true;
           if (snipe.kind === 'chest') dragYaw -= fs.x * K.rate * real; else snipeYaw -= fs.x * K.rate * real; // the chest points where the body faces
@@ -1267,7 +1288,7 @@ function frame(now: number) {
   else if (!paused) { snipeHold = Math.max(0, snipeHold - real); if (!snipeHold) snipeYaw *= Math.exp(-real * 7), snipePitch *= Math.exp(-real * 7); if (snipeS < 0.01) snipeYaw = snipePitch = 0; } // eases back to the body's view after the shot
   // Cruise sniper: the free thumb flies alone. Its stick feeds both hands (full pitch, sum-x bank, no differential
   // roll, no throttle), so one stick steers the attitude and the path, and with it the chase-cam aim.
-  if (snipe && scoped() && suit.mode === 'cruise') {
+  if (snipe && scoped() && (suit.mode === 'cruise' || source === 'pad')) { // pad: in every mode, its other stick aims (above)
     const x = snipe.side === 1 ? inp.rx : inp.lx, y = snipe.side === 1 ? inp.ry : inp.ly;
     Object.assign(inp, { lx: x / 2, rx: x / 2, ly: y, ry: y });
   }

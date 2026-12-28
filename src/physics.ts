@@ -92,6 +92,7 @@ export class Suit {
   vcOut = false; // pushed out of the vertical climb: no re-entry until the path is below vClimbDeg
   vert = 0; // hover: +1 climb / -1 descent held (arms spread / pulled in): straight up or down, latched (see vertical())
   vertK = 0; // its throw 0..1: up at once, sagging slowly, so a thumb that slips for a moment does not stop it
+  ask: 'stop' | 'cut' | null = null; // set by a pad button: emergency stop (in a free fall: thrust back), or thrust off; used by the next step
   private stopLatch = false; // emergency stop: thumbs still up from the snap are no flight backward until they have come back
   private downLatch = false; // came out of cruise: arms still pulled in from the stop or the airbrake are no descent until they have come back once
   private steerK = 0; // hover, flying forward: how much sideways steers, 0..1
@@ -190,7 +191,7 @@ export class Suit {
     this.anchorL = ease(this.anchorL, inp.ly); this.anchorR = ease(this.anchorR, inp.ry);
     if (this.anchorL || this.anchorR) inp = { ...inp, ly: past(this.anchorL, inp.ly), ry: past(this.anchorR, inp.ry) };
     if (this.stopLatch) { if (Math.max(inp.ly, inp.ry) < 0.12 || this.mode !== 'hover') this.stopLatch = false; else inp = { ...inp, ly: Math.min(inp.ly, 0), ry: Math.min(inp.ry, 0) }; }
-    const { lx: xL, ly: yL, rx: xR, ry: yR } = inp;
+    const { lx: xL, ly: yL, rx: xR, ry: yR } = inp, ask = this.ask; this.ask = null;
     // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
     if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; this.lastLook = this.look; this.follow = false; }
     if (this.mode === 'ground') { this.groundStep(inp, dt); return; }
@@ -213,7 +214,7 @@ export class Suit {
     this.rollThrow = !this.rollArmed ? 0 : this.rollOff ? this.rollThrow : Math.sign(diffY) * (0.5 + 0.5 * clamp((inward - cfg.rollInStick) / (1 - cfg.rollInStick), 0, 1)); // + = right
     // Arms snapped in to the stop, as quick as the emergency stop, cut the thrust (a slower pull, however far, brakes or descends); not with the sticks far apart in y (that is a roll starting or ending).
     if (inward <= 0) this.inT = this.t;
-    const cut = inward >= cfg.cutStick && this.t - this.inT <= cfg.brakeWindow && Math.abs(diffY) < 0.5 && !this.rollArmed;
+    const cut = ask === 'cut' || (inward >= cfg.cutStick && this.t - this.inT <= cfg.brakeWindow && Math.abs(diffY) < 0.5 && !this.rollArmed);
     this.launchAge += dt;
     if (this.mode !== 'cruise') this.wheelBank = 0;
     const u = this.up();
@@ -227,7 +228,7 @@ export class Suit {
       this.pitchLatch = true; // sticks are still held down from the hover lean
     } else if (this.mode === 'cruise') {
       // Emergency stop: hands snapped up fast (not a slow full nose-down).
-      this.braked = handsUp >= cfg.brakeStick && this.t - this.lowT <= cfg.brakeWindow;
+      this.braked = ask === 'stop' || (handsUp >= cfg.brakeStick && this.t - this.lowT <= cfg.brakeWindow);
       if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
         this.mode = 'hover'; this.stopLatch = this.braked;
         if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
@@ -242,7 +243,7 @@ export class Suit {
       this.fallLatch = true;
       this.altHold = null;
       this.rollAcc = 0;
-    } else if (this.mode === 'fall' && armThrottle(xL, xR) >= cfg.relightStick) { // arms spread out: thrust back
+    } else if (this.mode === 'fall' && (armThrottle(xL, xR) >= cfg.relightStick || ask === 'stop')) { // arms spread out: thrust back
       this.mode = this.vel.length() >= cfg.cruiseExitSpeed ? 'cruise' : 'hover';
       this.pitchLatch = true;
       this.ref.set(0, 0, 0);

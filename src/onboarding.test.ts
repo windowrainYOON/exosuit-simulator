@@ -1,6 +1,6 @@
 // Saved progress, chapters and the sentences on the card (missions.test.ts flies the pictures).
 import { describe, expect, it } from 'vitest';
-import { CHAPTERS, handOk, HUNT, MISSIONS, mission, sentence } from './missions';
+import { CHAPTERS, handOk, HUNT, MISSIONS, mission, sentence, tipFor } from './missions';
 import { load } from './onboarding';
 import { ZERO_INPUT } from './physics';
 
@@ -34,6 +34,14 @@ describe('sentences', () => {
       if (!Object.keys(p).length && !(m.say?.[i]) && m.id !== 'hero' && m.id !== 'hunt') return;
       for (const d of ['touch', 'key', 'pad'] as const) { const t = sentence(m, i, d); expect(t.length, `${m.id} ${i} ${d}`).toBeGreaterThan(4); expect(t.length, `${m.id} ${i} ${d}: ${t}`).toBeLessThanOrEqual(44); if (d !== 'touch') expect(t, m.id).not.toMatch(/TAKE OFF|BEAM|ROCKET|MISSILE/); if (d === 'key') expect(t, m.id).not.toMatch(/손(을|만|은)|엄지|스틱/); }
     });
+  });
+});
+describe('pad words', () => {
+  it('names the buttons of the pad in hand', () => {
+    expect(sentence(mission('missile')!, 1, 'pad', 'ps')).toContain('L1을'); expect(sentence(mission('missile')!, 1, 'pad', 'xbox')).toContain('LB를');
+    expect(sentence(mission('jump')!, 0, 'pad', 'ps')).toContain('✕를'); expect(sentence(mission('chest')!, 1, 'pad', 'ps')).toContain('L2와 R2를');
+    for (const m of MISSIONS) for (const d of ['key', 'pad'] as const) for (const p of ['ps', 'xbox'] as const) expect(tipFor(m, d, p), m.id).not.toMatch(/TAKE OFF|BEAM|ROCKET|MISSILE|끌면/.test(m.tip) && d === 'pad' ? /TAKE OFF|BEAM|ROCKET|MISSILE|끌면/ : /TAKE OFF|BEAM|ROCKET|MISSILE/);
+    expect(tipFor(mission('stop')!, 'pad', 'ps')).toContain('동그라미'); expect(tipFor(mission('stop')!, 'touch')).not.toContain('동그라미');
   });
 });
 describe('live feedback', () => {
