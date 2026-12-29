@@ -37,6 +37,7 @@ SOFTWARE.
 ## Textures
 
 - `public/city/surfaces.webp`: made from ambientCG textures (https://ambientcg.com) as packaged by OSM2World-default-style, both CC0 1.0.
+- `public/city/facade*.webp`: made from ambientCG's Facade materials 018A, 019A, 020A, 022A, 024A, 025A (https://ambientcg.com), CC0 1.0.
 
 ## Drone models
 

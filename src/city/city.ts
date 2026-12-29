@@ -59,7 +59,7 @@ export async function createCity(renderer: THREE.WebGLRenderer, scene: THREE.Sce
 async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Group, undo: (() => void)[], input: CityInput, quality: Quality) {
   const L = { ...LEVEL[quality] }, base = `${import.meta.env.BASE_URL}city/`, sunDir = new THREE.Vector3(...SUN);
   const img = async (n: string) => { const r = await fetch(base + n); if (!r.ok) throw new Error(`${n}: ${r.status}`); return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none' }); };
-  const [surfImg, treeImg, treeNImg] = await Promise.all([quality === 'low' ? 'surfaces-low.webp' : 'surfaces.webp', 'tree-color.webp', 'tree-normal.webp'].map(img));
+  const tail = quality === 'low' ? '-low.webp' : '.webp', [surfImg, treeImg, treeNImg, facImg, facNImg] = await Promise.all([`surfaces${tail}`, 'tree-color.webp', 'tree-normal.webp', `facade${tail}`, `facade-n${tail}`].map(img));
 
   // ---------------------------------------------------------------- textures
   const tilesData = new Uint8Array(TILE_SPAN * TILE_SPAN), tilesTex = new THREE.DataTexture(tilesData, TILE_SPAN, TILE_SPAN, THREE.RedFormat);
@@ -81,15 +81,17 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     t.onUpdate = () => { t.image.data = null as unknown as Uint8Array; }; // on the graphics card now
     return t;
   })();
-  // Facades: photographed-like walls with their windows, 6 bays x 6 storeys per layer. a = colour, glass; b = normal x, y.
-  const facades = await (async () => {
-    const on = new URLSearchParams(location.search).get('fac') !== null, N = on ? 1024 : 1, layers = 4;
-    const [a, b] = on ? await Promise.all(['facade.webp', 'facade-n.webp'].map(img)) : [null, null];
+  // Facades: walls with their windows, uCells bays x storeys per layer (scripts/city/facades.py). a = colour, glass; b = normal x, y.
+  const facades = (() => {
+    const N = quality === 'low' ? 512 : 1024, layers = 6, n = N * N * layers, A = new Uint8Array(n * 4), B = new Uint8Array(n * 2);
     const read = (p: ImageBitmap) => { const c = new OffscreenCanvas(N, N * layers), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(p, 0, 0, N, N * layers); return g.getImageData(0, 0, N, N * layers).data; };
-    const A = new Uint8Array(N * N * layers * 4), B = new Uint8Array(N * N * layers * 2);
-    if (a && b) { const pa = read(a), pb = read(b); for (let i = 0; i < N * N * layers; i++) { A[i * 4] = pa[i * 4]; A[i * 4 + 1] = pa[i * 4 + 1]; A[i * 4 + 2] = pa[i * 4 + 2]; A[i * 4 + 3] = pb[i * 4 + 2]; B[i * 2] = pb[i * 4]; B[i * 2 + 1] = pb[i * 4 + 1]; } }
-    const tex = (d: Uint8Array, f: THREE.PixelFormat) => { const t = new THREE.DataArrayTexture(d as Uint8Array<ArrayBuffer>, N, N, layers); t.format = f; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.unpackAlignment = 1; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t; };
-    return { on, a: tex(A, THREE.RGBAFormat), b: tex(B, THREE.RGFormat) };
+    const pa = read(facImg), pb = read(facNImg);
+    for (let i = 0; i < n; i++) { A[i * 4] = pa[i * 4]; A[i * 4 + 1] = pa[i * 4 + 1]; A[i * 4 + 2] = pa[i * 4 + 2]; A[i * 4 + 3] = pb[i * 4 + 2]; B[i * 2] = pb[i * 4]; B[i * 2 + 1] = pb[i * 4 + 1]; }
+    const tex = (d: Uint8Array<ArrayBuffer>, f: THREE.PixelFormat) => {
+      const t = new THREE.DataArrayTexture(d, N, N, layers); t.format = f; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
+      t.anisotropy = Math.min(quality === 'high' ? 8 : 4, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; t.onUpdate = () => { t.image.data = null as unknown as Uint8Array; }; return t;
+    };
+    return { a: tex(A, THREE.RGBAFormat), b: tex(B, THREE.RGFormat) };
   })();
   const pic = (b: ImageBitmap) => { const t = new THREE.Texture(b); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; };
   const treeTex = pic(treeImg), treeNTex = pic(treeNImg);
@@ -136,7 +138,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   const U = {
     uSun: { value: sunDir }, uSunCol: { value: v3(SUN_COL) }, uSkyCol: { value: v3(SKY_COL) }, uBounce: { value: v3(BOUNCE) },
     uEnv: { value: skyRT.texture as THREE.Texture }, uSky: { value: skyRT.texture as THREE.Texture }, uShade: { value: shade as THREE.Texture }, uShadeRect: { value: new THREE.Vector4(0, 0, 1, 0) },
-    uHaze: { value: HAZE }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uFacOn: { value: facades.on ? 1 : 0 }, uWear: { value: Number(new URLSearchParams(location.search).get('wear') ?? 0) },
+    uHaze: { value: HAZE }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uCells: { value: quality === 'low' ? 3 : 6 },
     uSuitMap: { value: suitRT ? suitRT.texture : blob }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
     uMask: { value: maskRT.texture }, uMaskRect: { value: new THREE.Vector4(...input.rect) },
     uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars },
@@ -194,12 +196,15 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   disc.renderOrder = 1; disc.frustumCulled = false; root.add(disc);
 
   // ---------------------------------------------------------------- pools: trees and cars of all near tiles in one mesh per model
-  const pool = (geo: THREE.BufferGeometry, m: THREE.Material, name: string) => {
+  const castMat = (tree: boolean) => mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...(tree ? { defines: { TREE: 1 } } : {}) });
+  const pool = (geo: THREE.BufferGeometry, m: THREE.Material, name: string, castM: THREE.Material) => {
     const g = new THREE.InstancedBufferGeometry();
     if (geo.index) g.setIndex(geo.index);
     for (const [k, a] of Object.entries(geo.attributes)) g.setAttribute(k, a);
     g.instanceCount = 0;
     const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.visible = false; root.add(mesh);
+    const cg = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(2, 2); cg.setIndex(quad.index); cg.setAttribute('position', quad.attributes.position); cg.instanceCount = 0; // their shadows
+    const cast = new THREE.Mesh(cg, castM); cast.frustumCulled = false; cast.visible = false; cast.renderOrder = 5; root.add(cast);
     let room = 0, data = new Float32Array(0);
     return {
       mesh,
@@ -208,17 +213,18 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
         if (total * 4 > room) {
           room = Math.ceil(total * 1.5) * 4; data = new Float32Array(room);
           g.deleteAttribute(name); g.dispose(); g.setAttribute(name, new THREE.InstancedBufferAttribute(data, 4).setUsage(THREE.DynamicDrawUsage));
+          cg.deleteAttribute(name); cg.dispose(); cg.setAttribute(name, g.getAttribute(name));
         }
         let o = 0;
         for (const a of lists) for (let i = 0; i < a.length && o < room; i += 4) { data[o] = a[i]; data[o + 1] = a[i + 1]; data[o + 2] = a[i + 2]; data[o + 3] = a[i + 3]; if (!pick || pick(data, o)) o += 4; }
-        g.instanceCount = o / 4; mesh.visible = o > 0;
+        g.instanceCount = cg.instanceCount = o / 4; mesh.visible = cast.visible = o > 0;
         const at = g.getAttribute(name) as THREE.InstancedBufferAttribute | undefined;
         if (at) { at.clearUpdateRanges(); at.addUpdateRange(0, o); at.needsUpdate = true; }
       },
     };
   };
-  const trees = pool(new THREE.PlaneGeometry(2, 2), treeMat, 'iTree');
-  const carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar'));
+  const trees = pool(new THREE.PlaneGeometry(2, 2), treeMat, 'iTree', castMat(true));
+  const carCast = castMat(false), carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar', carCast));
 
   // ---------------------------------------------------------------- near tiles
   const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array; walls: Solid[] }[] = [];
@@ -370,7 +376,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   const clear = new THREE.Color(), flat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   function* treesOf() { for (const t of near.values()) yield t.trees; }
   function* carsOf() { for (const t of near.values()) yield t.cars; }
-  undo.push(() => { [tilesTex, shade, surf, treeTex, treeNTex, blob, maskRT, skyRT, envRT, pmRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); });
+  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, blob, maskRT, skyRT, envRT, pmRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); });
   /** Last resort before the old look: a short reach, few trees and cars. */
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });

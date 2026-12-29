@@ -67,7 +67,7 @@ const OUT = /* glsl */ `
 #include <colorspace_fragment>
 `;
 const SURF = /* glsl */ `
-uniform sampler2DArray uSurf, uFac, uFacN; uniform float uFacOn;
+uniform sampler2DArray uSurf, uFac, uFacN; uniform float uCells; // facades: bays per picture
 const float SCALE[10] = float[10](${LAYER_SCALE.map(f).join(', ')});
 const float DETAIL_OF[10] = float[10](${LAYER_DETAIL.map(f).join(', ')});
 `;
@@ -131,7 +131,17 @@ export const facadeFrag = (detail: 0 | 1 | 2) => /* glsl */ `
 #include <common>
 ${detail ? '#include <logdepthbuf_pars_fragment>' : ''}
 ${NOISE}${LIGHT}
-${detail ? SURF + 'uniform float uWear;' : ''}
+${detail ? SURF : ''}
+// Facade pictures (scripts/city/facades.py): which one a building wears (-1: none, its windows are drawn here), the light of its wall.
+const vec3 MEAN[6] = vec3[6](vec3(0.299, 0.230, 0.194), vec3(0.152, 0.125, 0.108), vec3(0.136, 0.134, 0.126), vec3(0.162, 0.129, 0.117), vec3(0.105, 0.105, 0.106), vec3(0.078, 0.084, 0.093));
+int facOf(float cat, float old, float seed) {
+  float k = fract(seed * 91.7);
+  if (cat > 0.5 && cat < 2.5) return k < 0.42 ? 0 : k < 0.62 ? 1 : k < 0.74 ? 2 : -1;
+  if (cat > 2.5 && cat < 3.5) return old > 0.5 ? (k < 0.4 ? 0 : k < 0.6 ? 2 : k < 0.8 ? 4 : -1) : k < 0.28 ? 3 : k < 0.52 ? 4 : k < 0.68 ? 5 : k < 0.8 ? 2 : -1;
+  if (cat > 3.5 && cat < 4.5) return k < 0.3 ? 4 : k < 0.5 ? 0 : -1;
+  return -1;
+}
+const float WEAR = 1.9; // how dirty the city is
 ${FACADE_VARYINGS('varying')}
 void main() {
   // tiles fade in as the far boxes fade out: complementary dots
@@ -158,7 +168,7 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
   }
 #if DETAIL > 0
   vec3 tx = texture(uSurf, vec3(st / SCALE[layer], float(layer))).rgb, plain = wall;
-  vec2 fuv = vec2(u, -v / floorH) / 6.0, fdx = dFdx(fuv), fdy = dFdy(fuv); // (sampled inside a branch below)
+  vec2 fuv = vec2(u, -v / floorH) / uCells, fdx = dFdx(fuv), fdy = dFdy(fuv); // (sampled inside a branch below)
   wall *= mix(1.0, tx.b * 2.0, DETAIL_OF[layer]);
 #endif
   wall *= 0.9 + 0.2 * vnoise(st * 0.11 + seed * 50.0);
@@ -179,17 +189,11 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     albedo *= 1.0 - 0.4 * cut * vCode.w; albedo = mix(albedo, vec3(0.2, 0.19, 0.175) * (0.8 + 0.4 * vnoise(st * 1.3)), 1.0 - smoothstep(0.7 - gw, 0.7 + gw, v));
   }
 #endif
-#if DETAIL > 0
-  int fac = -1;
-  if (uFacOn > 0.5 && kind < 0.5 && cellW > 0.5 && v >= floorH && v < height - 0.9) {
-    float k = fract(seed * 91.7);
-    if (cat > 0.5 && cat < 2.5) fac = k < 0.62 ? 0 : 1;
-    else if (cat > 2.5 && cat < 3.5) fac = vCode.w > 0.5 ? (k < 0.5 ? 0 : 3) : k < 0.5 ? 2 : 3;
-  }
-#endif
+  int fac = kind < 0.5 && cellW > 0.5 && v >= floorH && v < height - 0.9 ? facOf(cat, vCode.w, seed) : -1;
   float pane = 0.0, wash = 0.0, headShade = 1.0, farK = 1.0;
   vec3 paneN = gN;
   vec2 room = vec2(0.0);
+  vec3 open3 = vec3(0.2, 0.8, 0.29); // the window in its bay: left, right, sill
 
   if (kind < 0.5 && cellW > 0.5) {
     float fyAll = v / floorH, row = floor(fyAll), col = floor(u);
@@ -208,10 +212,9 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     bool door = !shop && row < 0.5 && cat < 4.5 && mod(col + sid, cat < 0.5 ? 2.0 : 5.0) < 0.5;
     if (door) r = vec4(0.5 - min(0.34, 0.75 / cellW), 0.5 + min(0.34, 0.75 / cellW), 0.02, min(0.86, 2.6 / floorH));
     float valid = step(0.0, v) * step(v, height - 0.9);
-#if DETAIL > 0
-    if (fac >= 0) r = vec4(0.13, 0.87, 0.18, 0.85);
-#endif
-    if (cat < 2.5 && !shop && !door${detail ? ' && fac < 0' : ''}) valid *= step(0.08, hash12(room + 41.0));
+    if (fac >= 0) r = fac == 5 ? vec4(0.2, 0.8, 0.38, 0.85) : vec4(0.13, 0.87, 0.18, 0.85);
+    if (cat < 2.5 && !shop && !door && fac < 0) valid *= step(0.08, hash12(room + 41.0));
+    open3 = r.xyz;
     float share = (r.y - r.x) * (r.w - r.z);
     float inWin = mix(box(fx, r.x, r.y, wx) * box(fy, r.z, r.w, wy), share, far) * valid;
     // frame and mullions, in metres from the window's edge
@@ -228,15 +231,20 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     // dark spandrels under the windows of some office blocks: the piers run up in one line
     if (cat > 2.5 && cat < 3.5 && fract(seed * 5.3) < 0.5 && !shop) albedo *= 1.0 - 0.45 * box(fx, r.x, r.y, wx) * (1.0 - inWin) * valid * (1.0 - far * 0.6);
 
-#if DETAIL > 0
+#if DETAIL == 0
+    if (fac >= 0) { const vec3 G = vec3(0.333); albedo = mix(albedo, MEAN[fac] / dot(MEAN[fac], G) * dot(albedo, G), 0.45); } // the same colour as near by
+#else
     vec4 ft = vec4(0.0);
     if (fac >= 0) {
-      fuv += floor(vec2(hash12(vec2(sid, 3.0)), hash12(vec2(sid, 8.0))) * 6.0) / 6.0; // another cut of the picture for every building
+      // another cut of the picture for every building, and any of its windows in each opening
+      vec2 cut = vec2(hash12(vec2(sid, 3.0)), hash12(vec2(sid, 8.0)));
+      if (fx > r.x && fx < r.y && fy > r.z && fy < r.w) cut = vec2(hash12(room + 3.7), hash12(room + 18.2));
+      fuv += floor(cut * uCells) / uCells;
       ft = textureGrad(uFac, vec3(fuv, float(fac)), fdx, fdy); ft.rgb = pow(ft.rgb, vec3(2.2));
       vec2 nx = textureGrad(uFacN, vec3(fuv, float(fac)), fdx, fdy).rg * 2.0 - 1.0;
-      vec3 mean = fac == 0 ? vec3(0.299, 0.230, 0.194) : fac == 1 ? vec3(0.152, 0.125, 0.108) : fac == 2 ? vec3(0.162, 0.129, 0.117) : vec3(0.105, 0.105, 0.106);
-      float dirt = dot(albedo, vec3(0.333)) / max(dot(plain * mix(1.0, tx.b * 2.0, DETAIL_OF[layer]), vec3(0.333)), 1e-3);
-      albedo = mix(ft.rgb / dot(mean, vec3(0.333)) * dot(plain, vec3(0.333)), ft.rgb / mean * plain, 0.55) * dirt; // the picture's own light and dark in the building's own colour
+      const vec3 G = vec3(0.333); vec3 mean = MEAN[fac];
+      float dirt = dot(albedo, G) / max(dot(plain * mix(1.0, tx.b * 2.0, DETAIL_OF[layer]), G), 1e-3);
+      albedo = mix(ft.rgb / dot(mean, G) * dot(plain, G), ft.rgb / mean * plain, 0.55) * dirt; // the picture's own light and dark in the building's own colour
       pane = ft.a; inWin = max(pane, inWin * 0.999); frame = 1.0 - pane;
       n = normalize(gN + (gT * nx.x + gB * nx.y) * 0.9 * (1.0 - far));
     }
@@ -263,7 +271,7 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     if (door) { interior *= 0.5; frame = max(frame, inWin * box(fx, 0.5 - 0.04 / cellW, 0.5 + 0.04 / cellW, wx)); pane = inWin * (1.0 - frame); }
     float day = shop ? 0.32 : cat > 4.5 ? 0.07 : 0.14, on = step(0.86, hash12(room + 23.0)) * (1.0 - far);
 #if DETAIL > 0
-    if (fac > 1) { interior = ft.rgb * 5.0; day = 0.3; }
+    if (fac > 2) { interior = ft.rgb * 5.0; day = 0.3; }
 #endif
     emis = pane * interior * (day + on * vec3(0.55, 0.42, 0.26));
     // each pane sits a little out of true
@@ -278,31 +286,35 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
       albedo = mix(albedo, k < 0.3 ? vec3(0.02, 0.09, 0.06) : k < 0.5 ? vec3(0.03, 0.04, 0.09) : k < 0.7 ? vec3(0.16, 0.02, 0.025) : k < 0.85 ? vec3(0.32, 0.29, 0.22) : vec3(0.03), sign);
     }
   }
-#if DETAIL > 0
+#if DETAIL == 0
+  if (kind < 0.5) albedo *= 1.0 - 0.11 * WEAR * mix(0.4, 1.0, vCode.w) * (0.55 + 0.75 * fract(seed * 37.1)) * (cat > 4.5 ? 0.25 : 1.0);
+#else
   // Weather and years: every building its own amount, an old one more. Soot in broad clouds and under the roofline, rain
   // carrying dirt down from the corners of the sills, salt bleeding out of the masonry, walls patched with other bricks, dusty panes.
-  if (uWear > 0.0 && kind < 0.5) {
-    float W = uWear * mix(0.4, 1.0, vCode.w) * (0.55 + 0.75 * fract(seed * 37.1)) * (cat > 4.5 ? 0.25 : 1.0);
+  if (kind < 0.5) {
+    float W = WEAR * mix(0.4, 1.0, vCode.w) * (0.55 + 0.75 * fract(seed * 37.1)) * (cat > 4.5 ? 0.25 : 1.0);
     vec2 q = st + seed * vec2(310.0, 170.0);
     float cloud = vnoise(q * vec2(0.09, 0.05)) * 0.6 + vnoise(q * vec2(0.31, 0.17)) * 0.4, fine = vnoise(q * vec2(3.1, 0.7));
     float soot = smoothstep(0.42, 0.85, cloud + 0.12 * (fine - 0.5)) * 0.5;
     soot += (1.0 - smoothstep(0.0, 7.0, height - v)) * smoothstep(0.25, 0.8, vnoise(vec2(q.x * 0.9, q.y * 0.08))) * 0.55; // from under the cornice
     soot += (1.0 - smoothstep(0.4, 4.5, v)) * 0.35; // the street
     if (cellW > 0.5 && v > floorH) {
-      float fx = fract(u), fy = fract(v / floorH), id = hash12(room + 77.0), sill = fac >= 0 ? 0.18 : 0.29; vec2 half2 = fac >= 0 ? vec2(0.12, 0.88) : vec2(0.2, 0.8);
+      float fx = fract(u), fy = fract(v / floorH), id = hash12(room + 77.0), sill = open3.z; vec2 half2 = open3.xy;
       float below = fy < sill ? sill - fy : sill - fy + 1.0; // storeys under the sill above
       float wob = (vnoise(vec2(q.x * 0.6, q.y * 1.4)) - 0.5) * 0.05, wd = 0.035 + 0.05 * below;
       float run = max(1.0 - smoothstep(0.0, wd, abs(fx - half2.x + wob)), (1.0 - smoothstep(0.0, wd, abs(fx - half2.y + wob))) * step(0.3, id));
-      soot += run * (0.6 + 0.4 * fine) * exp(-below * 2.6) * step(0.25, id) * 1.15 * (1.0 - farK);
+      soot += run * (0.6 + 0.4 * fine) * exp(-below * 2.8) * step(0.3, id) * (cat > 4.5 ? 0.0 : 0.95) * (1.0 - farK);
       soot += box(fx, half2.x, half2.y, 0.02) * exp(-below * 9.0) * 0.4 * (1.0 - farK);
     }
     vec3 grime = mix(vec3(0.30, 0.27, 0.235), vec3(0.17, 0.16, 0.15), cloud);
     albedo = mix(albedo, albedo * grime * 1.6, clamp(soot * W, 0.0, 0.85));
+#if DETAIL > 1
     float salt = smoothstep(0.72, 0.92, vnoise(q * vec2(0.23, 0.12) + 90.0)) * smoothstep(0.3, 0.7, vnoise(q * 1.7));
     albedo *= 1.0 + salt * 0.22 * min(W, 1.0) * step(cat, 3.5);
     vec2 pc = floor(q / vec2(5.3, 3.1)); vec2 pq = fract(q / vec2(5.3, 3.1)); float ph = hash12(pc + 5.0); // patched: a rectangle of newer bricks
     float patchy = step(0.9, ph) * box(pq.x, 0.15, 0.55 + 0.35 * fract(ph * 97.0), 0.01) * box(pq.y, 0.2, 0.85, 0.015);
     albedo *= 1.0 + patchy * W * (fract(ph * 53.0) < 0.5 ? vec3(0.3, 0.2, 0.12) : vec3(-0.28, -0.3, -0.3)) * step(cat, 3.5) * (1.0 - farK);
+#endif
   }
 #endif
   vec2 l = lightAt(vPos, gN);
@@ -316,8 +328,8 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     float open = mix(l.y * l.y, 1.0, smoothstep(0.0, 0.5, R.y));
     c += pane * (mirror * F * mix(0.35, 1.0, open) * headShade + emis * mix(0.5, 1.0, l.y));
 #if DETAIL > 0
-    if (uWear > 0.0) { // dust on the pane: heavier at the foot, wiped here and there
-      float df = uWear * mix(0.35, 1.0, vCode.w) * (0.4 + 0.6 * hash12(room + 63.0)) * (0.25 + 0.75 * vnoise(st * vec2(2.3, 1.1))) * 0.3 * (cat > 4.5 ? 0.3 : 1.0);
+    { // dust on the pane: heavier at the foot, wiped here and there
+      float df = WEAR * mix(0.35, 1.0, vCode.w) * (0.4 + 0.6 * hash12(room + 63.0)) * (0.25 + 0.75 * vnoise(st * vec2(2.3, 1.1))) * 0.3 * (cat > 4.5 ? 0.3 : 1.0);
       c = mix(c, lit(vec3(0.34, 0.32, 0.29), gN, l) * headShade, pane * df);
     }
 #endif
@@ -551,3 +563,58 @@ void main() {
   c += uSunCol * l.x * vGloss * pow(max(dot(R, uSun), 0.0), 60.0) * 0.8;
   gl_FragColor = vec4(hazed(c, vPos), 1.0);
 ${OUT}}`;
+
+
+// ---------------------------------------------------------------- shadows of cars and trees on the ground: one soft quad each
+export const CAST_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+uniform vec3 uSun; uniform vec2 uTreeFar; uniform float uCarFar;
+#ifdef TREE
+attribute vec4 iTree;
+#else
+attribute vec4 iCar;
+#endif
+varying vec2 vQ; varying vec3 vPos; flat varying vec4 vS; flat varying float vKeep;
+void main() {
+  vec2 away = -uSun.xz / max(uSun.y, 0.05); // where the shadow of a point 1 m up falls
+#ifdef TREE
+  float h = iTree.z, r = h * 0.42, len = length(away); vec2 at = iTree.xy, d = away / max(len, 1e-3), side = vec2(-d.y, d.x);
+  float reach = min(len * h, 26.0); // a low sun: not on and on
+  vS = vec4(r, reach, h, fract(iTree.w));
+  float x = position.x * (r * 1.45 + 0.3), y = position.y > 0.0 ? reach * 1.03 : -r; vQ = vec2(x, y);
+  vec2 p = at + side * x + d * y; vKeep = 1.0 - smoothstep(0.55, 1.0, distance(cameraPosition.xz, at) / min(uTreeFar.y, 420.0));
+#else
+  float s = sin(iCar.z), c = cos(iCar.z); mat2 R = mat2(c, s, -s, c); // world -> along the car (x across, y along)
+  vec2 f = vec2(dot(away, vec2(c, -s)), dot(away, vec2(s, c))) * 1.25; f *= min(1.0, 5.0 / max(length(f), 1e-3));
+  vec2 lo = min(f, vec2(0.0)) - vec2(1.8, 3.2), hi = max(f, vec2(0.0)) + vec2(1.8, 3.2); vQ = mix(lo, hi, position.xy * 0.5 + 0.5);
+  vS = vec4(f, 0.0, 0.0); vec2 p = iCar.xy + vec2(c, -s) * vQ.x + vec2(s, c) * vQ.y; vKeep = 1.0 - smoothstep(0.75, 1.0, distance(cameraPosition.xz, iCar.xy) / uCarFar);
+#endif
+  vPos = vec3(p.x, 0.05, p.y);
+  if (vKeep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+export const CAST_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${NOISE}${LIGHT}
+varying vec2 vQ; varying vec3 vPos; flat varying vec4 vS; flat varying float vKeep;
+float body(vec2 p) { vec2 q = abs(p) - vec2(0.88, 2.25); return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0); } // m outside the car's outline
+void main() {
+  #include <logdepthbuf_fragment>
+  float dark, ao;
+#ifdef TREE
+  float a = clamp(vQ.y, 0.0, vS.y) / max(vS.y, 1e-3), up = a * vS.z; // the height whose shadow falls here
+  float half2 = up < vS.z * 0.3 ? 0.16 : vS.x * sqrt(max(0.0, 1.0 - pow((up / vS.z - 0.62) / 0.4, 2.0)));
+  float leaf = vnoise(vQ * vec2(1.6, 0.7) + vS.w * 90.0) * 0.6 + vnoise(vQ * vec2(4.1, 1.8)) * 0.4;
+  dark = (1.0 - smoothstep(half2 * 0.7, half2 + 0.15, abs(vQ.x) + (leaf - 0.5) * half2 * 0.7)) * (up < vS.z * 0.3 ? 0.8 : smoothstep(0.16, 0.46, leaf)) * step(-0.2, vQ.y);
+  ao = 0.42 * (1.0 - smoothstep(0.0, vS.x, length(vQ)));
+#else
+  float d = 9.0; for (int i = 0; i < 5; i++) d = min(d, body(vQ - vS.xy * float(i) * 0.25) + float(i) * 0.09);
+  dark = 1.0 - smoothstep(-0.05, 0.3, d); ao = 0.85 * (1.0 - smoothstep(-0.2, 0.8, body(vQ)));
+#endif
+  vec2 l = lightAt(vPos, vec3(0.0, 1.0, 0.0));
+  float sun = dot(uSunCol, vec3(0.333)) * max(uSun.y, 0.0) * l.x, amb = dot(uSkyCol, vec3(0.333)) * l.y;
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - (1.0 - dark * sun / (sun + amb)) * (1.0 - ao * amb / (sun + amb) - ao * 0.12)) * vKeep);
+}`;
