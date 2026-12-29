@@ -42,3 +42,7 @@ SOFTWARE.
 
 - **aircraft-models** (https://github.com/amvlab/aircraft-models), © 2026 amvlab, Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/): the logo-free `drone` and `EVTOL` models (`scripts/drones/lib/`), used as the delivery drone and the air taxi. Changed: scaled up, simplified, texture turned into vertex colours, rotors split off to turn, lamps and own paint added, a light version made.
 - The other drones (courier plane, heavy lifter, film drone, parcel van, hauler) are made for this project in `scripts/drones/models.ts`.
+
+## Sounds
+
+- `public/sounds/`: made from recordings by Kenney, rubberduck and felix.blume (CC0 1.0) and gezortenplotz (`city.mp3`, Creative Commons Attribution). List with links: `public/sounds/CREDITS.md`.

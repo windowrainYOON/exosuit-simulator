@@ -6,7 +6,7 @@ import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anim
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
 import { FEEL, ThrustFeel } from './feel';
-import { ThrustAudio } from './thrustAudio';
+import { Sound } from './sound';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
@@ -285,6 +285,8 @@ const body = new BodyMotion(), feetOn = new FootLock(), weight = new Weight(); /
 const pivot0 = rig.pivots.map((p) => p.position.clone());
 let turnGo = 0, turnW = 0, lastHead = 0, gLean = 0, gBank = 0, lastV = 0; // ground: how far the way to go is off the heading, turning speed, lean into a start and a curve
 let move: { name: string; t: number; rate: number; pivot?: boolean } | null = null, moveW = 0, wasRun = false, runFor = 0; // a start, stop or turn on the ground (motion capture)
+let audio: Sound | null = null; let slowNow = 1; // sound.ts
+const sound = { on: store.get('sound') !== 'off' };
 const queue: { t: number; f: () => void }[] = []; // things due a moment later: the camera, the pad and the sound hit with the burst, not with its wind-up
 const later = (s: number, f: () => void) => queue.push({ t: s, f });
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
@@ -552,6 +554,7 @@ function updateSpray(dt: number) {
 }
 /** A missile or rocket hit: one explosion, plus a glow that still reads far away (sniper hits out to 5 km). */
 function explode(at: THREE.Vector3, size: number) {
+  audio?.turn('boom', { ...heard(at), g: 0.6 + size * 0.07, r: 1.18 - size * 0.04, hush: at.distanceTo(camera.position) < 60 ? 0.8 : 0 });
   fx.explode(at, { size, floorY: 0 });
   const d = at.distanceTo(camera.position);
   if (d > 400) fx.particles.emit(Puff.glow, at.x, at.y, at.z, 0, 0, 0, 1, d / 90, d / 40, 0.45, 0, 0, PALM, 1.5);
@@ -598,7 +601,7 @@ function fireChest(to?: THREE.Vector3) {
   chestHit = !!wall; chestBeam.aim(from, chestTo, chestHit); chestBeam.fire(0.45);
   suit.vel.addScaledVector(dir, -CHEST_RECOIL);
   leanV -= 6; // chest kicked back, the brace pushes it forward again
-  buzz(1, 1, 420); shotCam.shoot('chest'); atkHold = 0.8; // the view stays on the beam while it burns
+  buzz(1, 1, 420); shotCam.shoot('chest'); audio?.play('chest', { g: 1.1, hush: 1 }); atkHold = 0.8; // the view stays on the beam while it burns
   navigator.vibrate?.([40, 30, 60]);
 }
 // Repulsor shot: the arm snaps up to point at the target (0.15 s), then charges CHARGE_T s (a glow grows in the palm), fires,
@@ -623,6 +626,7 @@ function kill(i: number, by: Kind) {
   const at = enemies[i].clone();
   training.hit(by); if (drill) drillKills++;
   const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
+  if (by !== 'missile' && by !== 'rocket' && wreck) audio?.turn('boom', { ...heard(at), g: 0.6, r: 1.35 }); // burnt through: a smaller, sharper burst
   if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
   if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
   respawnAt[i] = performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
@@ -671,7 +675,7 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number, hit = true) {
   armSeq[side === 1 ? 0 : 1] = { names: [wpnPre() + 'Palm_Fire' + armSfx(side), wpnPre() + 'Palm_Lower' + armSfx(side)], t: 0, at: to.clone() };
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side)); // the body takes the kick
   if (i !== undefined) kill(i, 'beam');
-  buzz(0.55, 0.6, 130); shotCam.shoot('palm', side);
+  buzz(0.55, 0.6, 130); shotCam.shoot('palm', side); audio?.turn('palm', { g: 0.85, pan: -0.25 * side, hush: 0.35 });
   aimTwV += side * 7; // the firing shoulder is driven back
   leanV -= 4; // torso jolts back, the brace pulls it forward again
   if (suit.mode === 'hover' || suit.mode === 'ground') stance = STANCE_T;
@@ -725,7 +729,7 @@ function fireRocket(side: 1 | -1, i: number | undefined, to: THREE.Vector3, hit 
   startShot('Recoil_Control_' + (suit.mode === 'cruise' ? 'Cruise' : 'Hover') + armSfx(side));
   suit.vel.addScaledVector(to.clone().sub(p).normalize(), -CHEST_RECOIL); // kicks like the chest beam
   leanV -= 6;
-  buzz(0.95, 0.6, 260); shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + to.distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
+  buzz(0.95, 0.6, 260); shotCam.shoot('rocket', side); audio?.play('rocket', { pan: -0.3 * side, hush: 0.7 }); snipeHold = Math.min(1.1, 0.45 + to.distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
   navigator.vibrate?.([40, 30, 60]);
 }
 /** Missile from behind that shoulder (body +X is the left), tossed up clear of the suit; its motor lights after EJECT s and it turns in. */
@@ -734,7 +738,7 @@ function launchMissile(i: number, side: 1 | -1) {
   const p = new THREE.Vector3(0.15 * side, 0.12, -0.17).applyQuaternion(suit.q).add(suit.pos);
   const out = new THREE.Vector3(0.35 * side, 1, -0.35).applyQuaternion(suit.q).multiplyScalar(7);
   missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 0.02);
-  buzz(0.35, 0.7, 180); shotCam.shoot('missile', side);
+  buzz(0.35, 0.7, 180); shotCam.shoot('missile', side); audio?.play('missile', { g: 0.85, pan: -0.35 * side, hush: 0.4 });
 }
 function updateMissiles(dt: number) {
   for (let j = missiles.length - 1; j >= 0; j--) {
@@ -859,6 +863,7 @@ function toggleGui() {
     const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
   });
   gui.add({ go: () => { toggleGui(); training.show(true); } }, 'go').name('비행 훈련 목록');
+  gui.add(sound, 'on').name('소리').onChange((v: boolean) => { store.set('sound', v ? 'on' : 'off'); audio?.mute(!v); });
   for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
     const v = cfg[k];
     gui.add(cfg, k, 0, Math.max(1, v * 3));
@@ -919,9 +924,17 @@ addEventListener('resize', () => {
   camera.updateProjectionMatrix();
 });
 
-// --- Audio: synthesized thrust (noise + low saw), started on first gesture ---
-let audio: ThrustAudio | null = null; // thrustAudio.ts
-function startAudio() { audio ??= new ThrustAudio(new AudioContext()); }
+// --- Audio: recordings in layers (sound.ts), loaded on the first gesture ---
+function startAudio() {
+  if (audio) return;
+  audio = new Sound(new AudioContext({ latencyHint: 'interactive' })); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
+}
+// Phones stop the sound on a call or a locked screen: any touch wakes it.
+addEventListener('pointerdown', () => { const c = audio?.ctx as AudioContext | undefined; if (c && c.state !== 'running') void c.resume(); });
+document.addEventListener('visibilitychange', () => { const c = audio?.ctx as AudioContext | undefined; if (c) void (document.hidden ? c.suspend() : c.resume()); });
+/** Where a sound comes from: distance (m) and side (-1 left .. 1 right) as the camera hears it. */
+const heard = (p: THREE.Vector3) => { const v = p.clone().sub(camera.position), d = v.length(); return { d: Math.max(0, d - 6), pan: d > 1 ? (v.applyQuaternion(tmpQ.copy(camera.quaternion).invert()).x / d) * 0.8 : 0 }; };
+let stepsWas = 0, built = 0;
 const firstGesture = () => {
   startAudio();
   if (mobile) {
@@ -937,13 +950,21 @@ let lastRumble = 0;
 function thrustOnset(k: number) {
   for (const n of nozzles) if (n.length > 0.06) n.kick(k);
   leanV += FEEL.lean * k;
-  audio?.thump(k);
+  audio?.play('ignite', { g: 0.35 + 0.5 * Math.min(k, 1.2), r: 1.12 - 0.22 * Math.min(k, 1.2) });
   if (!suit.launched) navigator.vibrate?.(Math.round(15 + 25 * k)); // a launch has its own
   gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 130, strongMagnitude: Math.min(0.35 + 0.6 * k, 1), weakMagnitude: 0.3 });
   lastRumble = performance.now() + 40; // the steady rumble waits for the pulse
 }
 function feel(now: number, ratio: number, speed: number) {
-  audio?.update(ratio, speed, paused);
+  if (audio) {
+    const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight;
+    built += ((suit.water ? 0.1 : Math.min(1, 0.25 + suit.obstacles.length / 24)) - built) * 0.03;
+    const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
+    const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
+    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
+      chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow });
+    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.turn('step', { g: 0.32 + 0.4 * Math.min(1, speed / cfg.runSpeed) }); }
+  }
   const act = gamepad()?.vibrationActuator;
   if (suit.braked) {
     act?.playEffect('dual-rumble', { duration: 90, strongMagnitude: 0.3, weakMagnitude: 0.4 }); // the hit itself comes with the legs, 0.2 s later
@@ -1144,7 +1165,7 @@ function drawTargets() {
     else if (t + dt >= LOCK_TIME) {
       detected.delete(i);
       if (locked.size >= LOCK_N) { const k = [...locked].sort((a, b) => scr[b].aim - scr[a].aim)[0]; if (scr[k].aim > scr[i].aim) { locked.delete(k); hidden.delete(k); } } // the one aimed at goes first
-      if (locked.size < LOCK_N) { locked.add(i); shotCam.lock(); buzz(0, 0.35, 50); }
+      if (locked.size < LOCK_N) { locked.add(i); audio?.play('lock', { g: 0.35 }); shotCam.lock(); buzz(0, 0.35, 50); }
     }
     else detected.set(i, t + dt);
   }
@@ -1375,7 +1396,7 @@ function frame(now: number) {
     Object.assign(inp, { lx: x / 2, rx: x / 2, ly: y, ry: y });
   }
   if (!paused) killT += real;
-  const ts = (slow ? 0.25 : 1) * (scoped() ? 0.25 : killSlow());
+  const ts = (slowNow = (slow ? 0.25 : 1) * (scoped() ? 0.25 : killSlow()));
   if (!paused) updateMissiles(real * ts);
   for (const t of tileMeshes) t.m.visible = Math.hypot(t.x - camera.position.x, t.z - camera.position.z) < 2600; // past the fog
   if (!paused) {
@@ -1395,7 +1416,7 @@ function frame(now: number) {
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
       training.tick();
       if (suit.jumped) perform('jump', 'Jump_Start', { rate: 1.6, fast: suit.running }); // the clip's air time squeezed into the ~0.8 s jump
-      if (suit.jumpLanded) perform('jumpLand', 'Jump_Land'), body.beat('land', 0.6);
+      if (suit.jumpLanded) audio?.play('land', { g: 0.7, r: 1.08 }), perform('jumpLand', 'Jump_Land'), body.beat('land', 0.6);
       if (suit.launched) { // sprung off the ground (clip from the take-off: run = into cruise, on the move = into hover, standing = soft lift); in the air: launch kick
         landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60); body.beat('launch'); buzz(0.9, 0.7, 240);
         if (wasMode !== 'ground') perform('takeoff', 'Launch');
@@ -1414,11 +1435,11 @@ function frame(now: number) {
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel, color: DUST_HEX });
-      if (suit.hardLanded) { const big = -vy0 > 9; landShake = big ? 0.6 : 0.4; hardPose = big ? 1.3 : 0.9; hitT = 0; perform(big ? 'hero' : 'hard', null); buzz(1, big ? 1 : 0.6, big ? 380 : 220); navigator.vibrate?.(big ? [90, 40, 50] : 60); }
+      if (suit.hardLanded) { const big = -vy0 > 9; landShake = big ? 0.6 : 0.4; hardPose = big ? 1.3 : 0.9; hitT = 0; audio?.play('slam', { g: big ? 1.1 : 0.7, r: big ? 0.92 : 1.12, hush: big ? 0.9 : 0.4 }); perform(big ? 'hero' : 'hard', null); buzz(1, big ? 1 : 0.6, big ? 380 : 220); navigator.vibrate?.(big ? [90, 40, 50] : 60); }
       if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
-      if (suit.softLanded && suit.autoLand) shot = null, gSpd = Math.hypot(suit.vel.x, suit.vel.z), wasRun = true, runFor = 0.5, body.beat('land', 0.9), weight.push('stop', 1.3), landShake = Math.max(landShake, 0.3), buzz(0.9, 0.5, 220), navigator.vibrate?.(50); // hits the ground running
-      else if (suit.softLanded) softDip = 0.45, perform('land', 'Land_Soft'), body.beat('land', 0.8), buzz(0.6, 0.3, 140);
-      if (suit.braked) { brakeFlash = 1; perform('emergency', 'Emergency_Stop', { fast: vy0v > 55, side: turnSide() }); body.beat('brake', 0.6); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }
+      if (suit.softLanded && suit.autoLand) shot = null, gSpd = Math.hypot(suit.vel.x, suit.vel.z), wasRun = true, runFor = 0.5, body.beat('land', 0.9), weight.push('stop', 1.3), landShake = Math.max(landShake, 0.3), audio?.play('slam', { g: 0.6, r: 1.15 }), buzz(0.9, 0.5, 220), navigator.vibrate?.(50); // hits the ground running
+      else if (suit.softLanded) softDip = 0.45, perform('land', 'Land_Soft'), body.beat('land', 0.8), audio?.play('land', { g: 0.8 }), buzz(0.6, 0.3, 140);
+      if (suit.braked) { brakeFlash = 1; audio?.play('ignite', { g: 1, r: 0.8, hush: 0.3 }); perform('emergency', 'Emergency_Stop', { fast: vy0v > 55, side: turnSide() }); body.beat('brake', 0.6); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }
     }
   }
 
@@ -1433,7 +1454,7 @@ function frame(now: number) {
     if (on && !coneOn && fx.cone.strength < 0.02) { // forming: the pressure ring breaks off
       fx.cone.ring(suit.pos, d);
       landShake = Math.max(landShake, 0.5);
-      navigator.vibrate?.(120);
+      navigator.vibrate?.(120); audio?.play('ring', { g: 1, hush: 0.8 });
     }
     coneOn = on;
     const pull = suit.mode === 'cruise' ? THREE.MathUtils.smoothstep(suit.pullG, 3, 5.5) * THREE.MathUtils.smoothstep(speed, 40, 70) : 0; // hard pull: a cloud over the back
