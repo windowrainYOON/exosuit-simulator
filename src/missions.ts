@@ -150,7 +150,7 @@ export const MISSIONS: Mission[] = [
     key: ['키를 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.'], text: '손을 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.', res: '', tip: '양손을 벌리면 추력이 켜집니다. 아무것도 누르지 마세요.', now: (l) => yes(l.hard, 1 - (l.suit.pos.y - l.floor) / 170, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
   // Attacks
   { id: 'beam', title: '손 빔', art: 'aim', start: { mode: 'hover', y: 45 }, modes: ['hover'], shoot: 'beam', need: 1, demo: [[1.6, {}], [0.8, { rt: 1 }], [0.6, {}]],
-    text: '', res: '', tip: '상자가 빨간색일 때 누르세요. 누르는 동안은 겨누기만 하고, 떼는 순간 나갑니다.', say: ['① 가운데 원을 드론에 1초. 빨간 상자가 뜹니다.', '② BEAM을 눌렀다 떼세요. 뗄 때 나갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `손 빔 ${cap(l.kills, 3)}/3`] },
+    text: '', res: '', tip: '상자가 빨간색일 때 누르세요. 떼는 순간 나갑니다. 버튼 아래 취소로 끌어 떼면 안 나갑니다.', say: ['① 가운데 원을 드론에 1초. 빨간 상자가 뜹니다.', '② BEAM을 눌렀다 떼세요. 뗄 때 나갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `손 빔 ${cap(l.kills, 3)}/3`] },
   { id: 'missile', title: '유도 미사일', art: 'missile', start: { mode: 'cruise', y: 260, v: 42 }, modes: ['cruise'], shoot: 'missile', need: 1, demo: [[1.8, {}], [0.25, { ms: 1 }], [0.7, {}]],
     text: '', res: '', tip: 'MISSILE은 락온되면 켜집니다. 3 km 안이면 어디든 쫓아갑니다.', say: ['① 멀리 있는 드론에 원을 1초 맞추세요.', '② MISSILE을 눌렀다 떼세요. 알아서 쫓아갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `미사일 ${cap(l.kills, 3)}/3`] },
   { id: 'chest', title: '가슴 빔', art: 'chest', start: { mode: 'hover', y: 45 }, modes: ['hover', 'ground'], shoot: 'chest', need: 1, demo: [[1.4, {}], [1.5, { lt: 1, rt: 1 }], [0.8, {}]],

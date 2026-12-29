@@ -138,3 +138,12 @@ body.nohud #ob, body.nohud #obm, body.nohud #obc { display: none; }
 .trig.cool::after { content: ''; position: absolute; inset: -3px; padding: 3px; border-radius: inherit; pointer-events: none; background: conic-gradient(#ffb36b calc(var(--cd) * 360deg), rgba(255, 255, 255, 0.18) 0);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 .trig.rk.cool { opacity: 0.55; }
+
+/* What a press would do: AUTO = at the lock, AIM = precision aim, or the lock is out of the beam's reach. */
+.trig[data-tag]::before { content: attr(data-tag); position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); padding: 0 5px; border-radius: 6px; background: rgba(10, 16, 24, 0.85); color: #cfe9d6; font-size: 9px; line-height: 13px; white-space: nowrap; pointer-events: none; }
+.trig.auto::before { background: #b32626; color: #fff; }
+.trig.far { opacity: 0.5; }
+/* Slide a held weapon button's finger here and let go: nothing fires. */
+.cancel { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 212px); width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px dashed rgba(255, 255, 255, 0.75); background: rgba(10, 16, 24, 0.6); color: #fff; font-size: 13px; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 0.12s; }
+.cancel.l { left: calc(10vw + 88px); } .cancel.r { right: calc(10vw + 88px); }
+.aiming .cancel { opacity: 1; } .aiming.dropping .cancel { background: #d23b3b; border-style: solid; }

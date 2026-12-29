@@ -21,7 +21,7 @@ const FACES: [string, Id, string][] = [['.trig.lt', 'lt', 'BEAM'], ['.trig.rt', 
 const MAP: [Id[], string][][] = [
   [[['ls'], '비행 (지상: 이동)'], [['lt'], '왼손 빔'], [['lb'], '미사일 (락온 필요)'], [['dpad'], '조준 미세 조정, 메뉴 이동'], [['sel'], '1초: 처음 위치로'], [['touch'], '화면 표시 숨기기']],
   [[['rs'], '비행 (지상: 시점)'], [['rt'], '오른손 빔'], [['rb'], '로켓'], [['lt', 'rt'], '가슴 빔'], [['start'], '일시정지']],
-  [[['a'], '점프, 길게: 이륙'], [['b'], '비상 정지, 낙하 중: 추력 켜기'], [['x'], '추력 끄기 (자유 낙하)'], [['y'], '1인칭 / 3인칭']],
+  [[['a'], '점프, 길게: 이륙'], [['b'], '비상 정지, 낙하 중: 추력 켜기, 조준 중: 취소'], [['x'], '추력 끄기 (자유 낙하)'], [['y'], '1인칭 / 3인칭']],
 ];
 
 type Hooks = { paused: () => boolean; pause: (v: boolean) => void; reset: () => void; listOpen: () => boolean; list: (v: boolean) => void; mission: () => { again: () => void; next: () => void } | null };

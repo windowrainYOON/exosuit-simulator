@@ -9,7 +9,7 @@ import { FEEL, ThrustFeel } from './feel';
 import { ThrustAudio } from './thrustAudio';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
-import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source } from './input';
+import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
 import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
@@ -857,7 +857,18 @@ const actions: Record<string, () => void> = {
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 // Pad buttons (standard numbering; Xbox / PlayStation): Options = pause and menu, Triangle = camera view, touchpad = HUD, Circle =
 // emergency stop (in a free fall: thrust back), Square = thrust off; Create held 1 s = reset. Polled each frame; menus: padui.ts.
-const padActions: Record<number, () => void> = { 9: actions.KeyP, 3: actions.KeyC, 17: actions.KeyH, 1: () => (suit.ask = 'stop'), 2: () => (suit.ask = 'cut') };
+/** Drops whatever is held and aimed, nothing fires; the buttons count again once all of them have been let go. */
+function cancelAim() {
+  for (let j = aims.length - 1; j >= 0; j--) if (aims[j].t < AIM_T) aims.splice(j, 1);
+  if (snipe) { snipe = null; snipeHold = 0; }
+  aimOff = true; chestT = 0; chestFired = msWas = rkWas = rkWait = ltWas = rtWas = held[1] = held[-1] = waiting[1] = waiting[-1] = false; pend[1] = pend[-1] = -1;
+  buzz(0, 0.25, 50); navigator.vibrate?.(15);
+}
+let aimOff = false; const pend: Record<number, number> = { 1: -1, [-1]: -1 }; // pend: s a BEAM press has waited for the other one (both within CHORD s = chest beam), -1 = none
+const CHORD = 0.15;
+const aiming = () => !!snipe || chestT > 0 || msWas || aims.some((a) => a.t < AIM_T);
+addEventListener('keydown', (e) => { if (e.code === 'Escape' && aiming()) cancelAim(); });
+const padActions: Record<number, () => void> = { 9: actions.KeyP, 3: actions.KeyC, 17: actions.KeyH, 1: () => { if (aiming()) cancelAim(); else suit.ask = 'stop'; }, 2: () => (suit.ask = 'cut') };
 let holdReset = 0; // s Create / View is held: 1 s = back to the start
 /** A pulse on the pad in use; the steady thrust rumble waits for it. */
 function buzz(strong: number, weak: number, ms: number) {
@@ -1143,6 +1154,14 @@ function drawTargets() {
   for (const i of detected.keys()) box(i, 'rgba(120,255,160,0.95)');
   c.lineWidth = 1.5;
   for (const i of locked) box(i, 'rgba(255,60,60,0.95)');
+  { // the one a held weapon will go to: thick, with corner marks
+    const go = msWas ? missileLock() : aims.find((a) => a.t < AIM_T)?.i ?? (chestT > 0 && !snipe ? chestI ?? undefined : undefined);
+    if (go !== undefined && alive(go) && scr[go].on) {
+      c.lineWidth = 4; const b = box(go, 'rgba(255,60,60,1)', false, 15, false) + 7, { x, y } = scr[go], l = b * 0.45; c.lineWidth = 3; c.beginPath();
+      for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.moveTo(x + p * b, y + q * (b - l)); c.lineTo(x + p * b, y + q * b); c.lineTo(x + p * (b - l), y + q * b); }
+      c.stroke(); c.lineWidth = 1.5;
+    }
+  }
   // Sniper lock: the aim held within 5% of the screen height of a hostile in sight, within the weapon's range. Kept while it stays near the aim.
   if (snipe) {
     if (snipeLock !== null && (!alive(snipeLock) || !scr[snipeLock].on || scr[snipeLock].aim > H * 0.09)) snipeLock = null;
@@ -1276,11 +1295,21 @@ function frame(now: number) {
   // LT fires the left hand / shoulder, RT the right: one shot per press.
   // No weapon fires while its button is down: held = aim and charge, let go = the shot (see the aims loop).
   padUI.set(padKind());
+  if (takeCancel() && !paused) cancelAim();
   for (const btn of padPressed()) { if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
   holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; resetAll(); buzz(0.4, 0.4, 120); }
   if (padKind()) { const d = padDpad(); padUI.update(now, d.x || d.y ? d : { x: inp.lx, y: inp.ly }, Math.max(0, holdReset)); }
+  if (aimOff) { if (inp.lt > 0 || inp.rt > 0 || inp.rk > 0 || inp.ms > 0) inp.lt = inp.rt = inp.rk = inp.ms = 0; else aimOff = false; }
   for (const [sd, v, was] of [[1, inp.lt, ltWas], [-1, inp.rt, rtWas]] as const) { // a press while another weapon is being aimed counts once that one is done
-    if (!v) waiting[sd] = false; else if (!paused && (!was || waiting[sd])) { waiting[sd] = !!snipe && snipe.kind === 'rocket'; if (!waiting[sd]) fire(sd); }
+    if (!v) waiting[sd] = false; else if (!paused && (!was || waiting[sd])) { waiting[sd] = !!snipe && snipe.kind === 'rocket'; if (!waiting[sd]) pend[sd] = 0; }
+  }
+  // A single BEAM waits CHORD s for the other one, so both together go straight to the chest beam; a tap does not wait.
+  const chord = inp.lt > 0 && inp.rt > 0 && reload.chest <= 0 && chestReady();
+  for (const sd of [1, -1] as const) {
+    if (pend[sd] < 0) continue;
+    if (paused || chord) { pend[sd] = -1; continue; }
+    pend[sd] += real;
+    if (!(sd === 1 ? inp.lt : inp.rt) || pend[sd] >= CHORD || reload.chest > 0 || !chestReady()) { pend[sd] = -1; fire(sd); }
   }
   if (inp.rk <= 0 || paused) rkWait = false; else if (!rkWas || (rkWait && reload.rocket <= 0)) { rkWait = reload.rocket > 0; pressRocket(); } // pressed while reloading: aims as soon as it is ready
   rkWas = inp.rk > 0;
@@ -1382,6 +1411,9 @@ function frame(now: number) {
   takeoffBtn.hidden = !(suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only, in the place of the right stick
   document.body.classList.toggle('grounded', !takeoffBtn.hidden);
   missileBtn.classList.toggle('ready', missileLock() !== undefined);
+  { const near = lockIn(BEAM_RANGE) !== undefined, any = lockIn(Infinity) !== undefined, tag = (b: HTMLElement, auto: boolean, far = false) => { const t = auto ? 'AUTO' : far ? '멀다' : 'AIM'; if (b.dataset.tag !== t) { b.dataset.tag = t; b.classList.toggle('auto', auto); b.classList.toggle('far', far); } };
+    for (const b of beamBtns) tag(b, near, !near && any); tag(rocketBtn, lockIn(LOCK_RANGE * 1.2) !== undefined && drill !== 'rocket');
+    const w = weaponTouch(); document.body.classList.toggle('aiming', w.held && !paused && !aimOff); document.body.classList.toggle('dropping', w.over); }
   for (const [b, left, all] of [[rocketBtn, reload.rocket, cfg.rocketReload], [beamBtns[0], reload.chest, cfg.chestReload], [beamBtns[1], reload.chest, cfg.chestReload]] as const) {
     b.classList.toggle('cool', left > 0); if (left > 0) b.style.setProperty('--cd', (1 - left / all).toFixed(3)); }
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.

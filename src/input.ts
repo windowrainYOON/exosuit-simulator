@@ -93,6 +93,11 @@ function readKeys(): Input {
 
 const touch: Input = { ...ZERO_INPUT };
 const triggerHeld = { lt: false, rt: false, rk: false };
+let cancelled = false; const over = new Set<string>(); // weapon buttons whose finger is on the cancel mark
+/** A held weapon was let go on the cancel mark since the last call. */
+export function takeCancel() { const c = cancelled; cancelled = false; return c; }
+/** Weapon buttons held on the touch screen, and whether a finger is on the cancel mark. */
+export const weaponTouch = () => ({ held: triggerHeld.lt || triggerHeld.rt || triggerHeld.rk || touch.ms > 0, over: over.size > 0 });
 const stick = () => ({ x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } });
 /** Drag on a held BEAM or ROCKET button, x right / y up, -1..1 (fine aim). */
 export const fireStick = { lt: stick(), rt: stick(), rk: stick() };
@@ -163,19 +168,28 @@ export function setupTouch(root: HTMLElement) {
     zone.addEventListener('pointercancel', end);
     zone.addEventListener('lostpointercapture', end); // hidden under the thumb (the right stick on touching down)
   }
+  // Cancel: with a weapon held, a mark under each column of buttons; sliding the finger onto it and letting go there fires nothing.
+  const marks = [...root.querySelectorAll<HTMLElement>('.cancel')];
+  const slide = (id: string, e: PointerEvent) => {
+    const on = marks.some((k) => { const r = k.getBoundingClientRect(); return Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) < r.width / 2 + 10; });
+    if (on) over.add(id); else over.delete(id);
+  };
+  const lift = (id: string) => { if (over.delete(id)) cancelled = true; };
   for (const t of ['lt', 'rt', 'rk'] as const) {
     const b = root.querySelector<HTMLElement>(`.trig.${t}`)!;
     const on = (v: boolean) => () => { triggerHeld[t] = v; b.classList.toggle('on', v); if (!v) fireStick[t].set(0, 0); };
     let x0 = 0, y0 = 0;
     b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); x0 = e.clientX; y0 = e.clientY; on(true)(); });
     // Held BEAM or ROCKET button doubles as a small joystick (sniper fine aim): drag from the press point, 60 px = full.
-    b.addEventListener('pointermove', (e) => { if (triggerHeld[t]) fireStick[t].set(Math.max(-1, Math.min(1, (e.clientX - x0) / 60)), Math.max(-1, Math.min(1, (y0 - e.clientY) / 60))); });
-    b.addEventListener('pointerup', on(false));
-    b.addEventListener('pointercancel', on(false));
+    b.addEventListener('pointermove', (e) => { if (triggerHeld[t]) slide(t, e); if (triggerHeld[t]) fireStick[t].set(Math.max(-1, Math.min(1, (e.clientX - x0) / 60)), Math.max(-1, Math.min(1, (y0 - e.clientY) / 60))); });
+    b.addEventListener('pointerup', () => { lift(t); on(false)(); });
+    b.addEventListener('pointercancel', () => { over.delete(t); on(false)(); });
   }
   const ms = root.querySelector<HTMLElement>('.msl')!;
   const setMs = (v: boolean) => () => { touch.ms = v ? 1 : 0; ms.classList.toggle('on', v); };
   ms.addEventListener('pointerdown', (e) => { ms.setPointerCapture(e.pointerId); setMs(true)(); });
+  ms.addEventListener('pointermove', (e) => { if (touch.ms) slide('ms', e); });
+  ms.addEventListener('pointerup', () => lift('ms'));
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) ms.addEventListener(t, setMs(false));
   const to = root.querySelector<HTMLElement>('.takeoff')!; // take-off button (shown on the ground only)
   const setTo = (v: number) => () => { touch.to = v; to.classList.toggle('on', v > 0); };
