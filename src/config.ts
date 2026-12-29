@@ -97,8 +97,9 @@ export const cfg = {
   // Landing
   hardLandSpeed: 3, // m/s vertical
   // Lands by itself: slowing down without a break through landBelow, still slowing landAfter s later, less than landHeight above the
-  // ground or a roof. It touches down at landRun m/s and walks to a stop. Arms spread, or a fresh push on the sticks, calls it off.
-  landBelow: 70 / 3.6, landAfter: 1, landHeight: 30, landRun: 2.4, landWalk: 1.25,
+  // ground or a roof. Reverse thrust (landG) brings it to landRun, it drops at up to landDrop m/s, hits the ground running and runs
+  // the rest off (rollDown m/s^2). Arms spread, or a fresh push on the sticks, calls it off.
+  landBelow: 70 / 3.6, landAfter: 0.4, landHeight: 10, landRun: 40 / 3.6, landG: 1.5, landDrop: 9, rollDown: 5.5,
   crashSpeed: 8, // m/s into a building wall: slower scrapes along it, faster gets the wall brake
   wallLook: 0.8, // s: a wall this close ahead at more than crashSpeed brakes the suit to a stop in front of it
   wallBrakeG: 15, // max wall-brake deceleration in g; whatever is left at contact is a crash (stop, stun)

@@ -81,7 +81,7 @@ export class Suit {
   get stopping() { return this.stopV0 > 0; }
   autoLand = false; // coming down to land by itself
   rolling = 0; // ground: s since such a landing while it walks to a stop, 0 = not
-  private landV = 0; private landH = 0; private landLatch = false; private slowT = 0; private slowRate = 0; private lastV = 0; private fromFast = false;
+  private landV = 0; private landLatch = false; private slowT = 0; private slowRate = 0; private lastV = 0; private fromFast = false;
   private toSpent = false; // the press that launched is still down: it does not charge the next take-off
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
   launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
@@ -201,7 +201,7 @@ export class Suit {
     if (this.stopLatch) { if (Math.max(inp.ly, inp.ry) < 0.12 || this.mode !== 'hover') this.stopLatch = false; else inp = { ...inp, ly: Math.min(inp.ly, 0), ry: Math.min(inp.ry, 0) }; }
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp, ask = this.ask; this.ask = null;
     // Settled on the ground (not climbing): walk. Off the ground again (roof edge, launch): hover.
-    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; this.lastLook = this.look; this.follow = false; if (this.autoLand) this.rolling = 1e-6, this.landV = Math.hypot(this.vel.x, this.vel.z); this.autoLand = false; }
+    if (this.mode === 'hover' && this.onGround && this.stun <= 0 && !this.slam && armThrottle(xL, xR) <= 0) { this.mode = 'ground'; this.groundLatch = true; this.lastLook = this.look; this.follow = false; if (this.autoLand) this.rolling = 1e-6; this.autoLand = false; }
     if (this.mode === 'ground') { this.groundStep(inp, dt); return; }
     const wasHover = this.mode === 'hover';
     const sx = clamp(xL + xR, -1, 1); // + = lean left
@@ -312,7 +312,7 @@ export class Suit {
       if (this.faceLook || (this.follow && Math.hypot(sx, sy) < 0.15)) { if (turn(this.look)) this.follow = false; }
       else if (!vert && Math.hypot(sx, sy) >= 0.15 && !(this.stopLatch && sy > 0)) { turn(this.look + Math.atan2(sx * (1 - steer), -sy)); this.follow = false; }
       if (this.stopping || this.autoLand) { // the body leans back against the push, feet ahead
-        const back = this.stopping ? 10 + 45 * (this.stopA / (cfg.stopMaxG * g)) : clamp(5 + 2.6 * (Math.hypot(this.vel.x, this.vel.z) - cfg.landRun), 4, 30);
+        const back = this.stopping ? 10 + 45 * (this.stopA / (cfg.stopMaxG * g)) : clamp(6 + 6 * (Math.hypot(this.vel.x, this.vel.z) - cfg.landRun), 6, 34);
         pitch = -back; lean = 0; trig = 0; this.vsCmd = 0;
       }
       // The lean is the view's (rotation.z < 0 leans the head toward +X, left), whichever way the body faces.
@@ -569,9 +569,9 @@ export class Suit {
       }
     } else if (this.autoLand && hover) {
       const h = Math.max(0, this.pos.y - cfg.comHeight - this.floorBelow()), hv = new Vector3(this.vel.x, 0, this.vel.z), hs = hv.length();
-      const k = clamp(h / Math.max(this.landH, 1), 0, 1) ** 0.7, want = cfg.landRun + Math.max(0, this.landV - cfg.landRun) * k;
-      const dir = hs > 0.3 ? hv.divideScalar(hs) : new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
-      force.copy(dir).multiplyScalar(m * clamp(5 * (want - hs), -9, 4)); force.y = m * clamp(4 * (-(0.9 + Math.min(5.5, 0.7 * h)) - this.vel.y), -8, 16);
+      const dir = hs > 0.3 ? hv.divideScalar(hs) : new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)), braking = hs > cfg.landRun + 0.8;
+      const drop = braking ? 2 : Math.min(cfg.landDrop, 3.5 + 1.3 * h); // brakes first, then straight down onto the feet
+      force.copy(dir).multiplyScalar(m * clamp(8 * (Math.min(cfg.landRun, this.landV) - hs), -cfg.landG * g, 3)); force.y = m * clamp(9 * (-drop - this.vel.y), -14, 26);
       this.push(force, m, 0);
       for (const [F, side] of [[this.FL, 1], [this.FR, -1]] as const) { // the palms hold it level: down, a little out and ahead
         F.set(-Math.cos(this.heading) * side, 0, Math.sin(this.heading) * side).multiplyScalar(0.45).addScaledVector(Y, 1).addScaledVector(dir, -0.35).multiplyScalar(0.14 * m * g); this.Ffeet.sub(F);
@@ -655,7 +655,7 @@ export class Suit {
       if (this.launchT > 0) { this.jumping = this.jumped = true; this.vel.y = cfg.jumpSpeed; this.launchT = 0; }
       this.toSpent = false;
     }
-    if (this.rolling && (inp.to > 0.5 || Math.hypot(xL, yL) > 0.3 || this.rolling > 4)) this.rolling = 0;
+    if (this.rolling && (inp.to > 0.5 || Math.hypot(xL, yL) > 0.3 || this.rolling > 5)) this.rolling = 0;
     const hs = Math.hypot(this.vel.x, this.vel.z);
     if (launch) this.launchKind = this.running ? 'run' : hs > 0.5 ? 'move' : 'stand';
     if (launch && this.running) { // running take-off: lean into flight, straight into cruise along the run
@@ -672,12 +672,12 @@ export class Suit {
       this.vel.y = cfg.launchSpeed;
       this.altHold = this.pos.y + cfg.launchAlt;
       this.launchLatch = this.launched = true; this.launchAge = 0;
-    } else if (this.rolling) { // after an automatic landing: a few steps, slower and slower
-      const t = this.rolling += dt, sm = (x: number) => { const q = clamp(x, 0, 1); return q * q * (3 - 2 * q); };
-      const v = (this.landV + (cfg.landWalk - this.landV) * sm(t / 1.0)) * (1 - sm((t - 1.9) / 1.0)); this.running = false;
+    } else if (this.rolling) { // after an automatic landing: it runs the rest of the speed off
+      this.rolling += dt; const w = this.wallAhead(), d = w ? w.t * hs - 1 : Infinity;
+      const v = Math.max(0, hs - Math.max(cfg.rollDown, (hs * hs) / (2 * Math.max(d, 0.1))) * dt); this.running = v > 4.2;
       this.look -= cfg.lookRate * xR * dt; this.lastLook = this.look;
       this.vel.set(Math.sin(this.heading) * v, 0, Math.cos(this.heading) * v);
-      if (t > 2.9) this.rolling = 0;
+      if (v < 0.05) this.rolling = 0;
     } else {
       const mx = xL, my = yL, mag = Math.min(Math.hypot(mx, my), 1);
       this.look -= cfg.lookRate * xR * dt; // right stick right = view turns right
@@ -744,7 +744,7 @@ export class Suit {
     else if (this.slowRate > 0.3) this.fromFast = false;
     this.slowT = this.fromFast && V < cfg.landBelow && this.slowRate < -0.5 && armThrottle(inp.lx, inp.rx) < 0.1 ? this.slowT + dt : 0;
     if (this.slowT < cfg.landAfter || h > cfg.landHeight || h < 0.5) return;
-    this.autoLand = this.landLatch = true; this.slowT = 0; this.landV = Math.max(cfg.landRun, Math.hypot(this.vel.x, this.vel.z)); this.landH = h;
+    this.autoLand = this.landLatch = true; this.slowT = 0; this.landV = Math.hypot(this.vel.x, this.vel.z);
     if (this.mode === 'cruise') { this.mode = 'hover'; this.vClimb = this.looping = this.gcas = this.gcasFail = false; this.rollAcc = this.inv = this.climbT = 0; this.altHold = null; }
     if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = this.look = this.lastLook = Math.atan2(this.vel.x, this.vel.z);
   }
@@ -800,11 +800,11 @@ export class Suit {
     }
     const wasGround = this.onGround;
     this.onGround = feetY < 0.01;
-    if (this.onGround && !wasGround && this.vel.y < -0.3 && this.vel.y >= -cfg.hardLandSpeed) this.softLanded = true;
+    if (this.onGround && !wasGround && this.vel.y < -0.3 && (this.autoLand || this.vel.y >= -cfg.hardLandSpeed)) this.softLanded = true;
     if (feetY < 0) {
       this.pos.y -= feetY;
       this.slam = false;
-      if ((this.vel.y < -cfg.hardLandSpeed && !this.jumping) || this.mode === 'fall') { this.stun = cfg.hardLandTime; this.hardLanded = true; } // a free fall always lands hard
+      if ((this.vel.y < -cfg.hardLandSpeed && !this.jumping && !this.autoLand) || this.mode === 'fall') { this.stun = cfg.hardLandTime; this.hardLanded = true; } // a free fall always lands hard
       if (this.vel.y < 0) this.vel.y = 0;
       if (this.hardLanded || this.mode === 'flip' || this.mode === 'fall') { this.vel.set(0, 0, 0); this.mode = 'hover'; }
       else if (this.mode === 'cruise') { // grazing touch: skid on, slow down in hover

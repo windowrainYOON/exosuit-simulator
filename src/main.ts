@@ -19,6 +19,7 @@ import { nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS 
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import { PadUI } from './padui';
+import { lay, type Look, lookW, mirrored, pick, toward } from './variety';
 import { BodyMotion, FootLock, shoulderGive, Weight, WEIGHT } from './body';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
@@ -291,8 +292,16 @@ animsP.then((a) => (anims = a));
 let vertS = 0; // hover straight up / down: share of the arms-down pose
 let locoPh = 0, animT = 0, animW = 0, gSpd = 0, shotW = 0, chestFireT = 0;
 const CRUISE_LEGS_OUT = 0.025; // rad of hip roll away from the midline in cruise: the clip's soles are 2.3 cm apart, this makes ~6.5 cm (legs ~3 cm)
-let shot: { name: string; t: number; mode: string; rate: number } | null = null; // one-shot clip after an event (landing, launch, jump, ...)
-const startShot = (name: string, rate = 1, t0 = 0) => { shot = { name, t: t0, mode: suit.mode, rate }; };
+let shot: { name: string; t: number; mode: string; rate: number; mirror: boolean } | null = null; // one-shot clip after an event (landing, launch, jump, ...)
+const startShot = (name: string, rate = 1, t0 = 0, mirror = false) => { shot = { name, t: t0, mode: suit.mode, rate, mirror }; };
+// One of the ways to do a manoeuvre (src/variety.ts): its clip, or `clip`, maybe mirrored, and its look on top.
+let look: { l: Look; t: number; kind: string } | null = null, lookK = 0;
+function perform(kind: string, clip: string | null, o: { fast?: boolean; side?: number; rate?: number; t0?: number } = {}) {
+  const p = pick(kind, o), w = p.way, n = w.clip ?? clip;
+  if (n) startShot(n, (o.rate ?? 1) * (w.rate ?? 1), w.t0 ?? o.t0 ?? 0, p.mirror);
+  look = w.look ? { l: p.mirror ? mirrored(w.look) : w.look, t: 0, kind } : null;
+  return p;
+}
 // Weapon arm clips after a shot, per arm (0 = left): the fire, recoil and lower clips play in turn, the arm still on `at`.
 const armSeq: ({ names: string[]; t: number; at: THREE.Vector3 } | null)[] = [null, null];
 const armSfx = (side: number) => (side === 1 ? '_L' : '_R'), wpnPre = () => (suit.mode === 'cruise' ? 'Cruise_' : '');
@@ -811,7 +820,8 @@ const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir
 let killYaw = 0, killPitch = 0; const tmpQ = new THREE.Quaternion();
 const BODY_FOV = 44; // body cam of the hand beam: narrow, so the hand is large in the picture
 let atkV = 0, bodyCam = 0, atkSideS = 1, chestS = 0, atkChest = false; // eased shoulder, eased chest framing; the last attack was the chest beam
-let wasLand = false;
+let wasLand = false, wasRoll = false, hitT = 9; // hitT: s since a hard landing
+const turnSide = () => (Math.abs(turnW) > 0.4 ? Math.sign(turnW) : 0);
 let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0, camTilt = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
@@ -821,7 +831,7 @@ let lastMode = suit.mode;
 let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama state
 
 function resetAll() {
-  suit.reset();
+  suit.reset(); look = null; hitT = 9;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -848,7 +858,7 @@ function toggleGui() {
 }
 
 const actions: Record<string, () => void> = {
-  KeyR: resetAll,
+  KeyR: () => startOver(),
   KeyP: () => (paused = !paused),
   KeyT: () => (slow = !slow),
   KeyG: toggleGui,
@@ -1251,7 +1261,9 @@ const training = new Training({
   pause: (v) => (paused = v),
 });
 
-const padUI = new PadUI({ paused: () => paused, pause: (v) => (paused = v), reset: resetAll, listOpen: () => training.open, list: (v) => training.show(v), mission: () => (training.now ? { again: () => training.redo(), next: () => training.next() } : null) });
+/** The reset button: back to the start, and the training from its first mission, nothing checked. */
+function startOver() { paused = false; resetAll(); shot = look = null; training.restart(); }
+const padUI = new PadUI({ paused: () => paused, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open, list: (v) => training.show(v), mission: () => (training.now ? { again: () => training.redo(), next: () => training.next() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -1303,7 +1315,7 @@ function frame(now: number) {
   padUI.set(padKind());
   if (takeCancel() && !paused) cancelAim();
   for (const btn of padPressed()) { if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
-  holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; resetAll(); buzz(0.4, 0.4, 120); }
+  holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; startOver(); buzz(0.4, 0.4, 120); }
   if (padKind()) { const d = padDpad(); padUI.update(now, d.x || d.y ? d : { x: inp.lx, y: inp.ly }, Math.max(0, holdReset)); }
   if (aimOff) { if (inp.lt > 0 || inp.rt > 0 || inp.rk > 0 || inp.ms > 0) inp.lt = inp.rt = inp.rk = inp.ms = 0; else aimOff = false; }
   for (const [sd, v, was] of [[1, inp.lt, ltWas], [-1, inp.rt, rtWas]] as const) { // a press while another weapon is being aimed counts once that one is done
@@ -1367,34 +1379,36 @@ function frame(now: number) {
     suit.water = waterAt(suit.pos.x, suit.pos.z);
     suit.faceLook = aims.length > 0 || chestT > 0 || !!snipe || stance > 0;
     for (let n = 0; acc >= DT && n < 8; n++) {
-      const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y; // vy0: the fall speed before a touchdown
+      const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y, vy0v = suit.vel.length(); // vy0: the fall speed before a touchdown
       suit.step(inp);
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
       training.tick();
-      if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
-      if (suit.jumpLanded) startShot('Jump_Land'), body.beat('land', 0.6);
+      if (suit.jumped) perform('jump', 'Jump_Start', { rate: 1.6, fast: suit.running }); // the clip's air time squeezed into the ~0.8 s jump
+      if (suit.jumpLanded) perform('jumpLand', 'Jump_Land'), body.beat('land', 0.6);
       if (suit.launched) { // sprung off the ground (clip from the take-off: run = into cruise, on the move = into hover, standing = soft lift); in the air: launch kick
         landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60); body.beat('launch'); buzz(0.9, 0.7, 240);
-        if (wasMode !== 'ground') startShot('Launch');
-        else if (suit.launchKind === 'run') startShot(((locoPh % 1) + 1) % 1 < 0.5 ? 'Run_Takeoff' : 'Run_Takeoff_M', 1, 0.8); // past the run-up steps; _M leads with the other foot
-        else startShot(suit.launchKind === 'move' ? 'Run_Takeoff_Hover' : 'Takeoff_Soft', 1, suit.launchKind === 'move' ? 0.8 : 1); // past the crouch (the charge did it)
+        if (wasMode !== 'ground') perform('takeoff', 'Launch');
+        else if (suit.launchKind === 'run') perform('runoff', ((locoPh % 1) + 1) % 1 < 0.5 ? 'Run_Takeoff' : 'Run_Takeoff_M', { t0: 0.8 }); // past the run-up steps; _M leads with the other foot
+        else if (suit.launchKind === 'move') perform('runoff', 'Run_Takeoff_Hover', { t0: 0.8 }); else perform('takeoff', 'Takeoff_Soft', { t0: 1 }); // past the crouch (the charge did it)
       }
-      if (suit.mode === 'cruise' && wasMode === 'hover') { startShot('Hover_To_Cruise'); body.beat('cruise'); later(0.12, () => { shotCam.shoot('blast', 0, 0.9); buzz(0.7, 0.7, 260); navigator.vibrate?.(50); }); }
-      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed && !suit.autoLand) startShot(suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop'), body.beat('brake', 0.5); // low: flare upright, legs down to land
-      else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) { startShot('Relight'); body.beat('relight'); later(0.1, () => { landShake = Math.max(landShake, 0.3); buzz(0.9, 0.8, 260); }); }
-      if (suit.autoLand && !wasLand) startShot('Cruise_Brake_Land'), body.beat('brake', 0.45), buzz(0.4, 0.3, 200); // lands by itself: flares upright, legs down
+      if (suit.mode === 'cruise' && wasMode === 'hover') { perform('cruise', 'Hover_To_Cruise', { side: turnSide() }); body.beat('cruise'); later(0.12, () => { shotCam.shoot('blast', 0, 0.9); buzz(0.7, 0.7, 260); navigator.vibrate?.(50); }); }
+      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed && !suit.autoLand) perform('stop', suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop', { side: turnSide() }), body.beat('brake', 0.5); // low: flare upright, legs down to land
+      else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) { perform('relight', 'Relight'); body.beat('relight'); later(0.1, () => { landShake = Math.max(landShake, 0.3); buzz(0.9, 0.8, 260); }); }
+      if (suit.autoLand && !wasLand) perform('approach', 'Cruise_Brake_Land', { side: turnSide() }), body.beat('brake', 0.4), buzz(0.6, 0.4, 260); // lands by itself: brakes hard, then drops
       wasLand = suit.autoLand;
-      if (suit.mode === 'fall' && wasMode !== 'fall' && !suit.crashed) body.beat('cut');
+      if (suit.mode === 'fall' && wasMode !== 'fall' && !suit.crashed) perform('cut', null), body.beat('cut');
+      if (suit.mode === 'flip' && wasMode !== 'flip') perform('tumble', null);
+      if (suit.rollArmed && !wasRoll) perform('roll', null); wasRoll = !!suit.rollArmed;
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel, color: DUST_HEX });
-      if (suit.hardLanded) landShake = 0.4, hardPose = 1.3, startShot('Land_Hard');
+      if (suit.hardLanded) { const big = -vy0 > 9; landShake = big ? 0.6 : 0.4; hardPose = big ? 1.3 : 0.9; hitT = 0; perform(big ? 'hero' : 'hard', null); buzz(1, big ? 1 : 0.6, big ? 380 : 220); navigator.vibrate?.(big ? [90, 40, 50] : 60); }
       if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
-      if (suit.softLanded && suit.autoLand) softDip = 0.3, shot = null, body.beat('land', 0.55), weight.push('stop', 0.7), buzz(0.6, 0.3, 140); // on one foot and on, walking
-      else if (suit.softLanded) softDip = 0.45, startShot('Land_Soft'), body.beat('land', 0.8), buzz(0.6, 0.3, 140);
-      if (suit.braked) { brakeFlash = 1; startShot('Emergency_Stop'); body.beat('brake'); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }
+      if (suit.softLanded && suit.autoLand) shot = null, gSpd = Math.hypot(suit.vel.x, suit.vel.z), wasRun = true, runFor = 0.5, body.beat('land', 0.9), weight.push('stop', 1.3), landShake = Math.max(landShake, 0.3), buzz(0.9, 0.5, 220), navigator.vibrate?.(50); // hits the ground running
+      else if (suit.softLanded) softDip = 0.45, perform('land', 'Land_Soft'), body.beat('land', 0.8), buzz(0.6, 0.3, 140);
+      if (suit.braked) { brakeFlash = 1; perform('emergency', 'Emergency_Stop', { fast: vy0v > 55, side: turnSide() }); body.beat('brake', 0.6); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }
     }
   }
 
@@ -1443,8 +1457,8 @@ function frame(now: number) {
     animW += ((A ? 1 : 0) - animW) * Math.min(1, real * 10);
     if (A && animW > 0.01) {
       apOn = true;
-      const c = A.clips, L: [string, number, number, boolean][] = []; // name, phase, weight, one-shot
-      const add = (n: string, p: number, w: number, once = false) => { if (w > 1e-3) L.push([n, p, w, once]); };
+      const c = A.clips, L: [string, number, number, boolean, boolean][] = []; // name, phase, weight, one-shot
+      const add = (n: string, p: number, w: number, once = false, m = false) => { if (w > 1e-3) L.push([n, p, w, once, m]); };
       const loop = (n: string) => animT / c[n].dur;
       // The base takes what the parts leave; parts past a total of 1 are scaled down.
       const blend = (base: string, parts: [string, number][], k: number) => {
@@ -1459,13 +1473,13 @@ function frame(now: number) {
       if (suit.mode === 'flip') add('Tumble', loop('Tumble'), rem), rem = 0;
       else if (suit.slam) add('Slam', loop('Slam'), rem), rem = 0;
       if (shot) { // one-shot: ends a little before its last frame, or early when the state it belongs to is left
-        shot.t += real * shot.rate;
+        shot.t += real * shot.rate * (shot.name === 'Land_Hero' && shot.t > 1.05 && shot.t < 1.65 ? 0.6 : 1); // heavy: it takes its time to push itself up
         if (suit.stopping && shot.name === 'Emergency_Stop') shot.t = Math.min(shot.t, 0.55); // braced for as long as it brakes
         const land = shot.name.startsWith('Land_') || shot.name === 'Jump_Land', d = c[shot.name].dur;
         const gone = land ? !suit.onGround || gSpd > 0.5 : suit.autoLand && shot.t > 1.15 ? true /* the flare; then it hangs from its feet, palms down */ : shot.name === 'Launch' ? suit.mode !== 'hover' : suit.mode !== shot.mode;
-        shotW += ((gone || shot.t > d - 0.2 ? 0 : 1) - shotW) * Math.min(1, real * 10);
+        shotW += ((gone || shot.t > d - 0.2 ? 0 : 1) - shotW) * Math.min(1, real * (hitT < 0.4 ? 60 : 10));
         if (shot.t > 0.1 && shotW < 0.01) shot = null;
-        else { const w = shotW * rem; add(shot.name, shot.t / d, w, true); rem -= w; }
+        else { const w = shotW * rem; add(shot.name, shot.t / d, w, true, shot.mirror); rem -= w; }
       }
       if (chestPose > 0) { // chest beam: charge after the turn to the target, fire, then hold while the buttons stay down
         const g = suit.onGround ? '_Ground' : '', w = chestPose * rem;
@@ -1526,8 +1540,18 @@ function frame(now: number) {
             ['Cruise_Turn_L', sx], ['Cruise_Turn_R', -sx], ['Cruise_Pull', pull], ['Cruise_Push', -suit.pullG / 2]], rem);
         }
       } else if (rem > 0.001 && suit.mode === 'fall') blend('Fall_Arch', [['Fall_Dive', suit.diveS]], rem);
-      for (const [n, p, w, once] of L) addClip(ap, A, n, p, w, once);
+      for (const [n, p, w, once, m] of L) addClip(ap, A, n, p, w, once, m);
       finish(ap, L.reduce((t, x) => t + x[2], 0) || 1);
+      // The look of this way of doing it (src/variety.ts), held as long as the manoeuvre lasts.
+      lookK = 0; hitT += real * ts;
+      if (look) {
+        const hold = (look.kind === 'emergency' && suit.stopping) || (look.kind === 'roll' && !!suit.rollArmed) || (look.kind === 'approach' && suit.autoLand && Math.hypot(suit.vel.x, suit.vel.z) > cfg.landRun + 0.8), g = suit.mode === 'ground' && gSpd > 0.6 && look.kind !== 'approach';
+        look.t += real * ts * (g ? 3 : 1); if (hold) look.t = Math.min(look.t, look.l.t[1]);
+        lookK = lookW(look.l, look.t, hold); lay(ap, look.l, lookK * (look.kind === 'approach' && suit.onGround ? 0 : 1));
+        if (look.t > look.l.t[2]) look = null;
+      }
+      // Tonnes hitting the ground: the trunk is thrown down past the pose, comes back and settles; the knees give with it.
+      if (hitT < 1.2) { const k = Math.exp(-5 * hitT) * Math.cos(12 * hitT - 0.9); ap.chest.multiply(tmpQ.setFromAxisAngle(X, 0.42 * k)); for (const d of ap.th) d.applyAxisAngle(X, -0.12 * k); }
       // The weight goes first: forward into a start, back against a stop, and the whole body into a curve, feet outside.
       const onFoot = suit.mode === 'ground' && suit.onGround && !suit.jumping, V = Math.hypot(suit.vel.x, suit.vel.z), eg = 1 - Math.exp(-real * 7);
       gLean += ((onFoot ? THREE.MathUtils.clamp(((V - lastV) / Math.max(real, 1e-3) / 9.81) * 0.2, -0.2, 0.24) * (move ? 0.3 : 1) : 0) - gLean) * eg; lastV = V;
@@ -1677,7 +1701,9 @@ function frame(now: number) {
       const free = 1 - Math.min(1, bo.pu), fwd = -(bo.ax * free + body.hand[i][0]), out = (o1 * bo.ao + bo.as) * free + o1 * body.hand[i][1];
       for (const [d, k] of [[dir, 1], [foreT, 1.25]] as const) d.applyAxisAngle(X, fwd * k - (d === foreT ? bo.el : 0)).applyAxisAngle(FWD, out * (d === dir ? 1 : 0.8));
     }
-    const aw = aim || wpnOn[i] ? 30 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
+    const lk = look && !aim && !wpnOn[i] && !pointing[i] ? look.l[i === 0 ? 'L' : 'R'] : undefined, lkP = lk && look!.l.palms ? lookK : 0;
+    if (lk) toward(dir, lk[0], lookK), toward(foreT, lk[1], lookK);
+    const aw = aim || wpnOn[i] ? 30 : hitT < 0.5 ? 42 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, aw], [a.fore, a.fv, foreT, aw * 0.6]] as const) {
         v.addScaledVector(t.clone().sub(p), w * w * h).addScaledVector(v, -2 * 0.6 * w * h);
@@ -1692,7 +1718,7 @@ function frame(now: number) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
       const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
       handThr[i] = !!suit.vert || jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
-      const want: HandState = (wpnOn[i] && wpnPalm[i]) || (bodyArm && bo.pu > 0.3) ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise' && suit.mode !== 'fall') ? 'fist' : 'thrust'; // cruise: always open
+      const want: HandState = (wpnOn[i] && wpnPalm[i]) || (bodyArm && bo.pu > 0.3) || lkP > 0.3 ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise' && suit.mode !== 'fall') ? 'fist' : 'thrust'; // cruise: always open
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
       let h;
       if (hs.clip) {
@@ -1712,7 +1738,7 @@ function frame(now: number) {
       handCurl[i] = h.curl;
     }
     const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist, or a hand that aims, fires no palm plume
-    a.f.set(fistNow || pointing[i] || suit.mode === 'fall' ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6) + (bodyArm ? 0.9 * bo.pu : 0)) * thrustFeel.plume * body.plume[i]);
+    a.f.set(fistNow || pointing[i] || suit.mode === 'fall' ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6) + Math.max(bodyArm ? 0.9 * bo.pu : 0, 1.1 * lkP)) * thrustFeel.plume * body.plume[i]);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += (((snipe?.kind === 'rocket' && snipe.side === (i === 0 ? 1 : -1)) || aims.some((x) => x.rk && x.side === (i === 0 ? 1 : -1)) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
@@ -1751,7 +1777,7 @@ function frame(now: number) {
       if (suit.mode === 'cruise') t[1] += (li === 0 ? 1 : -1) * CRUISE_LEGS_OUT * animW; // cruise: the clip's legs, spread a little so they do not touch
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
-    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
+    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hitT < 0.5 ? 38 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     const lt = (li === 0 ? -1 : 1) * bo.lt;
     l.hip.rotation.set(l.q[0] + bo.lp + lt - 0.5 * (bo.kn + body.knee[li]), 0, l.q[1] + bo.lr);
     l.knee.rotation.set(Math.max(0, l.q[2] + bo.kn + body.knee[li]), 0, 0);
@@ -1803,6 +1829,22 @@ function frame(now: number) {
       l.knee.rotation.x = THREE.MathUtils.lerp(l.knee.rotation.x, kb, k);
     }
   } else if (!suit.onGround) feetOn.reset();
+
+  // The fist of a superhero landing stands on the floor: the arm is solved to it, the elbow giving as the trunk comes down.
+  if (shot?.name === 'Land_Hero' && suit.onGround && apOn) {
+    const w = THREE.MathUtils.smoothstep(hitT, 0.02, 0.1) * (1 - THREE.MathUtils.smoothstep(hitT, 1.05, 1.45)), i = shot.mirror ? 1 : 0, o = i ? -1 : 1, a = arms[i];
+    if (w > 0.01) {
+      suitObj.updateMatrixWorld(true);
+      const S = a.pivot.getWorldPosition(new THREE.Vector3()), fw = new THREE.Vector3(Math.sin(suit.heading), 0, Math.cos(suit.heading)), lf = new THREE.Vector3(fw.z, 0, -fw.x), floorY = suit.pos.y - cfg.comHeight * suit.up().y;
+      const to = new THREE.Vector3(S.x, floorY + 0.06, S.z).addScaledVector(fw, 0.1).addScaledVector(lf, o * 0.06).sub(S), U = RIG.upperArm, F = RIG.forearm + 0.09, D = THREE.MathUtils.clamp(to.length(), 0.2, U + F - 0.004); to.normalize();
+      const pole = lf.clone().multiplyScalar(o * 0.8).addScaledVector(fw, -0.6); pole.addScaledVector(to, -pole.dot(to)).normalize();
+      const c = (U * U + D * D - F * F) / (2 * U * D), el = to.clone().multiplyScalar(c * U).addScaledVector(pole, U * Math.sqrt(Math.max(0, 1 - c * c))), si = suitObj.quaternion.clone().invert();
+      a.dir.lerp(el.clone().normalize().applyQuaternion(si), w).normalize(); a.fore.lerp(to.multiplyScalar(D).sub(el).normalize().applyQuaternion(si), w).normalize();
+      const cq = rig.root.quaternion.clone().multiply(rig.waist.quaternion).multiply(rig.chest.quaternion), ci = cq.clone().invert();
+      a.pivot.quaternion.copy(ci).multiply(new THREE.Quaternion().setFromUnitVectors(DOWN, a.dir)); // as in the arm loop
+      a.elbow.quaternion.setFromUnitVectors(DOWN, a.fore.clone().applyQuaternion(cq.multiply(a.pivot.quaternion).invert()));
+    }
+  }
 
   // Ankles: on the ground the sole stays parallel to the floor (in a step's swing the toes hang down); in flight
   // the feet point (cruise, dive, vertical climb). Limited to the model's ankle range (-25..45°).

@@ -119,6 +119,8 @@ export class Training {
     this.el.hidden = this.menu.hidden = false; document.body.classList.add('training'); this.el.classList.remove('ok', 'warn', 'sum');
     this.saved.at = id; this.saved.ch = this.ch.id; this.saved.done = false; this.save();
   }
+  /** Forgets all progress and starts at the first mission, as on a first visit. */
+  restart() { if (this.open) { this.wasPaused = false; this.show(false); } this.now = null; this.saved = load(null, false).saved; this.start(CHAPTERS[0]); }
   redo() { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); }
   private blink() { this.veil.classList.remove('on'); void this.veil.offsetWidth; this.veil.classList.add('on'); }
   /** The next mission of the chapter (without a check mark, unless the chapter is flown again), or its summary. */

@@ -11,7 +11,12 @@ export async function loadAnims(): Promise<Anims> {
   const get = async (n: string) => (await fetch(`${import.meta.env.BASE_URL}models/${n}.json`)).json();
   const [a, g] = await Promise.all([get('anims') as Promise<Anims>, get('ground').catch(() => ({ clips: {} })) as Promise<Pick<Anims, 'clips'>>]);
   Object.assign(a.clips, g.clips); // motion capture for the ground (scripts/mocap.py) in place of the library's
+  if (a.clips.Land_Hard) a.clips.Land_Hero = armsSwapped(a.clips.Land_Hard);
   return a;
+}
+/** The same clip with left and right arm (and the chest that carries them) exchanged, the legs as they are. */
+export function armsSwapped(c: Clip): Clip {
+  return { ...c, frames: c.frames.map((f) => { const g = f.slice(); for (let i = 0; i < 6; i++) { const s = i % 3 ? 1 : -1; g[i] = s * f[6 + i]; g[6 + i] = s * f[i]; } g[31] = -f[31]; g[32] = -f[32]; for (const i of [34, 36]) g[i] = f[i + 1], g[i + 1] = f[i]; return g; }) };
 }
 
 /** How far the left foot is ahead of the right in a frame (leg directions; ~m). */
@@ -37,8 +42,15 @@ const V = () => new THREE.Vector3(), Qi = () => new THREE.Quaternion(0, 0, 0, 0)
 export const emptyPose = (): Pose => ({ ua: [V(), V()], fa: [V(), V()], th: [V(), V()], sn: [V(), V()], ank: [0, 0], hips: Qi(), chest: Qi(), curl: [0, 0], cov: [0, 0] });
 
 /** Adds clip `name` at phase p (0..1; wraps, or holds the last frame when `once`) with weight w into `out` (sums; call finish() after). */
-export function addClip(out: Pose, a: Anims, name: string, p: number, w: number, once = false) {
+export function addClip(out: Pose, a: Anims, name: string, p: number, w: number, once = false, mirror = false) {
   if (w <= 0) return;
+  if (mirror) { // seen in a mirror: left and right exchanged
+    const m = emptyPose(); addClip(m, a, name, p, w, once);
+    for (const [o, i] of [[out.ua, m.ua], [out.fa, m.fa], [out.th, m.th], [out.sn, m.sn]] as const) for (const s of [0, 1]) o[s].add(i[1 - s].setX(-i[1 - s].x));
+    for (const s of [0, 1]) { out.ank[s] += m.ank[1 - s]; out.curl[s] += m.curl[1 - s]; out.cov[s] += m.cov[1 - s]; }
+    for (const [o, i] of [[out.hips, m.hips], [out.chest, m.chest]] as const) { i.set(i.x, -i.y, -i.z, i.w); const d = o.dot(i) < 0 ? -1 : 1; o.set(o.x + d * i.x, o.y + d * i.y, o.z + d * i.z, o.w + d * i.w); }
+    return;
+  }
   const c = a.clips[name], n = c.frames.length;
   const x = once ? THREE.MathUtils.clamp(p, 0, 1) * (n - 1) : (((p % 1) + 1) % 1) * n, k = Math.floor(x), f = x - k;
   const A = c.frames[k], B = c.frames[once ? Math.min(k + 1, n - 1) : (k + 1) % n];

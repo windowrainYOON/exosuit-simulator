@@ -19,7 +19,7 @@ export function glyph(kind: Pad, id: Id): string {
 const FACES: [string, Id, string][] = [['.trig.lt', 'lt', 'BEAM'], ['.trig.rt', 'rt', 'BEAM'], ['.trig.rk', 'rb', 'ROCKET'], ['.msl', 'lb', 'MISSILE'], ['.takeoff', 'a', 'TAKE OFF'],
   ['#bar [data-k="KeyR"]', 'sel', ''], ['#bar [data-k="KeyP"]', 'start', ''], ['#bar [data-k="KeyC"]', 'y', ''], ['#bar [data-k="KeyH"]', 'touch', '']];
 const MAP: [Id[], string][][] = [
-  [[['ls'], '비행 (지상: 이동)'], [['lt'], '왼손 빔'], [['lb'], '미사일 (락온 필요)'], [['dpad'], '조준 미세 조정, 메뉴 이동'], [['sel'], '1초: 처음 위치로'], [['touch'], '화면 표시 숨기기']],
+  [[['ls'], '비행 (지상: 이동)'], [['lt'], '왼손 빔'], [['lb'], '미사일 (락온 필요)'], [['dpad'], '조준 미세 조정, 메뉴 이동'], [['sel'], '1초: 처음부터 (훈련도 초기화)'], [['touch'], '화면 표시 숨기기']],
   [[['rs'], '비행 (지상: 시점)'], [['rt'], '오른손 빔'], [['rb'], '로켓'], [['lt', 'rt'], '가슴 빔'], [['start'], '일시정지']],
   [[['a'], '점프, 길게: 이륙'], [['b'], '비상 정지, 낙하 중: 추력 켜기, 조준 중: 취소'], [['x'], '추력 끄기 (자유 낙하)'], [['y'], '1인칭 / 3인칭']],
 ];
@@ -31,7 +31,7 @@ export class PadUI {
   private open = false; private dir = ''; private rep = 0;
   constructor(private h: Hooks) {
     this.el.id = 'padm'; this.el.hidden = true; this.el.setAttribute('role', 'dialog'); this.el.setAttribute('aria-label', '일시정지, 패드 조작표');
-    this.hold.id = 'padh'; this.hold.hidden = true; this.hold.innerHTML = '<span>처음 위치로</span><i></i>'; document.body.append(this.el, this.hold);
+    this.hold.id = 'padh'; this.hold.hidden = true; this.hold.innerHTML = '<span>처음부터 (훈련도 초기화)</span><i></i>'; document.body.append(this.el, this.hold);
   }
   /** A pad came, went or is another make: the buttons change their faces. */
   set(kind: Pad | null) {
@@ -52,7 +52,7 @@ export class PadUI {
     const add = (t: string, f: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', f); this.el.querySelector('.btns')!.append(b); return b; };
     const go = add('계속', () => this.h.pause(false)), m = this.h.mission();
     if (m) { add('미션 다시', () => { this.h.pause(false); m.again(); }); add('다음 미션', () => { this.h.pause(false); m.next(); }); }
-    add('훈련 목록', () => this.h.list(true)); add('처음 위치로', () => { this.h.pause(false); this.h.reset(); });
+    add('훈련 목록', () => this.h.list(true)); add('처음부터 (훈련도 초기화)', () => { this.h.pause(false); this.h.reset(); });
     go.focus({ preventScroll: true });
   }
   private show(v: boolean) { if (v === this.open) return; this.open = v; this.el.hidden = !v; if (v) this.fill(); }

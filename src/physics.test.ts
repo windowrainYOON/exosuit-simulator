@@ -325,22 +325,22 @@ describe('feel fixes', () => {
     const low = (h: number, v = 40) => { const s = cruiseAt(v); s.pos.y = h; return s; };
     const slow = { lx: 0.7, rx: -0.7 };
     const until = (s: Suit, inp: Partial<Input>, f: () => boolean, t = 15) => { for (let i = 0; i < t / DT && !f(); i++) s.step({ ...ZERO_INPUT, ...inp }); return s; };
-    it('slowing on past 70 km/h under 30 m: soft touch, a few steps, stands, with the arms still pulled in', () => {
-      const s = low(25); let soft = false, hard = false; until(s, slow, () => s.autoLand); expect(s.autoLand).toBe(true); expect(s.vel.length()).toBeLessThan(cfg.landBelow);
+    it('slowing on past 70 km/h under 10 m: down in 3 s, hits the ground running, stands, with the arms still pulled in', () => {
+      const s = low(11); let soft = false, hard = false; until(s, slow, () => s.autoLand); expect(s.autoLand).toBe(true); expect(s.vel.length()).toBeLessThan(cfg.landBelow);
       until(s, slow, () => ((soft ||= s.softLanded), (hard ||= s.hardLanded), s.mode === 'ground')); expect([soft, hard]).toEqual([true, false]);
-      const p = s.pos.clone(); expect(s.vel.length()).toBeGreaterThan(1.5); until(s, slow, () => !s.rolling); expect(s.vel.length()).toBeLessThan(0.2);
-      expect(s.pos.distanceTo(p)).toBeGreaterThan(2.5); expect(s.pos.distanceTo(p)).toBeLessThan(6);
+      const p = s.pos.clone(); expect(s.vel.length()).toBeGreaterThan(9); run(s, slow, 0.1); expect(s.running).toBe(true); until(s, slow, () => !s.rolling); expect(s.vel.length()).toBeLessThan(0.2);
+      expect(s.pos.distanceTo(p)).toBeGreaterThan(7); expect(s.pos.distanceTo(p)).toBeLessThan(16);
     });
     it('not when higher, not when only flying level, not over water', () => {
-      const a = low(60); until(a, slow, () => a.autoLand, 9); expect(a.autoLand).toBe(false);
-      const b = low(20, 25); until(b, {}, () => b.autoLand, 10); expect(b.autoLand).toBe(false);
-      const c = low(20); c.water = true; until(c, slow, () => c.autoLand, 9); expect(c.autoLand).toBe(false);
+      const a = low(25); until(a, slow, () => a.autoLand, 9); expect(a.autoLand).toBe(false);
+      const b = low(9, 25); until(b, {}, () => b.autoLand, 10); expect(b.autoLand).toBe(false);
+      const c = low(9); c.water = true; until(c, slow, () => c.autoLand, 9); expect(c.autoLand).toBe(false);
     });
     it('arms spread calls it off', () => {
-      const s = low(25); until(s, slow, () => s.autoLand); run(s, {}, 0.5); run(s, { lx: -0.9, rx: 0.9 }, 0.3); expect(s.autoLand).toBe(false); expect(s.onGround).toBe(false);
+      const s = low(11); until(s, slow, () => s.autoLand); run(s, {}, 0.3); run(s, { lx: -0.9, rx: 0.9 }, 0.3); expect(s.autoLand).toBe(false); expect(s.onGround).toBe(false);
     });
     it('comes down on a roof', () => {
-      const s = low(45); s.obstacles = [{ x: s.pos.x, z: s.pos.z, hx: 400, hz: 400, h: 20 } as never]; until(s, slow, () => s.mode === 'ground'); expect(s.mode).toBe('ground'); expect(s.pos.y - cfg.comHeight).toBeCloseTo(20, 1);
+      const s = low(29); s.obstacles = [{ x: s.pos.x, z: s.pos.z, hx: 400, hz: 400, h: 20 } as never]; until(s, slow, () => s.mode === 'ground'); expect(s.mode).toBe('ground'); expect(s.pos.y - cfg.comHeight).toBeCloseTo(20, 1);
     });
   });
   it('full bank alone holds altitude', () => {
