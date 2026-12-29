@@ -21,7 +21,7 @@ Every sign rule has a test in `src/physics.test.ts`.
 | Mode | Meaning | Enter | Leave |
 |---|---|---|---|
 | `hover` | attitude-commanded hover | start, slow cruise, landing | cruise entry, free fall, landing |
-| `cruise` | bank-to-turn flight | hover > 15 m/s horizontal and > 60° forward lean, sticks down; held launch | < 8 m/s, emergency stop, thrust cut |
+| `cruise` | bank-to-turn flight | hover > 15 m/s horizontal and > 60° forward lean, sticks down; held launch | near 60 km/h with the brake held, < 8 m/s, emergency stop, thrust cut |
 | `fall` | thrust off | arms snapped in from neutral past `cutStick` (0.95) within `brakeWindow` (0.1 s), in cruise or in hover above 5 m | arms spread past `relightStick` (0.5) |
 | `flip` | superhero landing tumble | steep unsavable dive under `heroAlt` (30 m) | hard landing |
 | `ground` | walking | hover settled on the ground | launch, walked off a roof |
@@ -83,6 +83,7 @@ Body moves opposite to the input.
 
 ### Safety
 - **Emergency stop**: both hands snapped from neutral to ≥ 0.95 within 0.1 s. The suit goes to hover. It needs a distance: the push builds up over `stopOnset` (0.35 s) and is felt as at most `stopMaxG` (9 g) from `stopFast` (80 m/s) up, gentler from slower speeds. About 15 m from 110 km/h, 60 m from 315 km/h, 270 m from 740 km/h, 510 m from 1,000 km/h. Height is kept. A wall ahead is still the wall brake's business.
+- **Braking into hover**: hold the brake (arms pulled in) for 0.4 s (`brakeHoverTime`) and the suit goes over into hover when it is down near 60 km/h (`brakeHoverSpeed`, 64 to 72 km/h depending on how far the arms are pulled in), then stops there and keeps its height. Below 10 m it lands instead.
 - **Landing by itself**: in cruise at any speed, below 10 m (`landHeight`, over the ground or a roof, not over water), hold the brake (arms pulled in) for 0.4 s (`landAfter`). Reverse thrust takes the speed to 40 km/h (`landRun`) in about 0.7 s (`landTime`, at most `landMaxG` 8 g), the suit drops at up to 11 m/s (`landDrop`), hits the ground running and runs it off (`rollDown`): about 1.3 s to the ground, 2 s and 11 m on foot. Arms spread, or a fresh push of the sticks after they were let go, calls it off. Pushing a stick or the take-off button ends the run-out.
 - **Variety**: every manoeuvre has three ways or more (`src/variety.ts`), drawn at random, never the same twice running, the attacks included (three or four per weapon, others in cruise); some only at speed, the side follows a turn. Looks only, the flight is the same. The superhero landing: left knee down, left fist on the ground, right knee up, or its mirror image.
 - **Ground avoidance (`gcas`)**: at 0.6 s to impact, the pull-out g is computed.

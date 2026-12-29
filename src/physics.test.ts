@@ -321,6 +321,12 @@ describe('feel fixes', () => {
     for (const r of [a, b, c]) { expect(r.g).toBeLessThan(cfg.stopMaxG + 0.05); expect(r.v).toBeLessThan(1); expect(r.dy).toBeLessThan(2); }
     expect(b.g).toBeGreaterThan(8); expect(a.d).toBeLessThan(b.d); expect(b.d).toBeLessThan(80); expect(c.d).toBeGreaterThan(300);
   });
+  it('the brake held up high goes over into hover near 60 km/h, keeps its height and stops; a tap does not', () => {
+    const s = cruiseAt(50), y0 = s.pos.y; let v = 0; for (let i = 0; i < 1200 && s.mode === 'cruise'; i++) { v = s.vel.length(); s.step({ ...ZERO_INPUT, lx: 0.7, rx: -0.7 }); }
+    expect(s.mode).toBe('hover'); expect(v * 3.6).toBeGreaterThan(56); expect(v * 3.6).toBeLessThan(73);
+    run(s, { lx: 0.7, rx: -0.7 }, 3); expect(s.mode).toBe('hover'); expect(s.vel.length()).toBeLessThan(1); expect(Math.abs(s.pos.y - y0)).toBeLessThan(3);
+    const t = cruiseAt(17); run(t, { lx: 0.7, rx: -0.7 }, 0.25); expect(t.mode).toBe('cruise');
+  });
   describe('lands by itself', () => {
     const low = (h: number, v = 40) => { const s = cruiseAt(v); s.pos.y = h; return s; };
     const slow = { lx: 0.7, rx: -0.7 };

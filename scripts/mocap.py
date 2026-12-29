@@ -121,7 +121,7 @@ def shot(name, take, t0, t1, lean=((0, 0), (1, 0)), gain=1, **k):
         a = np.arctan2(f[:, u+2], -f[:, u+1]); f[:, u:u+3] = rx(f[:, u:u+3], -a * (gain - 1))
     put(name, f, v, (len(f) - 1) / FPS, v=[round(float(x), 2) for x in v], lead=[round(float(x), 2) for x in (foot[0] - foot[1])[:, 2]])
 # The walk is the actor's own: one steady stride, nothing restyled, only the arms held clear of the armour. The suit walks at its speed (cfg.walkSpeed).
-W = os.environ.get('WALK', '08_03:.2:2.7').split(':'); loop('Walk', W[0], float(W[1]), float(W[2]), arm=.12, leg=0)
+W = os.environ.get('WALK', '43_01:.6:3.2').split(':'); loop('Walk', W[0], float(W[1]), float(W[2]), arm=float(os.environ.get('ARM', .16)), leg=float(os.environ.get('LEG', .03)))
 half('Jog', '16_35', 0, 1.3, step=(9, 14), hip_roll=.6, chest=1.1, legs=-.035, arms=.10, elbow=.25, lean=.12); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
 shot('Run_Start', '143_03', .85, 2.0, lean=((0, .1), (.25, .42), (.6, .36), (1, .22)), gain=1.25)
 shot('Run_Stop', '143_02', .2, 1.7, lean=((0, .15), (.18, -.16), (.45, -.2), (.7, .1), (1, 0)), gain=1.1)

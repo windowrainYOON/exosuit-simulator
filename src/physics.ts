@@ -81,6 +81,7 @@ export class Suit {
   get stopping() { return this.stopV0 > 0; }
   autoLand = false; // coming down to land by itself
   rolling = 0; // ground: s since such a landing while it walks to a stop, 0 = not
+  private brakeT = 0; // s the brake has been held in cruise
   private landV = 0; private landA = 0; private landLatch = false; private slowT = 0; private slowRate = 0; private lastV = 0; private fromFast = false;
   private toSpent = false; // the press that launched is still down: it does not charge the next take-off
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
@@ -238,7 +239,7 @@ export class Suit {
     } else if (this.mode === 'cruise') {
       // Emergency stop: hands snapped up fast (not a slow full nose-down).
       this.braked = ask === 'stop' || (handsUp >= cfg.brakeStick && this.t - this.lowT <= cfg.brakeWindow);
-      if (this.braked || this.vel.length() < cfg.cruiseExitSpeed) {
+      if (this.braked || this.vel.length() < cfg.cruiseExitSpeed || (this.brakeT >= cfg.brakeHoverTime && this.vel.length() <= cfg.brakeHoverSpeed * (this.slowRate > -1.2 ? 1.2 : 1))) {
         this.mode = 'hover'; this.stopLatch = this.braked;
         if (this.braked) this.stopV0 = this.vel.length(), this.stopA = 0, this.fromFast = false;
         if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = Math.atan2(this.vel.x, this.vel.z);
@@ -732,6 +733,7 @@ export class Suit {
   /** Watches for a slow-down that means landing, and for the hands that call the landing off. */
   private landWatch(inp: Input, dt: number) {
     const V = this.vel.length(); this.slowRate += ((V - this.lastV) / dt - this.slowRate) * Math.min(1, dt * 8); this.lastV = V;
+    this.brakeT = this.mode === 'cruise' && !this.vClimb && armThrottle(inp.lx, inp.rx) < -0.15 ? this.brakeT + dt : 0;
     const h = this.pos.y - cfg.comHeight - this.floorBelow();
     if (this.water || this.slam || this.stun > 0 || this.stopping || this.onGround || (this.mode !== 'cruise' && this.mode !== 'hover')) { if (this.mode !== 'hover' || !this.onGround) this.autoLand = false; this.slowT = 0; this.fromFast = false; return; }
     if (this.autoLand) {

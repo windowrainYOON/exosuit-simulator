@@ -41,6 +41,7 @@ export const cfg = {
   cruiseEnterSpeed: 15, // m/s horizontal
   cruiseEnterTiltDeg: 60,
   cruiseExitSpeed: 8,
+  brakeHoverTime: 0.4, brakeHoverSpeed: 60 / 3.6, // the brake held this long (s) and down to this speed (m/s): on into hover; up to a fifth faster where the brake hardly slows it any more. Below landHeight it lands instead
 
   // Cruise
   cruiseIdleAccel: 2.9, // m/s^2 feet thrust, arms released; settles ~25 m/s
