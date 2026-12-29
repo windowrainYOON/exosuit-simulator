@@ -104,8 +104,9 @@ export const cfg = {
   steerRate: 1.5, // rad/s hover, flying forward: turn at full sideways difference of the arms
   steerDz: 0.1, // ...and the difference that still means straight on
   hoverTurnRate: 6, // rad/s the body turns in hover toward where it goes
-  runUp: 4.5, // 1/s: how fast a run builds up ...
-  runDown: 5.5, // 1/s: ... and stops
+  runUp: 10, // m/s^2: a run builds up over a few steps ...
+  runDown: 14, // m/s^2: ... and brakes
+  runTurn: 4.2, // rad/s the body turns at a run (turnRate standing): a curve, not a spin on the spot
   turnRate: 9, // rad/s the body turns on the ground toward where it goes
   walkStick: 0.9, // ground: up to this throw is always a walk (walkSpeed here); a run drops back to a walk under it
   lookRate: 2.5, // rad/s ground turn with the right stick

@@ -654,11 +654,17 @@ export class Suit {
       if (Math.abs(wrapPi(this.look - this.lastLook)) > 1e-5 || this.launchT > 0) this.follow = true; // standing: the body goes with the view, and faces it to take off
       this.lastLook = this.look;
       if (this.faceLook) turn(this.look, cfg.turnRate);
-      else if (speed) { turn(go, cfg.turnRate); this.follow = false; }
+      else if (speed) { const v = Math.min(1, Math.max(0, (Math.hypot(this.vel.x, this.vel.z) - 1.2) / 3.5)); turn(go, 0.75 * cfg.turnRate * (1 - v) + cfg.runTurn * v); this.follow = false; }
       else if (this.follow && turn(this.look, cfg.turnRate)) this.follow = false;
       const want = new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)).multiplyScalar(speed * Math.max(0, Math.cos(wrapPi(go - this.heading))));
-      const now = Math.hypot(this.vel.x, this.vel.z), k = Math.min(1, dt * (speed > now + 1.5 ? cfg.runUp : now > cfg.walkSpeed + 1 ? cfg.runDown : 10)); // the suit has weight: a run builds up and brakes over a few steps
-      this.vel.set(this.vel.x + (want.x - this.vel.x) * k, this.jumping ? this.vel.y - cfg.g * dt : 0, this.vel.z + (want.z - this.vel.z) * k);
+      // The suit has weight: a run builds up and brakes over a few steps and holds its speed through a curve; a walk follows the stick.
+      const now = Math.hypot(this.vel.x, this.vel.z), aim = want.length();
+      if (this.running || now > cfg.walkSpeed + 0.3) {
+        const s = now + Math.min(cfg.runUp * dt, Math.max(-cfg.runDown * dt, aim - now)), k = now < 0.3 ? 1 : speed ? Math.min(1, dt * 12) : 0; // letting go: straight on until it stands
+        want.set(Math.sin(this.heading), 0, Math.cos(this.heading)).multiplyScalar(now < 0.3 ? 1 : k * now).add(new Vector3(this.vel.x, 0, this.vel.z).multiplyScalar(now < 0.3 ? 0 : 1 - k));
+        want.setLength(want.length() > 1e-6 ? s : 0);
+      } else want.lerp(new Vector3(this.vel.x, 0, this.vel.z), 1 - Math.min(1, dt * 10));
+      this.vel.set(want.x, this.jumping ? this.vel.y - cfg.g * dt : 0, want.z);
     }
     this.q.setFromAxisAngle(Y, this.heading);
     this.w.set(0, 0, 0);

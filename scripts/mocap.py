@@ -68,6 +68,16 @@ def wide(f, arm=.13, leg=.03):  # the armour is wider than the actor: arms and l
         f[:, u:u+3] = R.from_euler('z', s * a).apply(f[:, u:u+3])
     return f
 clips = {}
+def manly(f, hip_roll=.45, hip_yaw=.7, chest=1.5, legs=.05, arms=.17, elbow=.12, lean=.04):
+    """A big man in armour: the pelvis stays level and square, the shoulders do the work, feet apart, arms held off the body."""
+    e = lambda q: R.from_quat(q).as_euler('yxz'); h = e(f[:, 26:30]); w = (R.from_quat(f[:, 26:30]) * R.from_quat(f[:, 30:34])).as_euler('yxz'); m = h.mean(0); mw = w.mean(0)
+    h2 = np.c_[(h[:, 0] - m[0]) * hip_yaw, m[1] * .5 + lean + (h[:, 1] - m[1]) * .6, (h[:, 2] - m[2]) * hip_roll]
+    w2 = np.c_[(w[:, 0] - mw[0]) * chest, lean * 1.5 + (w[:, 1] - mw[1]) * .7, (w[:, 2] - mw[2]) * 1.1]
+    H = R.from_euler('yxz', h2); f[:, 26:30] = H.as_quat(); f[:, 30:34] = (H.inv() * R.from_euler('yxz', w2)).as_quat()
+    for s, u, k in ((1, 0, 12), (-1, 6, 19)):
+        for a, g in ((u, arms), (u + 3, arms * .7), (k, legs), (k + 3, legs)): f[:, a:a+3] = R.from_euler('z', s * g).apply(f[:, a:a+3])
+        f[:, u+3:u+6] = R.from_euler('x', -elbow).apply(f[:, u+3:u+6])
+    return f
 def put(name, f, sp, dur, **k):
     f = clean(wide(f)); clips[name] = dict(dur=round(dur, 3), speed=round(float(np.mean(sp)), 3), **k, frames=[[round(float(x), 3) for x in r] for r in f])
     print(name.ljust(12), 'dur %.2f' % dur, 'frames', len(f), 'speed %.2f..%.2f' % (sp.min(), sp.max()))
@@ -85,18 +95,18 @@ def loop(name, take, t0, t1, seam=.18):
     for i in range(n): g[i] -= d * (i / n)  # the drift between the ends, spread over the stride
     k = int(np.argmax(foot[0][a:b, 2] - foot[1][a:b, 2])); g = np.roll(g, -k, axis=0); print('  seam %.2f' % e, take, a, b)
     put(name, g, v[a:b], n / FPS)
-def half(name, take, t0, t1):
+def half(name, take, t0, t1, step=(9, 13), **st):
     """A stride made of one step and its mirror image: an even gait from a short take, one small seam instead of a long one."""
     f, v, foot, _ = frames(take, t0, t1); m, _, _, _ = frames(take, t0, t1, mirror=True); f, m = clean(f), clean(m); lead = (foot[0] - foot[1])[:, 2]
     diff = lambda x, y: np.abs(x[:26] - y[:26]).sum() + 6 * min(np.abs(x[26:30] - y[26:30]).sum(), np.abs(x[26:30] + y[26:30]).sum()) + 6 * min(np.abs(x[30:34] - y[30:34]).sum(), np.abs(x[30:34] + y[30:34]).sum())
-    e, a, b = min((diff(f[b], m[a]) + diff(f[b] - f[b-1], m[a] - m[a-1]), a, b) for a in range(3, len(f)) for b in range(a + 9, min(len(f) - 2, a + 13)))
+    e, a, b = min((diff(f[b], m[a]) + diff(f[b] - f[b-1], m[a] - m[a-1]), a, b) for a in range(3, len(f)) for b in range(a + step[0], min(len(f) - 2, a + step[1])))
     for u in (26, 30):
         if f[b, u:u+4] @ m[a, u:u+4] < 0: m[:, u:u+4] *= -1
     d, n = f[b] - m[a], b - a; s = np.linspace(0, 1, n, endpoint=False)[:, None]
     dm = d.copy(); dm[[*range(0, 3)]], dm[[*range(6, 9)]] = d[6:9] * [-1, 1, 1], d[0:3] * [-1, 1, 1]
     g = np.concatenate([f[a:b] - d * s * .5, m[a:b] + d * (1 - s) * .5]); g2 = np.concatenate([g[-4:], g, g[:4]]); g = (g2[3:-5] + 2 * g2[4:-4] + g2[5:-3]) / 4
     z = np.concatenate([lead[a:b], -lead[a:b]]); g = np.roll(g, -int(np.argmax(z)), axis=0); print('  half seam %.2f' % e, take, a, b)
-    put(name, g, v[a:b], 2 * n / FPS)
+    put(name, manly(clean(g), **st), v[a:b], 2 * n / FPS)
 def shot(name, take, t0, t1, lean=((0, 0), (1, 0)), gain=1, **k):
     """lean: (share of the clip, rad) keys: the heavy suit throws its weight further than the actor did; gain: bigger strides."""
     f, v, foot, P = frames(take, t0, t1, **k); f = clean(f)
@@ -106,7 +116,7 @@ def shot(name, take, t0, t1, lean=((0, 0), (1, 0)), gain=1, **k):
     for u in (12, 19):
         a = np.arctan2(f[:, u+2], -f[:, u+1]); f[:, u:u+3] = rx(f[:, u:u+3], -a * (gain - 1))
     put(name, f, v, (len(f) - 1) / FPS, v=[round(float(x), 2) for x in v], lead=[round(float(x), 2) for x in (foot[0] - foot[1])[:, 2]])
-loop('Walk', '35_01', 0, 3); loop('Jog', '16_35', 0, 1.3); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
+half('Walk', '39_01', .3, 2.8, step=(14, 20)); half('Jog', '16_35', 0, 1.3, step=(9, 14), hip_roll=.6, chest=1.2, legs=.02, arms=.12, elbow=.25, lean=.12); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
 shot('Run_Start', '143_03', .85, 2.0, lean=((0, .1), (.25, .42), (.6, .36), (1, .22)), gain=1.25)
 shot('Run_Stop', '143_02', .2, 1.7, lean=((0, .15), (.18, -.16), (.45, -.2), (.7, .1), (1, 0)), gain=1.1)
 SK = ((0, .12), (.2, -.12), (.55, -.16), (.8, .06), (1, 0))

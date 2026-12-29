@@ -28,7 +28,7 @@ export const BODY = {
 const POSE: Record<string, Partial<Record<Key, number>> & { knee?: [number, number] }> = {
   hover: { tx: 0.05, kn: 0.05, ao: 0.05, el: 0.08, knee: [0.04, 0.2] },
   cruise: { tx: -0.13, hx: -0.12, lp: 0.05, ao: 0.03, knee: [0.03, 0.13] },
-  fall: { tx: -0.06, knee: [0.1, 0] },
+  fall: { tx: -0.14, hx: -0.1, knee: [0.1, 0] },
 };
 /** Wind-up, burst, settle: keys [s, value] per part, eased between. */
 type Beat = Partial<Record<Key, [number, number][]>>;
@@ -102,6 +102,7 @@ export class BodyMotion {
     T.kn += 0.32 * up + 0.1 * dn + 0.14 * Math.abs(g.z) * L;
     T.ax += -0.24 * g.z * L - 0.1 * up; T.as += -0.24 * g.x; T.ao += 0.05 * dn - 0.06 * up + 0.05 * Math.abs(w.y); T.el += 0.2 * dn; T.sh += 0.5 * up + 0.4 * dn;
     if (cruise) { T.kn += 0.1 * Math.max(0, -s.throttle); T.tx -= 0.03 * Math.max(0, s.pullG); T.hx -= 0.03 * Math.max(0, s.pullG); }
+    if (s.mode === 'fall') for (const k of ['ax', 'ao', 'as', 'el', 'kn', 'sh'] as const) T[k] *= 0.35; // the wind holds the limbs, the fall does not swing them
     const ground = 1 - this.fly;
     for (const k of ['lp', 'lt', 'lr', 'kn', 'py'] as const) T[k] *= this.fly; // on the ground the feet decide
     for (const k of ['ax', 'as', 'ao', 'ty'] as const) T[k] *= 1 - 0.6 * ground;

@@ -579,7 +579,7 @@ describe('ground (walking)', () => {
     expect(s.look).toBe(look);
     expect(Math.abs(Math.abs(s.heading) - Math.PI)).toBeLessThan(0.05);
     expect(s.vel.z).toBeLessThan(-cfg.runSpeed + 0.5);
-    expect(ran).toBe(44); expect(back).toBe(0); expect(slide).toBeLessThan(0.3);
+    expect(ran).toBe(44); expect(back).toBe(0); expect(slide).toBeLessThan(1); // (a short skid in the pivot)
   });
   it('walks and runs forward in every stick direction', () => {
     for (let k = 0; k < 16; k++) for (const t of [0.6, 1]) {

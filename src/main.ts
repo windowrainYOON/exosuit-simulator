@@ -279,7 +279,8 @@ const legs = [0, 1].map((i) => {
 let footIk = 0, footPar = 0;
 const body = new BodyMotion(), feetOn = new FootLock(); // src/body.ts: the whole body's answer to the flight; feet that stay where they step
 const pivot0 = rig.pivots.map((p) => p.position.clone());
-let move: { name: string; t: number; rate: number } | null = null, moveW = 0, wasRun = false, runFor = 0; // a start, stop or turn on the ground (motion capture)
+let turnGo = 0, turnW = 0, lastHead = 0, gLean = 0, gBank = 0, lastV = 0; // ground: how far the way to go is off the heading, turning speed, lean into a start and a curve
+let move: { name: string; t: number; rate: number; pivot?: boolean } | null = null, moveW = 0, wasRun = false, runFor = 0; // a start, stop or turn on the ground (motion capture)
 const queue: { t: number; f: () => void }[] = []; // things due a moment later: the camera, the pad and the sound hit with the burst, not with its wind-up
 const later = (s: number, f: () => void) => queue.push({ t: s, f });
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
@@ -1389,6 +1390,8 @@ function frame(now: number) {
         for (const [n, w] of parts) add(n, loop(n), Math.max(0, w) * sc * k);
         add(base, loop(base), (1 - Math.min(1, tot)) * k);
       };
+      { const dh = suit.heading - lastHead; lastHead = suit.heading; turnW += (Math.atan2(Math.sin(dh), Math.cos(dh)) / Math.max(real, 1e-3) - turnW) * Math.min(1, real * 14); // rad/s, + = left
+        const g = suit.look + Math.atan2(-inp.lx, inp.ly) - suit.heading; turnGo = suit.mode === 'ground' && Math.hypot(inp.lx, inp.ly) > 0.3 ? Math.atan2(Math.sin(g), Math.cos(g)) : 0; }
       gSpd += ((suit.mode === 'ground' ? Math.hypot(suit.vel.x, suit.vel.z) : 0) - gSpd) * Math.min(1, real * 8);
       let rem = 1;
       if (suit.mode === 'flip') add('Tumble', loop('Tumble'), rem), rem = 0;
@@ -1414,7 +1417,7 @@ function frame(now: number) {
       if (rem > 0.001 && (suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover'))) {
         const crouch = suit.launchT > 0 ? Math.min(1, suit.launchT / 0.3) * (1 - THREE.MathUtils.smoothstep(gSpd, 0.5, 2)) : 0; // no crouch on the move
         add('Launch_Charge', loop('Launch_Charge'), crouch * rem);
-        const wS = runS, wJ = (1 - wS) * THREE.MathUtils.smoothstep(gSpd, 1.2, 2.3), wW = (1 - wS - wJ) * THREE.MathUtils.smoothstep(gSpd, 0.05, 0.5);
+        const wS = THREE.MathUtils.smoothstep(gSpd, 3.4, 6), wJ = (1 - wS) * THREE.MathUtils.smoothstep(gSpd, 1.3, 2.8), wW = (1 - wS - wJ) * THREE.MathUtils.smoothstep(gSpd, 0.05, 0.5);
         const loco: [string, number][] = [['Walk', wW], ['Jog', wJ], ['Run', wS]];
         wL = wW + wJ + wS;
         // Strafe / back-pedal: the legs swing toward the travel direction (up to 90° off), backward plays the loop reversed.
@@ -1425,7 +1428,8 @@ function frame(now: number) {
         if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15)) / c[n].dur, 0); // the step follows the speed
         // Starts and stops of a run: motion capture of the real thing, entered on the foot that is down and left into the run on the right one.
         if (c.Run_Start && suit.mode === 'ground') {
-          if (suit.running && !wasRun && gSpd < 3) move = { name: 'Run_Start', t: 0.12, rate: 1.55 };
+          if (suit.running && !wasRun && gSpd < 0.6) move = { name: 'Run_Start', t: 0.12, rate: 1.55 };
+          else if (suit.running && gSpd > 3.5 && Math.abs(turnGo) > 1.9 && move?.name !== 'Run_Stop') move = { name: 'Run_Stop', t: matchTime(A, 'Run_Stop', 'Run', locoPh, 0.03, 0.4), rate: 1.7, pivot: true }; // about face: plant, turn, drive off
           else if (!suit.running && wasRun && gSpd > 4) { // a long run ends in a sideways skid, a short one in two quick steps
             const n = runFor > 1.1 ? (Math.random() < 0.5 ? 'Run_Skid_L' : 'Run_Skid_R') : 'Run_Stop';
             move = { name: n, t: matchTime(A, n, 'Run', locoPh, 0.03, 0.4), rate: 1.2 };
@@ -1434,14 +1438,15 @@ function frame(now: number) {
         } else { move = null; wasRun = false; }
         if (move) {
           move.t += real * move.rate; const d = c[move.name].dur, start = move.name === 'Run_Start';
-          if (start ? !suit.running : suit.running || gSpd < 0.3 && Math.abs(inp.lx) + Math.abs(inp.ly) > 0.15 && move.t > 0.6) { if (suit.running && !start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
+          if (move.pivot) { if (!suit.running || Math.abs(turnGo) < 0.7) move = suit.running ? { name: 'Run_Start', t: 0.3, rate: 1.5 } : null; }
+          else if (start ? !suit.running : suit.running || gSpd < 0.3 && Math.abs(inp.lx) + Math.abs(inp.ly) > 0.15 && move.t > 0.6) { if (suit.running && !start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
           else if (move.t >= d - 0.18) { if (start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
         }
         if (move) { moveW += (1 - moveW) * Math.min(1, real * 16); add(move.name, move.t / c[move.name].dur, moveW * rem * (1 - crouch), true); }
         else moveW *= Math.exp(-real * 11);
         kLoco = rem * (1 - crouch) * (1 - (move ? moveW : 0));
         for (const [n, w] of loco) add(n, locoPh, w * kLoco);
-        const turn = gSpd < 0.3 ? THREE.MathUtils.clamp(inp.rx, -1, 1) : 0; // turning on the spot (right stick right = turn right)
+        const turn = gSpd < 0.6 ? THREE.MathUtils.clamp(-turnW / 2.2, -1, 1) : 0; // turning on the spot: steps as fast as it really turns (+ = right)
         blend('Idle', [['Turn_R', turn], ['Turn_L', -turn]], (1 - wL) * kLoco);
       } else if (rem > 0.001 && suit.mode === 'hover') {
         const df = suit.heading - suit.look, fw = -sy * Math.cos(df) + sx * Math.sin(df), lf = sx * Math.cos(df) + sy * Math.sin(df); // the stick's way, seen from the body
@@ -1460,6 +1465,14 @@ function frame(now: number) {
       } else if (rem > 0.001 && suit.mode === 'fall') blend('Fall_Arch', [['Fall_Dive', suit.diveS]], rem);
       for (const [n, p, w, once] of L) addClip(ap, A, n, p, w, once);
       finish(ap, L.reduce((t, x) => t + x[2], 0) || 1);
+      // The weight goes first: forward into a start, back against a stop, and the whole body into a curve, feet outside.
+      const onFoot = suit.mode === 'ground' && suit.onGround && !suit.jumping, V = Math.hypot(suit.vel.x, suit.vel.z), eg = 1 - Math.exp(-real * 7);
+      gLean += ((onFoot ? THREE.MathUtils.clamp(((V - lastV) / Math.max(real, 1e-3) / 9.81) * 0.2, -0.2, 0.24) * (move ? 0.3 : 1) : 0) - gLean) * eg; lastV = V;
+      gBank += ((onFoot ? THREE.MathUtils.clamp(((V * turnW) / 9.81) * 0.16, -0.42, 0.42) : 0) - gBank) * eg;
+      if (Math.abs(gLean) + Math.abs(gBank) > 1e-3) {
+        const bq = new THREE.Quaternion().setFromAxisAngle(FWD, -gBank), lq = new THREE.Quaternion().setFromAxisAngle(X, gLean).premultiply(bq);
+        ap.hips.premultiply(lq); for (const d of [...ap.ua, ...ap.fa]) d.applyQuaternion(lq); for (const d of [...ap.th, ...ap.sn]) d.applyQuaternion(bq);
+      }
       if (wL > 0) { const yq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang * wL * kLoco); for (const d of [...ap.th, ...ap.sn]) d.applyQuaternion(yq); }
     }
   }
@@ -1592,6 +1605,10 @@ function frame(now: number) {
     }
     const bodyArm = !aim && !wpnOn[i] && !pointing[i] && hardPose <= 0, o1 = i === 0 ? 1 : -1;
     if (bodyArm && bo.pu > 0.01) { const w = Math.min(1, bo.pu), lv = (x: number, y: number, z: number) => tmp2.set(x, y, z).normalize().applyAxisAngle(Y, suit.heading).applyQuaternion(brakeQ); dir.lerp(lv(o1 * 0.38, -0.55, 0.85), w).normalize(); foreT.lerp(lv(o1 * 0.14, -0.14, 1), w).normalize(); } // braking: palms out against the way it goes
+    const arch = suit.mode === 'fall' && !aim && !wpnOn[i] && !pointing[i] ? 1 - suit.diveS : 0;
+    if (suit.mode === 'fall' && !aim && !wpnOn[i] && !pointing[i]) { // free fall: the skydiver's box, upper arms level, elbows square, forearms ahead, the wind holding it all up; a dive sweeps them back along the body
+      dir.set(o1 * 0.4, -0.88, -0.24).lerp(tmp2.set(o1 * 0.93, 0.16, -0.3), arch).normalize(); foreT.set(o1 * 0.3, -0.92, -0.2).lerp(tmp2.set(o1 * 0.34, 0.84, -0.36), arch).normalize();
+    }
     if (bodyArm) { // swung by the flight, thrust turned against the push, small corrections all the time
       const free = 1 - Math.min(1, bo.pu), fwd = -(bo.ax * free + body.hand[i][0]), out = (o1 * bo.ao + bo.as) * free + o1 * body.hand[i][1];
       for (const [d, k] of [[dir, 1], [foreT, 1.25]] as const) d.applyAxisAngle(X, fwd * k - (d === foreT ? bo.el : 0)).applyAxisAngle(FWD, out * (d === dir ? 1 : 0.8));
@@ -1609,9 +1626,9 @@ function frame(now: number) {
     handCurl[i] = null;
     if (anims && hand0) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
-      const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'fall' || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
+      const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
       handThr[i] = !!suit.vert || jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
-      const want: HandState = (wpnOn[i] && wpnPalm[i]) || (bodyArm && bo.pu > 0.3) ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise') ? 'fist' : 'thrust'; // cruise: always open
+      const want: HandState = (wpnOn[i] && wpnPalm[i]) || (bodyArm && bo.pu > 0.3) ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise' && suit.mode !== 'fall') ? 'fist' : 'thrust'; // cruise: always open
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
       let h;
       if (hs.clip) {
@@ -1621,6 +1638,7 @@ function frame(now: number) {
       } else if (wpnOn[i]) h = handFrame(wpnClip[i][0], wpnClip[i][1], i); // the weapon clip's own hand (palm on target, forearm bay)
       else h = handFrame(hs.state === 'thrust' ? (suit.mode === 'cruise' ? 'Cruise_Hand_Open_Thrust' : 'Hand_Open_Thrust') + sfx
         : hs.state === 'beam' ? 'Fist_To_Palm_Aim' + sfx : 'Hand_Close_Thrust' + sfx, 1, i);
+      if (suit.mode === 'fall' && !wpnOn[i]) { h = { fa: a.fore.clone(), fd: a.fore.clone().addScaledVector(FWD, -0.12 * arch).normalize(), pn: new THREE.Vector3(0, 0, -o1), curl: 0.16 + 0.1 * (1 - arch) }; } // flat hands, palms on the wind
       const q1 = new THREE.Quaternion().setFromUnitVectors(h.fa, a.fore); // the clip's hand carried onto the real forearm
       const fd = h.fd.applyQuaternion(q1), pn = h.pn.applyQuaternion(q1);
       pn.addScaledVector(fd, -pn.dot(fd)).normalize();
@@ -1630,7 +1648,7 @@ function frame(now: number) {
       handCurl[i] = h.curl;
     }
     const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist, or a hand that aims, fires no palm plume
-    a.f.set(fistNow || pointing[i] ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6) + (bodyArm ? 0.9 * bo.pu : 0)) * thrustFeel.plume * body.plume[i]);
+    a.f.set(fistNow || pointing[i] || suit.mode === 'fall' ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6) + (bodyArm ? 0.9 * bo.pu : 0)) * thrustFeel.plume * body.plume[i]);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += (((snipe?.kind === 'rocket' && snipe.side === (i === 0 ? 1 : -1)) || aims.some((x) => x.rk && x.side === (i === 0 ? 1 : -1)) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
