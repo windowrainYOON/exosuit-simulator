@@ -81,7 +81,7 @@ export class Suit {
   get stopping() { return this.stopV0 > 0; }
   autoLand = false; // coming down to land by itself
   rolling = 0; // ground: s since such a landing while it walks to a stop, 0 = not
-  private landV = 0; private landLatch = false; private slowT = 0; private slowRate = 0; private lastV = 0; private fromFast = false;
+  private landV = 0; private landA = 0; private landLatch = false; private slowT = 0; private slowRate = 0; private lastV = 0; private fromFast = false;
   private toSpent = false; // the press that launched is still down: it does not charge the next take-off
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
   launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
@@ -312,7 +312,7 @@ export class Suit {
       if (this.faceLook || (this.follow && Math.hypot(sx, sy) < 0.15)) { if (turn(this.look)) this.follow = false; }
       else if (!vert && Math.hypot(sx, sy) >= 0.15 && !(this.stopLatch && sy > 0)) { turn(this.look + Math.atan2(sx * (1 - steer), -sy)); this.follow = false; }
       if (this.stopping || this.autoLand) { // the body leans back against the push, feet ahead
-        const back = this.stopping ? 10 + 45 * (this.stopA / (cfg.stopMaxG * g)) : clamp(6 + 6 * (Math.hypot(this.vel.x, this.vel.z) - cfg.landRun), 6, 34);
+        const back = this.stopping ? 10 + 45 * (this.stopA / (cfg.stopMaxG * g)) : clamp(6 + 6 * (Math.hypot(this.vel.x, this.vel.z) - cfg.landRun), 6, 30 + 3 * (this.landA / g));
         pitch = -back; lean = 0; trig = 0; this.vsCmd = 0;
       }
       // The lean is the view's (rotation.z < 0 leans the head toward +X, left), whichever way the body faces.
@@ -570,8 +570,8 @@ export class Suit {
     } else if (this.autoLand && hover) {
       const h = Math.max(0, this.pos.y - cfg.comHeight - this.floorBelow()), hv = new Vector3(this.vel.x, 0, this.vel.z), hs = hv.length();
       const dir = hs > 0.3 ? hv.divideScalar(hs) : new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)), braking = hs > cfg.landRun + 0.8;
-      const drop = braking ? 2 : Math.min(cfg.landDrop, 3.5 + 1.3 * h); // brakes first, then straight down onto the feet
-      force.copy(dir).multiplyScalar(m * clamp(8 * (Math.min(cfg.landRun, this.landV) - hs), -cfg.landG * g, 3)); force.y = m * clamp(9 * (-drop - this.vel.y), -14, 26);
+      const drop = braking ? (h > 1.5 ? Math.min(cfg.landDrop, 2 * h) * clamp(1.7 - hs / 60, 0.45, 1) : 0.2) : Math.min(cfg.landDrop, 3.5 + 1.8 * h); // brakes first, then straight down onto the feet
+      force.copy(dir).multiplyScalar(m * clamp(8 * (Math.min(cfg.landRun, this.landV) - hs), -this.landA, 3)); force.y = m * clamp(9 * (-drop - this.vel.y), -20, 32);
       this.push(force, m, 0);
       for (const [F, side] of [[this.FL, 1], [this.FR, -1]] as const) { // the palms hold it level: down, a little out and ahead
         F.set(-Math.cos(this.heading) * side, 0, Math.sin(this.heading) * side).multiplyScalar(0.45).addScaledVector(Y, 1).addScaledVector(dir, -0.35).multiplyScalar(0.14 * m * g); this.Ffeet.sub(F);
@@ -740,11 +740,12 @@ export class Suit {
       if (armThrottle(inp.lx, inp.rx) > 0.35 || (!this.landLatch && fwd > 0.3) || this.ask || h > cfg.landHeight + 8) { this.autoLand = this.fromFast = false; this.slowT = 0; this.pitchLatch = this.downLatch = true; }
       return;
     }
-    if (V >= cfg.landBelow) this.fromFast = true, this.slowT = 0;
-    else if (this.slowRate > 0.3) this.fromFast = false;
-    this.slowT = this.fromFast && V < cfg.landBelow && this.slowRate < -0.5 && armThrottle(inp.lx, inp.rx) < 0.1 ? this.slowT + dt : 0;
+    // The brake is the arms pulled in. Begun in cruise it counts on through the change to hover.
+    if (this.mode === 'cruise') this.fromFast = true;
+    this.slowT = this.fromFast && this.slowRate < -0.3 && armThrottle(inp.lx, inp.rx) < -0.15 ? this.slowT + dt : 0;
+    if (this.mode === 'hover' && !this.slowT) this.fromFast = false;
     if (this.slowT < cfg.landAfter || h > cfg.landHeight || h < 0.5) return;
-    this.autoLand = this.landLatch = true; this.slowT = 0; this.landV = Math.hypot(this.vel.x, this.vel.z);
+    this.autoLand = this.landLatch = true; this.slowT = 0; this.landV = Math.hypot(this.vel.x, this.vel.z); this.landA = clamp((this.landV - cfg.landRun) / cfg.landTime, 1.5 * cfg.g, cfg.landMaxG * cfg.g);
     if (this.mode === 'cruise') { this.mode = 'hover'; this.vClimb = this.looping = this.gcas = this.gcasFail = false; this.rollAcc = this.inv = this.climbT = 0; this.altHold = null; }
     if (Math.hypot(this.vel.x, this.vel.z) > 0.5) this.heading = this.look = this.lastLook = Math.atan2(this.vel.x, this.vel.z);
   }

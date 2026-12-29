@@ -1,7 +1,7 @@
 """Bakes takes of the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, free to use; BVH conversion by Bruce Hahne)
 into the suit's ground clips: public/models/ground.json, same frame layout as anims.json (scripts/anim2json.mjs).
 Usage: python3 scripts/mocap.py <cmu-mocap checkout> public/models/anims.json public/models/ground.json   (numpy, scipy)"""
-import sys, json, numpy as np
+import os, sys, json, numpy as np
 from scipy.spatial.transform import Rotation as R
 from scipy.ndimage import gaussian_filter1d
 SRC, ANIMS, OUT = sys.argv[1:4]
@@ -78,10 +78,14 @@ def manly(f, hip_roll=.45, hip_yaw=.75, chest=1.1, legs=-.012, arms=.10, elbow=.
         for a, g in ((u, arms), (u + 3, arms * .7), (k, legs), (k + 3, legs)): f[:, a:a+3] = R.from_euler('z', s * g).apply(f[:, a:a+3])
         f[:, u+3:u+6] = R.from_euler('x', -elbow).apply(f[:, u+3:u+6])
     return f
-def put(name, f, sp, dur, **k):
-    f = clean(wide(f)); clips[name] = dict(dur=round(dur, 3), speed=round(float(np.mean(sp)), 3), **k, frames=[[round(float(x), 3) for x in r] for r in f])
+def pace(f):
+    """Ground speed at which the standing foot of the suit's own legs does not slide (its legs are longer than the actor's)."""
+    p = [f[:, k:k+3] * .4073 + f[:, k+3:k+6] * .5146 for k in (12, 19)]; low = p[0][:, 1] < p[1][:, 1]
+    v = [-(np.roll(q[:, 2], -1) - np.roll(q[:, 2], 1)) * FPS / 2 for q in p]; return float(np.median(np.where(low, v[0], v[1])))
+def put(name, f, sp, dur, arm=.13, leg=.03, **k):
+    f = clean(wide(f, arm, leg)); clips[name] = dict(dur=round(dur, 3), speed=round(float(np.mean(sp)), 3), **k, frames=[[round(float(x), 3) for x in r] for r in f])
     print(name.ljust(12), 'dur %.2f' % dur, 'frames', len(f), 'speed %.2f..%.2f' % (sp.min(), sp.max()))
-def loop(name, take, t0, t1, seam=.18):
+def loop(name, take, t0, t1, seam=.18, **k):
     """One stride (left foot furthest forward to the same again), the seam blended over, phase 0 = left foot forward."""
     f, v, foot, _ = frames(take, t0, t1); f = clean(f); z = foot[0][:, 2]
     best = None
@@ -93,8 +97,8 @@ def loop(name, take, t0, t1, seam=.18):
             if best is None or e < best[0]: best = (e, a, b)
     e, a, b = best; g = f[a:b].copy(); n = b - a; w = max(2, round(n * seam)); d = f[b] - f[a]
     for i in range(n): g[i] -= d * (i / n)  # the drift between the ends, spread over the stride
-    k = int(np.argmax(foot[0][a:b, 2] - foot[1][a:b, 2])); g = np.roll(g, -k, axis=0); print('  seam %.2f' % e, take, a, b)
-    put(name, g, v[a:b], n / FPS)
+    r = int(np.argmax(foot[0][a:b, 2] - foot[1][a:b, 2])); g = np.roll(g, -r, axis=0); print('  seam %.2f' % e, take, a, b)
+    put(name, g, np.full(n, pace(g)), n / FPS, **k)
 def half(name, take, t0, t1, step=(9, 13), **st):
     """A stride made of one step and its mirror image: an even gait from a short take, one small seam instead of a long one."""
     f, v, foot, _ = frames(take, t0, t1); m, _, _, _ = frames(take, t0, t1, mirror=True); f, m = clean(f), clean(m); lead = (foot[0] - foot[1])[:, 2]
@@ -116,7 +120,9 @@ def shot(name, take, t0, t1, lean=((0, 0), (1, 0)), gain=1, **k):
     for u in (12, 19):
         a = np.arctan2(f[:, u+2], -f[:, u+1]); f[:, u:u+3] = rx(f[:, u:u+3], -a * (gain - 1))
     put(name, f, v, (len(f) - 1) / FPS, v=[round(float(x), 2) for x in v], lead=[round(float(x), 2) for x in (foot[0] - foot[1])[:, 2]])
-half('Walk', '39_01', .3, 2.8, step=(14, 20)); half('Jog', '16_35', 0, 1.3, step=(9, 14), hip_roll=.6, chest=1.1, legs=-.035, arms=.10, elbow=.25, lean=.12); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
+# The walk is the actor's own: one steady stride, nothing restyled, only the arms held clear of the armour. The suit walks at its speed (cfg.walkSpeed).
+W = os.environ.get('WALK', '08_03:.2:2.7').split(':'); loop('Walk', W[0], float(W[1]), float(W[2]), arm=.12, leg=0)
+half('Jog', '16_35', 0, 1.3, step=(9, 14), hip_roll=.6, chest=1.1, legs=-.035, arms=.10, elbow=.25, lean=.12); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
 shot('Run_Start', '143_03', .85, 2.0, lean=((0, .1), (.25, .42), (.6, .36), (1, .22)), gain=1.25)
 shot('Run_Stop', '143_02', .2, 1.7, lean=((0, .15), (.18, -.16), (.45, -.2), (.7, .1), (1, 0)), gain=1.1)
 SK = ((0, .12), (.2, -.12), (.55, -.16), (.8, .06), (1, 0))

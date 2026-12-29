@@ -326,7 +326,7 @@ describe('feel fixes', () => {
     const slow = { lx: 0.7, rx: -0.7 };
     const until = (s: Suit, inp: Partial<Input>, f: () => boolean, t = 15) => { for (let i = 0; i < t / DT && !f(); i++) s.step({ ...ZERO_INPUT, ...inp }); return s; };
     it('slowing on past 70 km/h under 10 m: down in 3 s, hits the ground running, stands, with the arms still pulled in', () => {
-      const s = low(11); let soft = false, hard = false; until(s, slow, () => s.autoLand); expect(s.autoLand).toBe(true); expect(s.vel.length()).toBeLessThan(cfg.landBelow);
+      const s = low(11); let soft = false, hard = false; until(s, slow, () => s.autoLand); expect(s.autoLand).toBe(true); expect(s.vel.length()).toBeGreaterThan(25);
       until(s, slow, () => ((soft ||= s.softLanded), (hard ||= s.hardLanded), s.mode === 'ground')); expect([soft, hard]).toEqual([true, false]);
       const p = s.pos.clone(); expect(s.vel.length()).toBeGreaterThan(9); run(s, slow, 0.1); expect(s.running).toBe(true); until(s, slow, () => !s.rolling); expect(s.vel.length()).toBeLessThan(0.2);
       expect(s.pos.distanceTo(p)).toBeGreaterThan(7); expect(s.pos.distanceTo(p)).toBeLessThan(16);

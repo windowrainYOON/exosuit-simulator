@@ -166,12 +166,11 @@ export class FootLock {
 
 export const WEIGHT = {
   strength: 1,
-  dip: 0.016, dipRun: 0.032, dipMax: 0.15, dipW: 22, // m: how far the hips sink into a footfall, walking and at full run; spring (1/s)
-  nod: 0.014, nodRun: 0.03, nodW: 9.5, sway: 0, // rad: the chest arrives after the hips; sway would lean it over the foot that carries (0: that reads as a waddle)
+  dip: 0, dipRun: 0.032, dipMax: 0.15, dipW: 22, // m: how far the hips sink into a footfall, walking and at full run; spring (1/s)
+  nod: 0, nodRun: 0.03, nodW: 9.5, sway: 0, // rad: the chest arrives after the hips; sway would lean it over the foot that carries (0: that reads as a waddle)
   start: { dip: 0.06, dipT: 0.16, lean: 0.2, leanT: 0.42 }, // a motor suit sinks into its legs, then drives out all at once
   stop: { dip: 0.04, dipT: 0.4, lean: 0.2, leanT: 0.2 }, // the feet stop, the mass above goes on, then comes back
   cadence: 0.07, reach: 0.07, // at a full run: fewer steps, longer ones
-  walkSteps: 1.18, // a walk steps this much quicker than the actor's pace scaled down, with shorter strides: slowed down it waddles
 };
 /** Weight on the ground: heavy steel driven by strong motors. Speed and controls are untouched; what shows is where the force goes. */
 export class Weight {

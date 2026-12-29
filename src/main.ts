@@ -19,7 +19,8 @@ import { nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS 
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import { PadUI } from './padui';
-import { lay, type Look, lookW, mirrored, pick, toward } from './variety';
+import { type ArmWay, armWay, lay, type Look, lookW, mirrored, pick, toward } from './variety';
+import { MoveCam, place } from './movecam';
 import { BodyMotion, FootLock, shoulderGive, Weight, WEIGHT } from './body';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
@@ -299,8 +300,16 @@ let look: { l: Look; t: number; kind: string } | null = null, lookK = 0;
 function perform(kind: string, clip: string | null, o: { fast?: boolean; side?: number; rate?: number; t0?: number } = {}) {
   const p = pick(kind, o), w = p.way, n = w.clip ?? clip;
   if (n) startShot(n, (o.rate ?? 1) * (w.rate ?? 1), w.t0 ?? o.t0 ?? 0, p.mirror);
-  look = w.look ? { l: p.mirror ? mirrored(w.look) : w.look, t: 0, kind } : null;
+  look = w.look ? { l: p.mirror ? mirrored(w.look) : w.look, t: 0, kind } : null; moveKind = kind;
+  moveCam.start(kind, o.side ? -o.side : p.mirror ? 1 : -1); // from the side that is open
   return p;
+}
+const moveCam = new MoveCam(); let moveKind = '';
+// The way of the attack under way (src/variety.ts): drawn when it begins, kept to its end; laid over the body, the other arm and the way the firing arm comes up.
+let atkWay: { l: Look; t: number; arm?: ArmWay; side: number; key: string; done: boolean } | null = null, atkLook = 0; const atkCam = new THREE.Vector3(), atkCamS = new THREE.Vector3();
+function attack(kind: 'palm' | 'rocket' | 'missile' | 'chest', side: number, aim: boolean) {
+  const cr = suit.mode === 'cruise' && kind !== 'chest', w = pick(kind + (cr ? 'Cruise' : ''), { side: side || (Math.random() < 0.5 ? 1 : -1), aim }), l = w.way.look!;
+  atkWay = { l: w.mirror ? mirrored(l) : l, t: 0, arm: w.way.arm, side: w.mirror ? -1 : 1, key: kind + side, done: false }; atkCam.set(...(w.way.cam ?? [0, 0, 0]));
 }
 // Weapon arm clips after a shot, per arm (0 = left): the fire, recoil and lower clips play in turn, the arm still on `at`.
 const armSeq: ({ names: string[]; t: number; at: THREE.Vector3 } | null)[] = [null, null];
@@ -648,7 +657,7 @@ let mslSide: 1 | -1 = -1;
 function pressMissile() {
   const i = missileLock(); if (i === undefined) return;
   for (let j = aims.length - 1; j >= 0; j--) if (aims[j].i === i && aims[j].t < AIM_T) aims.splice(j, 1);
-  launchMissile(i, mslSide); mslSide = mslSide === 1 ? -1 : 1; navigator.vibrate?.(30);
+  launchMissile(i, mslSide); if (!atkWay || atkWay.done || atkWay.key.startsWith('missile')) attack('missile', mslSide, false); mslSide = mslSide === 1 ? -1 : 1; navigator.vibrate?.(30);
 }
 /** Hand repulsor shot from that hand to `to`: short cyan beam, recoil, torso jolt, braced stance; kills hostile i. */
 function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number, hit = true) {
@@ -820,7 +829,7 @@ const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir
 let killYaw = 0, killPitch = 0; const tmpQ = new THREE.Quaternion();
 const BODY_FOV = 44; // body cam of the hand beam: narrow, so the hand is large in the picture
 let atkV = 0, bodyCam = 0, atkSideS = 1, chestS = 0, atkChest = false; // eased shoulder, eased chest framing; the last attack was the chest beam
-let wasLand = false, wasRoll = false, hitT = 9; // hitT: s since a hard landing
+let wasLand = false, wasRoll = false, wasSlam = false, hitT = 9; // hitT: s since a hard landing
 const turnSide = () => (Math.abs(turnW) > 0.4 ? Math.sign(turnW) : 0);
 let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0, camTilt = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
@@ -831,7 +840,7 @@ let lastMode = suit.mode;
 let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama state
 
 function resetAll() {
-  suit.reset(); look = null; hitT = 9;
+  suit.reset(); look = null; atkWay = null; moveCam.reset(); hitT = 9;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -1400,6 +1409,7 @@ function frame(now: number) {
       wasLand = suit.autoLand;
       if (suit.mode === 'fall' && wasMode !== 'fall' && !suit.crashed) perform('cut', null), body.beat('cut');
       if (suit.mode === 'flip' && wasMode !== 'flip') perform('tumble', null);
+      if (suit.slam && !wasSlam) moveCam.start('hero', Math.random() < 0.5 ? 1 : -1), moveKind = 'slam'; wasSlam = suit.slam; // the camera is down there before the suit is
       if (suit.rollArmed && !wasRoll) perform('roll', null); wasRoll = !!suit.rollArmed;
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
@@ -1494,7 +1504,7 @@ function frame(now: number) {
       if (rem > 0.001 && (suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover'))) {
         const crouch = suit.launchT > 0 ? Math.min(1, suit.launchT / 0.3) * (1 - THREE.MathUtils.smoothstep(gSpd, 0.5, 2)) : 0; // no crouch on the move
         add('Launch_Charge', loop('Launch_Charge'), crouch * rem);
-        const wS = THREE.MathUtils.smoothstep(gSpd, 3.4, 6), wJ = (1 - wS) * THREE.MathUtils.smoothstep(gSpd, 1.3, 2.8), wW = (1 - wS - wJ) * THREE.MathUtils.smoothstep(gSpd, 0.05, 0.5);
+        const wS = THREE.MathUtils.smoothstep(gSpd, 3.4, 6), wJ = (1 - wS) * THREE.MathUtils.smoothstep(gSpd, 1.9, 3), wW = (1 - wS - wJ) * THREE.MathUtils.smoothstep(gSpd, 0.05, 0.5);
         const loco: [string, number][] = [['Walk', wW], ['Jog', wJ], ['Run', wS]];
         wL = wW + wJ + wS;
         // Strafe / back-pedal: the legs swing toward the travel direction (up to 90° off), backward plays the loop reversed.
@@ -1502,7 +1512,7 @@ function frame(now: number) {
         ang = suit.mode === 'ground' ? 0 : Math.atan2(vLoc.x, vLoc.z); // walking: always forward, the body turns there
         if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
         ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
-        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15 - (n === 'Run' ? WEIGHT.cadence : 0)) * (n === 'Walk' ? WEIGHT.walkSteps : 1)) / c[n].dur, 0); // the step follows the speed
+        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), n === 'Walk' ? 0.55 : 0.75, 1.15 - (n === 'Run' ? WEIGHT.cadence : 0))) / c[n].dur, 0); // the step follows the speed
         // Starts and stops of a run: motion capture of the real thing, entered on the foot that is down and left into the run on the right one.
         if (c.Run_Start && suit.mode === 'ground') {
           if (suit.running && !wasRun && gSpd < 0.6) { move = { name: 'Run_Start', t: 0.12, rate: 1.55 }; weight.push('start'); }
@@ -1549,6 +1559,20 @@ function frame(now: number) {
         look.t += real * ts * (g ? 3 : 1); if (hold) look.t = Math.min(look.t, look.l.t[1]);
         lookK = lookW(look.l, look.t, hold); lay(ap, look.l, lookK * (look.kind === 'approach' && suit.onGround ? 0 : 1));
         if (look.t > look.l.t[2]) look = null;
+      }
+      { // attacks
+        const a = aims[aims.length - 1], now: [('palm' | 'rocket' | 'chest'), number, boolean] | null = chestT > 0 && !chestFired ? ['chest', 0, !!snipe] : snipe ? [snipe.kind, snipe.side, true] : a ? [a.rk ? 'rocket' : 'palm', a.side, false] : null;
+        if (now && (!atkWay || atkWay.key !== now[0] + now[1] || (atkWay.done && a && a.t < 0.1))) attack(...now);
+        atkLook = 0;
+        if (atkWay) {
+          const w = atkWay, s = armSeq[w.side === 1 ? 0 : 1], on = !!now || (w.key.startsWith('chest') ? chestPose > 0.4 : !w.key.startsWith('missile') && !!s && s.t < 0.42);
+          w.done = !now; if (w.t < w.l.t[1] && !on && w.l.t[1] > 5) w.t = w.l.t[1]; // over: let go
+          w.t += real * (w.t < w.l.t[1] || w.l.t[1] < 5 ? ts : 1); if (on) w.t = Math.min(w.t, w.l.t[1]);
+          atkLook = lookW(w.l, w.t, on);
+          const legs = suit.mode === 'ground' ? 1 - THREE.MathUtils.smoothstep(gSpd, 0.3, 1.2) : 1; // on the move the legs go on walking
+          lay(ap, legs < 1 ? { ...w.l, l: undefined, r: undefined } : w.l, atkLook); if (legs > 0 && legs < 1) lay(ap, { l: w.l.l, r: w.l.r, t: w.l.t }, atkLook * legs);
+          if (w.t > w.l.t[2]) atkWay = null;
+        }
       }
       // Tonnes hitting the ground: the trunk is thrown down past the pose, comes back and settles; the knees give with it.
       if (hitT < 1.2) { const k = Math.exp(-5 * hitT) * Math.cos(12 * hitT - 0.9); ap.chest.multiply(tmpQ.setFromAxisAngle(X, 0.42 * k)); for (const d of ap.th) d.applyAxisAngle(X, -0.12 * k); }
@@ -1676,6 +1700,7 @@ function frame(now: number) {
         if (k === q.names.length - 1 && t > d) armSeq[i] = null;
         else { wc = [nm, t / d, true]; ref = nm.replace(/Fire|Lower|Recoil/, 'Hold'); cw = nm.includes('Lower') ? 1 - t / d : 1; wAt = q.at; }
       }
+      const wind = q ? Math.min(1, q.t / AIM_T) : 1; // how far the arm has come up
       if (wc && wAt) {
         const wp = emptyPose();
         addClip(wp, anims, wc[0], wc[1], 1, wc[2]); finish(wp, 1);
@@ -1685,8 +1710,9 @@ function frame(now: number) {
         if (wc[0].includes('Palm')) { // hand beam: the clip gives the hand; the arm itself is raised from the shoulder and reaches out to the target
           const o = i === 0 ? 1 : -1, q = armSeq[i], kick = snipe?.side !== sd && (!ae || ae.t >= AIM_T) ? Math.exp(-(q?.t ?? 0) / 0.11) : 0; // the kick folds the elbow and throws the hand up
           const ua = tD.clone().add(tmp2.set(o * (0.1 + 0.3 * kick), -0.2 - 0.25 * kick, 0)).addScaledVector(tD, -0.35 * kick).normalize(), fa = tD.clone().add(tmp2.set(0, 0.03 + 0.5 * kick, 0)).normalize();
+          if (atkWay?.side === sd) armWay(atkWay.arm, o, tD, wind, ua, fa);
           dir.lerp(ua, cw).normalize(); foreT.lerp(fa, cw).normalize();
-        } else { dir = wp.ua[i].applyQuaternion(corr); foreT.copy(wp.fa[i].applyQuaternion(corr)); }
+        } else { dir = wp.ua[i].applyQuaternion(corr); foreT.copy(wp.fa[i].applyQuaternion(corr)); if (atkWay?.side === sd) armWay(atkWay.arm, sd, tD, wind, dir, foreT); }
         wpnOn[i] = true; wpnCov[i] = wp.cov[i];
         wpnPalm[i] = wc[0].includes('Palm'); wpnClip[i] = [wc[0], wc[2] ? wc[1] : ((wc[1] % 1) + 1) % 1];
       }
@@ -1701,9 +1727,10 @@ function frame(now: number) {
       const free = 1 - Math.min(1, bo.pu), fwd = -(bo.ax * free + body.hand[i][0]), out = (o1 * bo.ao + bo.as) * free + o1 * body.hand[i][1];
       for (const [d, k] of [[dir, 1], [foreT, 1.25]] as const) d.applyAxisAngle(X, fwd * k - (d === foreT ? bo.el : 0)).applyAxisAngle(FWD, out * (d === dir ? 1 : 0.8));
     }
-    const lk = look && !aim && !wpnOn[i] && !pointing[i] ? look.l[i === 0 ? 'L' : 'R'] : undefined, lkP = lk && look!.l.palms ? lookK : 0;
+    if (atkWay && atkLook > 0.001 && !aim && !wpnOn[i] && (!pointing[i] || atkWay.key.startsWith('missile'))) { const g = atkWay.l[i === 0 ? 'L' : 'R']; if (g) toward(dir, g[0], atkLook), toward(foreT, g[1], atkLook); }
+    const lk = look && !atkWay && !aim && !wpnOn[i] && !pointing[i] ? look.l[i === 0 ? 'L' : 'R'] : undefined, lkP = lk && look!.l.palms ? lookK : 0;
     if (lk) toward(dir, lk[0], lookK), toward(foreT, lk[1], lookK);
-    const aw = aim || wpnOn[i] ? 30 : hitT < 0.5 ? 42 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
+    const aw = aim || wpnOn[i] ? 30 : hitT < 0.5 ? 42 : atkLook > 0.05 ? 26 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, aw], [a.fore, a.fv, foreT, aw * 0.6]] as const) {
         v.addScaledVector(t.clone().sub(p), w * w * h).addScaledVector(v, -2 * 0.6 * w * h);
@@ -1773,11 +1800,11 @@ function frame(now: number) {
       const sl = ap.sn[li].clone().applyQuaternion(hq).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(hp, 0, hr)).invert());
       const kb = Math.max(0, Math.atan2(-sl.z, -sl.y));
       for (const [j, x] of [hp, hr, kb].entries()) t[j] += (x - t[j]) * animW;
-      if (suit.mode === 'ground') t[0] += (t[0] + 0.2) * (WEIGHT.reach * runS - (1 - 1 / WEIGHT.walkSteps) * (1 - THREE.MathUtils.smoothstep(gSpd, 1.3, 2.8)) * THREE.MathUtils.smoothstep(gSpd, 0.3, 0.8)) * animW; // longer strides at a run, shorter ones at a walk
+      if (suit.mode === 'ground') t[0] += (t[0] + 0.2) * WEIGHT.reach * runS * animW; // longer strides at a run; the walk is the captured one
       if (suit.mode === 'cruise') t[1] += (li === 0 ? 1 : -1) * CRUISE_LEGS_OUT * animW; // cruise: the clip's legs, spread a little so they do not touch
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
-    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hitT < 0.5 ? 38 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
+    for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hitT < 0.5 ? 38 : atkLook > 0.05 ? 20 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     const lt = (li === 0 ? -1 : 1) * bo.lt;
     l.hip.rotation.set(l.q[0] + bo.lp + lt - 0.5 * (bo.kn + body.knee[li]), 0, l.q[1] + bo.lr);
     l.knee.rotation.set(Math.max(0, l.q[2] + bo.kn + body.knee[li]), 0, 0);
@@ -1961,6 +1988,10 @@ function frame(now: number) {
     .addScaledVector(rightV, cruise ? 0 : (walk ? 0.55 * THREE.MathUtils.clamp((3 - dist) / 2, 0, 1) : 0) + 0.5 * dragS) // walking close in: over the right shoulder; drag turn: further aside
     // Steep climb, loop, vertical climb: one wingman spot ~3 m to the side, 1 m above (one target, so the hand-over is smooth).
     .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 3).addScaledVector(Y, 1), Math.max(climbS, vcS));
+  // The manoeuvre's own camera (movecam.ts).
+  if (!paused) moveCam.step(real * ts, (moveKind === 'approach' && (suit.autoLand || suit.running && suit.rolling > 0)) || (moveKind === 'emergency' && suit.stopping) || (moveKind === 'roll' && !!suit.rollArmed) || (moveKind === 'slam' && suit.slam),
+    lookId !== -1 || snipe ? 0 : 1 - 0.6 * Math.min(1, suit.mode === 'cruise' || suit.autoLand || suit.rolling > 0 || suit.stun > 0 || suit.stopping ? 0 : Math.hypot(inp.rx, inp.ry)), calmMotion);
+  place(want, moveCam); if (want.y < floorN + 0.35 - suit.pos.y) want.y = floorN + 0.35 - suit.pos.y;
   // Attack camera: looks at the target and keeps what fires in the picture. Hand beam: body cam at the firing shoulder (below);
   // chest beam: the upper body from behind, creeping in with the charge.
   // The way to the target (`atkDir`) and the shoulder (`atkSideS`) are eased: a new target or the other hand is no jump.
@@ -1984,7 +2015,7 @@ function frame(now: number) {
     const chest = atkDir.clone().multiplyScalar(-1.25 - 0.35 * (1 - load)).addScaledVector(side, 0.3).addScaledVector(Y, 0.34);
     want.lerp(hand.lerp(chest, chestS), atkS);
   }
-  const k = settling ? 8 : 40; // settling: soft follow into the hover framing
+  const k = settling ? 8 : 40 + 70 * moveCam.w; // settling: soft follow into the hover framing
   for (let t = real; t > 1e-6; t -= 1 / 60) { // sub-stepped so a slow frame cannot throw the spring off
     const h = Math.min(t, 1 / 60);
     camVel.addScaledVector(want.clone().sub(camOff), k * h).addScaledVector(camVel, -2 * Math.sqrt(k) * h);
@@ -1995,9 +2026,10 @@ function frame(now: number) {
   // its hand run into the picture towards the target. The other hand: over the head to that shoulder.
   bodyCam = THREE.MathUtils.smoothstep(atkS, 0, 0.9) * (1 - chestS) * (fpv ? 0 : 1);
   for (const b of palmBeams) b.close = bodyCam;
+  if (!paused) atkCamS.lerp(atkCam, 1 - Math.exp(-real * 9));
   if (bodyCam > 0.001) {
     const right = atkDir.clone().cross(Y).normalize(), over = 1 - atkSideS * atkSideS;
-    camera.position.lerp(shoulder(-1).lerp(shoulder(1), (atkSideS + 1) / 2).addScaledVector(atkDir, -0.58 - 0.5 * over).addScaledVector(right, -0.45 * atkSideS).addScaledVector(Y, 0.07 + 0.4 * over), bodyCam);
+    camera.position.lerp(shoulder(-1).lerp(shoulder(1), (atkSideS + 1) / 2).addScaledVector(atkDir, -0.58 - 0.5 * over - atkCamS.z).addScaledVector(right, -(0.45 + atkCamS.x) * atkSideS).addScaledVector(Y, 0.07 + 0.4 * over + atkCamS.y), bodyCam);
   }
   const att = attitude();
   landShake = Math.max(0, landShake - real);
@@ -2014,7 +2046,7 @@ function frame(now: number) {
     const t = camTilt;
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  const lookP = suit.pos.clone().addScaledVector(back, -2).addScaledVector(rightV, lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22) + BRAKE_CAM.low * brakeCam, 0));
+  const lookP = suit.pos.clone().addScaledVector(back, -2 * (1 - moveCam.center * (1 - atkS))).addScaledVector(rightV, (1 - moveCam.center) * lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22 * (1 - moveCam.center)) + BRAKE_CAM.low * brakeCam * (1 - moveCam.center) - moveCam.low * (1 - atkS), 0));
   if (atkS > 0.001) { // view held on the target
     const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkDir.clone().multiplyScalar(Math.max(20, atkAt.distanceTo(suit.pos))).add(suit.pos).sub(camera.position).normalize();
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
@@ -2023,7 +2055,7 @@ function frame(now: number) {
   camera.lookAt(lookP);
   // Weight of thrust: the camera lags the suit's acceleration. It moves along its own axes after the look-at, so the view
   // direction (and with it the aim) does not change. Off for calm motion and wherever another camera frames the shot.
-  const feelGate = calmMotion || settling || fpv || suit.mode === 'ground' ? 0 : (1 - atkS) * (1 - snipeS) * (1 - Math.max(climbS, vcS)) * (stance > 0 ? 0 : 1);
+  const feelGate = calmMotion || settling || fpv || suit.mode === 'ground' ? 0 : (1 - atkS) * (1 - snipeS) * (1 - Math.max(climbS, vcS)) * (stance > 0 ? 0 : 1) * (1 - 0.75 * moveCam.w);
   if (!paused) thrustFeel.camera(real * ts, camera.quaternion, camOff.length(), feelGate, brakeCam);
   if (feelGate > 0 || Math.abs(thrustFeel.back) > 1e-3) {
     const e = tmp.set(thrustFeel.side, thrustFeel.up, thrustFeel.back).add(thrustFeel.vib(tmp2, ratio).multiplyScalar(suit.onGround ? 0 : feelGate * FEEL.camVib * (mobile ? FEEL.phone : 1))).applyQuaternion(camera.quaternion);
@@ -2076,9 +2108,9 @@ function frame(now: number) {
   }
   if (Math.abs(killYaw) + Math.abs(killPitch) > 1e-4 && !fpv) { camera.rotateY(killYaw); camera.rotateX(killPitch); }
   if (kickOn) { const [p, y, z] = shotCam.turn(ph), g = fpv ? 0.6 : 1; camera.rotateX(p * g); camera.rotateY(y * g); camera.rotateZ(z * g); }
-  camera.fov = THREE.MathUtils.lerp(fovView, BODY_FOV, bodyCam) + thrustFeel.fov * feelGate * (1 - man) + (kickOn ? shotCam.fov * (1 - 0.5 * snipeS) : 0); // the kick of an onset; hard g narrows the view instead
+  camera.fov = THREE.MathUtils.lerp(THREE.MathUtils.lerp(fovView, 58 + moveCam.fov, moveCam.w * (1 - Math.max(atkS, snipeS))), BODY_FOV, bodyCam) + thrustFeel.fov * feelGate * (1 - man) + (kickOn ? shotCam.fov * (1 - 0.5 * snipeS) : 0); // the kick of an onset; hard g narrows the view instead
   // Hover: the suit sits at the left third of the screen (view window shifted by 1/6 of the width).
-  if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 : 0) - sideS) * Math.min(1, real * 3);
+  if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 - moveCam.center : 0) - sideS) * Math.min(1, real * 3);
   if (sideS > 0.001) camera.setViewOffset(innerWidth, innerHeight, (innerWidth / 6) * sideS, 0, innerWidth, innerHeight); else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 

@@ -40,9 +40,10 @@ describe('body motion', () => {
       const w = new Weight(); let dip = 0, td = 0, nod = 0, tn = 0;
       w.step(H, [0.1, 0], speed, r, true); w.reset(); w.step(H, [0.1, 0], speed, r, true); const s0 = w.steps;
       for (let i = 1; i <= 240; i++) { w.step(H, [0, 0], speed, r, true); if (w.dip > dip) dip = w.dip, td = i; if (w.nod > nod) nod = w.nod, tn = i; }
-      expect(w.steps).toBe(s0 + 1); expect(tn).toBeGreaterThan(td); expect(Math.abs(w.dip) + Math.abs(w.nod)).toBeLessThan(0.002); return [dip, nod];
+      expect(w.steps).toBe(s0 + 1); if (r) expect(tn).toBeGreaterThan(td); expect(Math.abs(w.dip) + Math.abs(w.nod)).toBeLessThan(0.002); return [dip, nod];
     };
-    const a = run(1.1, 0), b = run(8.4, 1); expect(a[0]).toBeGreaterThan(0.012); expect(b[0]).toBeGreaterThan(a[0]); expect(b[1]).toBeGreaterThan(a[1]); expect(b[0]).toBeLessThan(0.08);
+    const a = run(1.1, 0), b = run(8.4, 1); expect(a[0]).toBe(0); // the walk is the captured one, nothing on top
+    expect(b[0]).toBeGreaterThan(a[0]); expect(b[1]).toBeGreaterThan(a[1]); expect(b[0]).toBeLessThan(0.08);
   });
   it('weight: a start sinks at once and lets go, and nothing moves standing or in the air', () => {
     const w = new Weight(); w.push('start'); let m = 0; for (let i = 0; i < 12; i++) { w.step(H, [0, 0], 0, 0, true); m = Math.max(m, w.dip); } expect(m).toBeGreaterThan(0.05); expect(m).toBeLessThanOrEqual(WEIGHT.dipMax);
