@@ -155,3 +155,39 @@ export class FootLock {
     return this.w[i];
   }
 }
+
+export const WEIGHT = {
+  strength: 1,
+  dip: 0.045, dipRun: 0.05, dipMax: 0.15, dipW: 22, // m: how far the hips sink into a footfall, walking and at full run; spring (1/s)
+  nod: 0.05, nodRun: 0.055, nodW: 9.5, sway: 0.035, // rad: the chest arrives after the hips; it leans over the foot that carries
+  start: { dip: 0.085, dipT: 0.17, lean: 0.26, leanT: 0.42 }, // a motor suit sinks into its legs, then drives out all at once
+  stop: { dip: 0.05, dipT: 0.4, lean: 0.2, leanT: 0.2 }, // the feet stop, the mass above goes on, then comes back
+  cadence: 0.15, reach: 0.15, // at a full run: fewer steps, longer ones
+};
+/** Weight on the ground: heavy steel driven by strong motors. Speed and controls are untouched; what shows is where the force goes. */
+export class Weight {
+  /** m, down; rad: chest forward, chest to the right. */ dip = 0; nod = 0; sway = 0; steps = 0;
+  private dv = 0; private nv = 0; private sv = 0; private up = [false, false]; private dig = { t: 9, dip: 0, dipT: 0.1, lean: 0, leanT: 0.1 };
+  reset() { this.dip = this.nod = this.sway = this.dv = this.nv = this.sv = 0; this.up = [false, false]; this.dig.t = 9; }
+  push(kind: 'start' | 'stop', k = 1) { const g = WEIGHT[kind]; this.dig = { t: 0, dip: g.dip * k, dipT: g.dipT, lean: g.lean * k, leanT: g.leanT }; }
+  /** h = height of each sole over the lower one (left, right); run 0..1. on = stands on its feet and no scripted pose has it. */
+  step(dt: number, h: [number, number], speed: number, run: number, on: boolean) {
+    if (dt <= 0) return;
+    const W = WEIGHT, go = on ? THREE.MathUtils.smoothstep(speed, 0.25, 0.9) : 0;
+    for (const i of [0, 1]) {
+      if (h[i] > 0.05) this.up[i] = true;
+      else if (h[i] < 0.02 && this.up[i]) { // down it comes: an impulse, sized so that the spring peaks at dip / nod
+        this.up[i] = false; if (!go) continue;
+        this.steps++; this.dv += (W.dip + (W.dipRun - W.dip) * run) * go * W.dipW * 1.8; this.nv += (W.nod + (W.nodRun - W.nod) * run) * go * W.nodW * 1.7;
+      }
+    }
+    const d = this.dig; d.t += dt;
+    const dT = on && d.t < d.dipT ? d.dip : 0, nT = on && d.t < d.leanT ? d.lean : 0, sT = go * (1 - 0.5 * run) * W.sway * cl((h[0] - h[1]) / 0.08, -1, 1); // left foot up: over the right one
+    const n = Math.max(1, Math.ceil(dt * 240)), e = Math.min(dt, 0.1) / n;
+    for (let i = 0; i < n; i++) {
+      this.dv += (W.dipW ** 2 * (dT - this.dip) - 2 * 0.5 * W.dipW * this.dv) * e; this.dip = cl(this.dip + this.dv * e, -0.02, W.dipMax);
+      this.nv += (W.nodW ** 2 * (nT - this.nod) - 2 * 0.45 * W.nodW * this.nv) * e; this.nod = cl(this.nod + this.nv * e, -0.2, 0.35);
+      this.sv += (64 * (sT - this.sway) - 2 * 0.6 * 8 * this.sv) * e; this.sway += this.sv * e;
+    }
+  }
+}

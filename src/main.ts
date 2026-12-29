@@ -19,7 +19,7 @@ import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './ci
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import { PadUI } from './padui';
-import { BodyMotion, FootLock, shoulderGive } from './body';
+import { BodyMotion, FootLock, shoulderGive, Weight, WEIGHT } from './body';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
 
@@ -277,7 +277,7 @@ const legs = [0, 1].map((i) => {
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
 let footIk = 0, footPar = 0;
-const body = new BodyMotion(), feetOn = new FootLock(); // src/body.ts: the whole body's answer to the flight; feet that stay where they step
+const body = new BodyMotion(), feetOn = new FootLock(), weight = new Weight(); // src/body.ts: the whole body's answer to the flight; feet that stay where they step
 const pivot0 = rig.pivots.map((p) => p.position.clone());
 let turnGo = 0, turnW = 0, lastHead = 0, gLean = 0, gBank = 0, lastV = 0; // ground: how far the way to go is off the heading, turning speed, lean into a start and a curve
 let move: { name: string; t: number; rate: number; pivot?: boolean } | null = null, moveW = 0, wasRun = false, runFor = 0; // a start, stop or turn on the ground (motion capture)
@@ -1446,20 +1446,20 @@ function frame(now: number) {
         ang = suit.mode === 'ground' ? 0 : Math.atan2(vLoc.x, vLoc.z); // walking: always forward, the body turns there
         if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
         ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
-        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15)) / c[n].dur, 0); // the step follows the speed
+        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15 - (n === 'Run' ? WEIGHT.cadence : 0))) / c[n].dur, 0); // the step follows the speed
         // Starts and stops of a run: motion capture of the real thing, entered on the foot that is down and left into the run on the right one.
         if (c.Run_Start && suit.mode === 'ground') {
-          if (suit.running && !wasRun && gSpd < 0.6) move = { name: 'Run_Start', t: 0.12, rate: 1.55 };
-          else if (suit.running && gSpd > 3.5 && Math.abs(turnGo) > 1.9 && move?.name !== 'Run_Stop') move = { name: 'Run_Stop', t: matchTime(A, 'Run_Stop', 'Run', locoPh, 0.03, 0.4), rate: 1.7, pivot: true }; // about face: plant, turn, drive off
+          if (suit.running && !wasRun && gSpd < 0.6) { move = { name: 'Run_Start', t: 0.12, rate: 1.55 }; weight.push('start'); }
+          else if (suit.running && gSpd > 3.5 && Math.abs(turnGo) > 1.9 && move?.name !== 'Run_Stop') { move = { name: 'Run_Stop', t: matchTime(A, 'Run_Stop', 'Run', locoPh, 0.03, 0.4), rate: 1.7, pivot: true }; weight.push('stop', 0.8); } // about face: plant, turn, drive off
           else if (!suit.running && wasRun && gSpd > 4) { // a long run ends in a sideways skid, a short one in two quick steps
             const n = runFor > 1.1 ? (Math.random() < 0.5 ? 'Run_Skid_L' : 'Run_Skid_R') : 'Run_Stop';
-            move = { name: n, t: matchTime(A, n, 'Run', locoPh, 0.03, 0.4), rate: 1.2 };
+            move = { name: n, t: matchTime(A, n, 'Run', locoPh, 0.03, 0.4), rate: 1.2 }; weight.push('stop');
           }
           runFor = suit.running ? runFor + real : 0; wasRun = suit.running;
         } else { move = null; wasRun = false; }
         if (move) {
           move.t += real * move.rate; const d = c[move.name].dur, start = move.name === 'Run_Start';
-          if (move.pivot) { if (!suit.running || Math.abs(turnGo) < 0.7) move = suit.running ? { name: 'Run_Start', t: 0.3, rate: 1.5 } : null; }
+          if (move.pivot) { if (!suit.running || Math.abs(turnGo) < 0.7) move = suit.running ? { name: 'Run_Start', t: 0.3, rate: 1.5 } : null; if (suit.running) weight.push('start', 0.7); }
           else if (start ? !suit.running : suit.running || gSpd < 0.3 && Math.abs(inp.lx) + Math.abs(inp.ly) > 0.15 && move.t > 0.6) { if (suit.running && !start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
           else if (move.t >= d - 0.18) { if (start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
         }
@@ -1530,6 +1530,7 @@ function frame(now: number) {
   rig.root.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, bo.py));
   rig.waist.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.45 * bo.tx, 0.45 * bo.ty, 0.45 * bo.tz)));
   rig.chest.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.55 * bo.tx, 0.55 * bo.ty, 0.55 * bo.tz)));
+  rig.waist.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.35 * weight.nod, 0, 0.4 * weight.sway))); rig.chest.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.65 * weight.nod, 0, 0.6 * weight.sway)));
   const chestQ = rig.root.quaternion.clone().multiply(rig.waist.quaternion).multiply(rig.chest.quaternion); // chest in the body frame
   const chestQi = chestQ.clone().invert();
   // Arms point along their exhaust (body frame); flames scale with thrust.
@@ -1704,6 +1705,7 @@ function frame(now: number) {
       const sl = ap.sn[li].clone().applyQuaternion(hq).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(hp, 0, hr)).invert());
       const kb = Math.max(0, Math.atan2(-sl.z, -sl.y));
       for (const [j, x] of [hp, hr, kb].entries()) t[j] += (x - t[j]) * animW;
+      if (suit.mode === 'ground') t[0] += (t[0] + 0.2) * WEIGHT.reach * runS * animW; // longer strides at a run
       if (suit.mode === 'cruise') t[1] += (li === 0 ? 1 : -1) * CRUISE_LEGS_OUT * animW; // cruise: the clip's legs, spread a little so they do not touch
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
@@ -1720,6 +1722,16 @@ function frame(now: number) {
     const floorY = suit.pos.y - cfg.comHeight * suit.up().y;
     const low = Math.min(...legs.map((l) => l.knee.localToWorld(new THREE.Vector3(0, -RIG.shin, 0)).y));
     suitObj.position.y += (floorY - low) * animW;
+  }
+  // Weight: the hips sink into every footfall, a start and a stop; the soles stay where they are and the knees take it.
+  if (apOn && !paused) {
+    suitObj.updateMatrixWorld(true);
+    const sole = legs.map((l) => l.knee.localToWorld(new THREE.Vector3(0, -RIG.shin, 0))), low = Math.min(sole[0].y, sole[1].y);
+    weight.step(real * ts, [sole[0].y - low, sole[1].y - low], gSpeed, THREE.MathUtils.smoothstep(gSpeed, 2.5, cfg.runSpeed), suit.mode === 'ground' && suit.onGround && !suit.jumping && hardPose <= 0 && !scripted);
+    if (suit.onGround && hardPose <= 0 && Math.abs(weight.dip) > 1e-3) {
+      suitObj.position.y -= weight.dip * WEIGHT.strength * animW; suitObj.updateMatrixWorld(true);
+      for (const [li, l] of legs.entries()) { const [hx, hz, kb] = legIk(rig.root.worldToLocal(sole[li]).sub(l.hip.position)); l.hip.rotation.set(hx, 0, hz); l.knee.rotation.set(kb, 0, 0); }
+    }
   }
   // Foot planting (two-bone IK): standing on the ground, each sole is solved onto the floor under its hip, so body
   // lean, the recoil jolt and the crouch bend the knees instead of pushing the feet through or off the floor.

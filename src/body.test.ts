@@ -1,7 +1,7 @@
 // The body's answer to the flight (body.ts): order of the parts, direction of the inertia, wind-up before the burst, feet that stay.
 import { describe, expect, it } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
-import { BEATS, beatAt, BodyMotion, FootLock, shoulderGive } from './body';
+import { BEATS, beatAt, BodyMotion, FootLock, shoulderGive, Weight, WEIGHT } from './body';
 const st = (o = {}) => ({ mode: 'hover', q: new Quaternion(), vel: new Vector3(), onGround: false, bank: 0, throttle: 0, pullG: 0, free: 1, ...o });
 const H = 1 / 60;
 describe('body motion', () => {
@@ -34,5 +34,19 @@ describe('body motion', () => {
     for (let i = 0; i < 40; i++) { p.set(0.1, 0.01, i * 0.012); f.step(0, H, p, 0, true); f.step(1, H, new Vector3(-0.1, 0.2, 0), 0, true); if (i > 8 && i < 25) at.push(p.z); }
     expect(Math.max(...at) - Math.min(...at)).toBeLessThan(0.02);
     for (let i = 0; i < 40; i++) { p.set(0.1, 0.12, 0.5 + i * 0.03); f.step(0, H, p, 0, true); f.step(1, H, new Vector3(-0.1, 0.2, 0), 0, true); } expect(p.z).toBeCloseTo(0.5 + 39 * 0.03, 2);
+  });
+  it('weight: a footfall sinks the hips, the chest follows later, more at a run, and it all settles', () => {
+    const run = (speed: number, r: number) => {
+      const w = new Weight(); let dip = 0, td = 0, nod = 0, tn = 0;
+      w.step(H, [0.1, 0], speed, r, true); w.reset(); w.step(H, [0.1, 0], speed, r, true); const s0 = w.steps;
+      for (let i = 1; i <= 240; i++) { w.step(H, [0, 0], speed, r, true); if (w.dip > dip) dip = w.dip, td = i; if (w.nod > nod) nod = w.nod, tn = i; }
+      expect(w.steps).toBe(s0 + 1); expect(tn).toBeGreaterThan(td); expect(Math.abs(w.dip) + Math.abs(w.nod)).toBeLessThan(0.002); return [dip, nod];
+    };
+    const a = run(1.1, 0), b = run(8.4, 1); expect(a[0]).toBeGreaterThan(0.012); expect(b[0]).toBeGreaterThan(a[0]); expect(b[1]).toBeGreaterThan(a[1]); expect(b[0]).toBeLessThan(0.08);
+  });
+  it('weight: a start sinks at once and lets go, and nothing moves standing or in the air', () => {
+    const w = new Weight(); w.push('start'); let m = 0; for (let i = 0; i < 12; i++) { w.step(H, [0, 0], 0, 0, true); m = Math.max(m, w.dip); } expect(m).toBeGreaterThan(0.07); expect(m).toBeLessThanOrEqual(WEIGHT.dipMax);
+    for (let i = 0; i < 200; i++) w.step(H, [0, 0], 0, 0, true); expect(w.dip).toBeCloseTo(0, 2);
+    for (let i = 0; i < 60; i++) w.step(H, [i % 20 < 10 ? 0.1 : 0, 0], 5, 1, false); expect(Math.abs(w.dip)).toBeLessThan(0.001);
   });
 });
