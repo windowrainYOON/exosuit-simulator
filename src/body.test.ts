@@ -50,4 +50,8 @@ describe('body motion', () => {
     for (let i = 0; i < 200; i++) w.step(H, [0, 0], 0, 0, true); expect(w.dip).toBeCloseTo(0, 2);
     for (let i = 0; i < 60; i++) w.step(H, [i % 20 < 10 ? 0.1 : 0, 0], 5, 1, false); expect(Math.abs(w.dip)).toBeLessThan(0.001);
   });
+  it('a foot that skims the floor on its way forward has not landed yet', () => {
+    const w = new Weight(); let a = 0; const go = (h: number, v: number) => { a += v / 60; w.step(1 / 60, [h, 0], 1.5, 0, true, [a, 0]); };
+    for (let i = 0; i < 10; i++) go(0.08, 3); for (let i = 0; i < 6; i++) go(0.01, 3); expect(w.steps).toBe(0); go(0, -1.5); expect(w.steps).toBe(1); go(0, -1.5); expect(w.steps).toBe(1);
+  });
 });

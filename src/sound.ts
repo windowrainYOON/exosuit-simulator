@@ -13,7 +13,7 @@ export type SoundState = {
   slow: number; // 1 = real time
 };
 export const LOOPS = ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'charge', 'sizzle'] as const;
-export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'flaps', 'ring', 'lock'] as const;
+export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'servo', 'flaps', 'ring', 'lock'] as const;
 type Loop = (typeof LOOPS)[number]; export type Shot = (typeof SHOTS)[number];
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), up = (x: number, a: number, b: number) => { const q = cl((x - a) / (b - a)); return q * q * (3 - 2 * q); };
 /** Mix: everything against the engines at full thrust = 1. */
@@ -90,5 +90,13 @@ export class Sound {
   }
   /** One of a numbered set in turn: palm, boom, step. */
   turn(set: 'palm' | 'boom' | 'step', o: Parameters<Sound['play']>[1] = {}) { const i = (this.n[set] = (this.n[set] ?? 0) % 3 + 1); this.play(`${set}${i}` as Shot, o); }
+  private strideAt = -9; private strideN = 0;
+  /** A foot has landed: the step, then one motor carries the other leg over. It lasts just short of a step, so walk = low and slow, run = short and high. */
+  stride(run: number, at = this.ctx.currentTime) {
+    const since = at - this.strideAt, T = cl(since < 1 ? since : 0.56 - 0.22 * run, 0.26, 0.75); this.strideAt = at; this.turn('step', { g: 0.32 + 0.4 * run, at });
+    if (run > 0.08 && since > 0.2) this.motor(T, run, at + 0.05);
+  }
+  /** One leg's motor, for a step of T s. */
+  motor(T: number, run: number, at = this.ctx.currentTime) { this.play('servo', { g: 0.15 + 0.11 * run, r: cl(0.46 / (T * 0.8), 0.72, 1.6) * (this.strideN++ % 2 ? 0.94 : 1), at }); }
   mute(v: boolean) { this.out.gain.setTargetAtTime(v ? 0 : MIX.master, this.ctx.currentTime, 0.05); }
 }

@@ -81,6 +81,12 @@ x = mix(2.2, (I('impact-plate-heavy-001'), .8, 0), (I('impact-metal-heavy-001'),
 x = mix(.8, (I('impact-plate-medium-000'), .7, 0), (I('impact-metal-medium-001'), .22, .003), (boom(.4, 110, 45, .09), .7, 0)); save('land', fade(sat(x, 1.4), b=.2), kb=80)
 for i, m in enumerate(('plate-light-000', 'plate-light-001', 'plate-medium-001'), 1):
     x = mix(.34, (I(f'impact-{m}'), .7, 0), (I(f'footstep-concrete-00{i - 1}'), .7, 0), (bp(I(f'impact-metal-light-00{i % 2}'), 900, 4500), .1, .012), (boom(.2, 95, 52, .05), .5, 0)); save(f'step{i}', fade(x, b=.12), kb=64)
+# one motor per stride: a geared drive that spins up, carries the leg over and runs down before the foot lands
+D = .46; t = T(D); q = t / D; r = np.interp(q, (0, .22, .7, 1), (.5, 1.1, 1.18, .62)); ph = 2 * np.pi * np.cumsum(r) / SR; wob = 1 + .16 * np.sin(ph * 31)
+gear = sum(g * np.sin(ph * f + .5 * np.sin(ph * 31)) for f, g in ((176, .5), (352, .8), (528, .45), (880, .3), (1408, .2), (2112, .12))) * wob
+real = np.interp(np.cumsum(r * 1.25) % (len(K('engine-circular-000')) - 1), np.arange(len(K('engine-circular-000'))), K('engine-circular-000'))
+x = mix(D, (gear, .62, 0), (bp(real, 350, 6000), .6, 0), (bp(nz(D), 1800, 5200) * (.6 + .4 * np.sin(ph * 88)) * r, .16, 0)) * env(D, (0, 0), (.05, .75), (.15, 1), (.32, .8), (D, 0))
+save('servo', fade(mix(D, (x, 1, 0), (bp(I('impact-metal-light-000'), 1200, 5000), .1, 0)), .004, .08), kb=80)
 save('flaps', fade(mix(.7, (lp(O(S2, 'sfx100v2-air-01')[:int(.6 * SR)], 2600), .12, 0), (I('impact-metal-medium-000'), .3, .02), (speed(I('impact-metal-light-001'), .8), .25, .09), (lp(nz(.5), 900) * env(.5, (0, 0), (.08, 1), (.5, 0)), .5, .04)), b=.25), kb=64)
 save('ring', fade(room(mix(2.2, (O(B25, 'cannon-02'), .5, 0), (boom(1.2, 110, 28, .3, .08), 1., 0), (lp(O(S2, 'sfx100v2-thunder-01')[int(1.2 * SR):], 500), .6, .05)), 2.2, .4, 1500), b=1.), kb=80)
 t = T(.11); save('lock', fade(np.sin(2 * np.pi * 1320 * t) * np.exp(-t / .03) + np.r_[np.zeros(int(.045 * SR)), np.sin(2 * np.pi * 1980 * t[:len(t) - int(.045 * SR)]) * np.exp(-t[:len(t) - int(.045 * SR)] / .025)], b=.02), kb=64, peak=.5)

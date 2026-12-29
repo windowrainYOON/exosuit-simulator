@@ -5,7 +5,7 @@ Made for this game by `scripts/sounds.py`: the recordings below cut, layered, fi
 | Source | Author | Licence | Used in |
 | --- | --- | --- | --- |
 | [Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) | Kenney | CC0 1.0 | engines, weapons, explosions |
-| [Impact Sounds](https://kenney.nl/assets/impact-sounds) | Kenney | CC0 1.0 | steps, landings, flaps |
+| [Impact Sounds](https://kenney.nl/assets/impact-sounds) | Kenney | CC0 1.0 | steps, landings, flaps, a click in the leg motor |
 | [50 CC0 Sci-Fi SFX](https://opengameart.org/content/50-cc0-sci-fi-sfx) | rubberduck | CC0 1.0 | weapons, explosions |
 | [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2) | rubberduck | CC0 1.0 | traffic, thunder, stones, air |
 | [25 CC0 bang / firework SFX](https://opengameart.org/content/25-cc0-bang-firework-sfx) | rubberduck | CC0 1.0 | shots, explosions |

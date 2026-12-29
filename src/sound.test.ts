@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
-import { away, layers, LOOPS, SHOTS, type SoundState } from './sound';
+import { away, layers, LOOPS, SHOTS, Sound, type SoundState } from './sound';
 const S = (o: Partial<SoundState> = {}): SoundState => ({ ratio: 1, speed: 0, paused: false, mode: 'hover', onGround: false, height: 100, built: 1, flaps: 0, charge: [0, 0], chest: 0, rocket: 0, beam: 0, slow: 1, ...o });
 describe('sound', () => {
   it('has a file for everything, and a loop for every loop', () => {
@@ -18,4 +18,11 @@ describe('sound', () => {
     expect(layers(S({ height: 0, built: 0 }), 0).traffic.g).toBe(0); expect(layers(S({ height: 5 }), 4).city.g).toBeLessThan(layers(S({ height: 5 }), 0).city.g * 0.6);
   });
   it('far away: later, softer, duller', () => { const a = away(10), b = away(400); expect(b.t).toBeGreaterThan(1); expect(b.g).toBeLessThan(a.g / 5); expect(b.f).toBeLessThan(a.f / 3); });
+  it('one motor per step, between the footfalls: short and high at a run, long and low at a walk', () => {
+    const q: [string, { r?: number; at?: number }][] = [], s = Object.create(Sound.prototype) as Sound; Object.assign(s, { strideAt: -9, strideN: 0, n: {}, play: (n: string, o: object) => q.push([n, o]) });
+    for (let k = 0; k < 6; k++) s.stride(0.18, 10 + k * 0.52); const walk = q.filter((x) => x[0] === 'servo'); expect(walk.length).toBe(6);
+    q.length = 0; for (let k = 0; k < 6; k++) s.stride(1, 20 + k * 0.31); const run = q.filter((x) => x[0] === 'servo');
+    expect(run[3][1].r!).toBeGreaterThan(walk[3][1].r! * 1.3); // the same pair of legs
+    for (const [set, T] of [[walk, 0.52], [run, 0.31]] as const) expect(0.05 + 0.46 / set[3][1].r!).toBeLessThan(T + 0.06);
+  });
 });

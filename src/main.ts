@@ -955,6 +955,7 @@ function thrustOnset(k: number) {
   gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 130, strongMagnitude: Math.min(0.35 + 0.6 * k, 1), weakMagnitude: 0.3 });
   lastRumble = performance.now() + 40; // the steady rumble waits for the pulse
 }
+let walkedWas = false;
 function feel(now: number, ratio: number, speed: number) {
   if (audio) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight;
@@ -963,7 +964,8 @@ function feel(now: number, ratio: number, speed: number) {
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
       chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow });
-    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.turn('step', { g: 0.32 + 0.4 * Math.min(1, speed / cfg.runSpeed) }); }
+    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed)); }
+    const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
   const act = gamepad()?.vibrationActuator;
   if (suit.braked) {
@@ -1843,7 +1845,8 @@ function frame(now: number) {
   if (apOn && !paused) {
     suitObj.updateMatrixWorld(true);
     const sole = legs.map((l) => l.knee.localToWorld(new THREE.Vector3(0, -RIG.shin, 0))), low = Math.min(sole[0].y, sole[1].y);
-    weight.step(real * ts, [sole[0].y - low, sole[1].y - low], gSpeed, THREE.MathUtils.smoothstep(gSpeed, 2.5, cfg.runSpeed), suit.mode === 'ground' && suit.onGround && !suit.jumping && hardPose <= 0 && !scripted);
+    weight.step(real * ts, [sole[0].y - low, sole[1].y - low], gSpeed, THREE.MathUtils.smoothstep(gSpeed, 2.5, cfg.runSpeed), suit.mode === 'ground' && suit.onGround && !suit.jumping && hardPose <= 0 && !scripted,
+      [0, 1].map((i) => (sole[i].x - suit.pos.x) * Math.sin(suit.heading) + (sole[i].z - suit.pos.z) * Math.cos(suit.heading)) as [number, number]);
     if (suit.onGround && hardPose <= 0 && Math.abs(weight.dip) > 1e-3) {
       suitObj.position.y -= weight.dip * WEIGHT.strength * animW; suitObj.updateMatrixWorld(true);
       for (const [li, l] of legs.entries()) { const [hx, hz, kb] = legIk(rig.root.worldToLocal(sole[li]).sub(l.hip.position)); l.hip.rotation.set(hx, 0, hz); l.knee.rotation.set(kb, 0, 0); }
