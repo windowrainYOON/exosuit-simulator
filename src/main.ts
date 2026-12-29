@@ -964,12 +964,15 @@ function fit() {
 }
 
 // --- Audio: recordings in layers (sound.ts), loaded on the first gesture ---
+/** iPhone: page sound counts as a ringer sound and goes quiet with the silent switch; as playback it does not. With the sound off, other apps' music goes on. */
+function audioRole() { const a = (navigator as Navigator & { audioSession?: { type: string } }).audioSession; if (a) try { a.type = sound.on ? 'playback' : 'ambient'; } catch { /* older iOS */ } }
 function startAudio() {
-  if (audio) return;
+  if (audio) return; audioRole();
   audio = new Sound(new AudioContext({ latencyHint: 'interactive' })); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
 }
 // Phones stop the sound on a call or a locked screen: any touch wakes it.
-addEventListener('pointerdown', () => { const c = audio?.ctx as AudioContext | undefined; if (c && c.state !== 'running') void c.resume(); });
+// iOS takes only the end of a touch for a press that may start sound, so every kind is listened to.
+for (const t of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(t, () => { const c = audio?.ctx as AudioContext | undefined; if (c && c.state !== 'running') c.resume().catch(() => {}); }, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => { const c = audio?.ctx as AudioContext | undefined; if (c) void (document.hidden ? c.suspend() : c.resume()); });
 /** Where a sound comes from: distance (m) and side (-1 left .. 1 right) as the camera hears it. */
 const heard = (p: THREE.Vector3) => { const v = p.clone().sub(camera.position), d = v.length(); return { d: Math.max(0, d - 6), pan: d > 1 ? (v.applyQuaternion(tmpQ.copy(camera.quaternion).invert()).x / d) * 0.8 : 0 }; };
@@ -984,7 +987,7 @@ const firstGesture = () => {
 addEventListener('pointerdown', firstGesture, { once: true });
 addEventListener('keydown', firstGesture, { once: true });
 
-let lastRumble = 0;
+let lastRumble = 0, padTold = false;
 /** A boost, launch or climb begins: flash at the nozzles, the body leans into it, a thump and a short pulse. */
 function thrustOnset(k: number) {
   for (const n of nozzles) if (n.length > 0.06) n.kick(k);
@@ -1364,7 +1367,7 @@ const settings = new Settings(() => [
     { kind: 'do', name: '튜토리얼 목록', act: () => training.show(true) }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
     { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
     { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
-    { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audio?.mute(!v); } },
+    { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audioRole(); audio?.mute(!v); } },
   ] },
   { name: '화면', rows: [
     ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
@@ -1421,6 +1424,7 @@ function frame(now: number) {
     const n = slower(gfxStep); if (watch.add(now - last) && tuner.floor && n !== null) void takeStep(n);
   }
   requestAnimationFrame(frame); fit();
+  if (!padTold && source === 'pad' && mobile && sound.on && !audio) { padTold = true; say('화면을 한 번 누르면 소리가 켜집니다'); } // a pad press may not start sound
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
   const inp = { ...training.hands(readInput(real), real) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
