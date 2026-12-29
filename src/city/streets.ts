@@ -183,7 +183,7 @@ function noise(x: number, y: number) {
   const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g), h = (a: number, b: number) => hash3(a, b, 77);
   return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
 }
-/** Cars: x, z, heading (rad), type * 16 + colour. Parked along the kerbs, and some on the lanes. */
+/** Cars: x, z, heading (rad), type * 16 + colour, + 0.3 when under way. Parked along the kerbs, and some on the lanes. */
 export function cars(streets: Street[]): number[] {
   const out: number[] = [];
   for (const s of streets) {
@@ -194,8 +194,21 @@ export function cars(streets: Street[]): number[] {
       for (const side of [1, -1]) {
         const r = hash3(Math.round(x * 4), Math.round(z * 4), side + 11), q = hash3(Math.round(z * 4), Math.round(x * 4), side + 17), o = (s.half - 1.15) * side;
         if (r < 0.6) out.push(x - dz * o, z + dx * o, turn + (q < 0.5 && s.half < 5 ? Math.PI : 0) + (q - 0.5) * 0.04, car(q, r));
-        else if (r > 0.9 && s.half > 4.4) { const l = side * 1.75; out.push(x - dz * l, z + dx * l, turn, car(1 - q, (r * 7) % 1)); }
+        else if (r > 0.9 && s.half > 4.4) { const l = side * 1.75; out.push(x - dz * l, z + dx * l, turn, car(1 - q, (r * 7) % 1) + 0.3); }
       }
+    });
+  }
+  return out;
+}
+/** Street lamps: x, z, heading (rad, over the road), a number of its own 0..1. On both kerbs in turn. */
+export function lamps(streets: Street[]): number[] {
+  const out: number[] = [];
+  for (const s of streets) {
+    if (s.half < 2.6 || s.len < 24) continue;
+    let k = 0;
+    along(s, s.half > 6 ? 27 : 31, s.cutA + 4, (x, z, dx, dz, at) => {
+      if (at > s.len - s.cutB - 3) return;
+      for (const side of s.half > 6 ? [1, -1] : [k++ % 2 ? 1 : -1]) { const o = (s.half + 0.55) * side; out.push(x - dz * o, z + dx * o, Math.atan2(dz * side, -dx * side), hash3(Math.round(x), Math.round(z), side + 29)); }
     });
   }
   return out;

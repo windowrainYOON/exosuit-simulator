@@ -1,4 +1,5 @@
 // Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
+import { HOURS, isHour, ORDER, type Hour } from './city/times';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
@@ -86,6 +87,8 @@ const buildings: Building[] = [];
 /** Road graph for ground targets (Manhattan only): node x / z, neighbours. */
 const road = { x: [] as number[], z: [] as number[], adj: [] as number[][] };
 let waterAt = (_x: number, _z: number) => false;
+/** Time of day: ?time=, else the one chosen last. */
+let hour: Hour = [params.get('time'), store.get('hour')].find(isHour) ?? 'gold', setHour = (_h: Hour) => {};
 let city: Awaited<ReturnType<typeof createCity>> | null = null, buildCity = async () => {}, oldLook = () => {};
 if (mapName === 'manhattan') {
   const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
@@ -144,16 +147,21 @@ if (mapName === 'manhattan') {
   };
   const input: CityInput = { buildings, tiles, nodeX: Float32Array.from(road.x), nodeZ: Float32Array.from(road.z), edges: ed.slice(), image: tex, rect: [-5000, -15000, 10000, 26000], mask, mw: MW, mh: MH };
   buildCity = async () => { // (again after a lost graphics context, or for another level)
-    const { look } = STEPS[gfxStep], c = await createCity(renderer, scene, input, look === 'high' ? 'high' : 'low');
+    const { look } = STEPS[gfxStep], c = await createCity(renderer, scene, input, look === 'high' ? 'high' : 'low', hour);
     city?.dispose(); city = c;
     if (look === 'lite') c.lite();
-    // The light on the suit and everything else that is not the city.
+    cityLight();
+  };
+  // The light on the suit and everything else that is not the city.
+  const cityLight = () => {
+    const c = city!, l = c.suit;
     scene.background = c.background; sky.copy(c.horizon);
     (scene.fog as THREE.Fog).near = 700; (scene.fog as THREE.Fog).far = 6500;
-    scene.environment = c.environment; scene.environmentIntensity = 0.9;
-    sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(1, 0.78, 0.52);
-    hemi.color.setRGB(0.72, 0.84, 1); hemi.groundColor.setRGB(0.42, 0.36, 0.3);
+    scene.environment = c.environment; scene.environmentIntensity = l.env;
+    sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
+    hemi.color.setRGB(...l.sky); hemi.groundColor.setRGB(...l.ground);
   };
+  setHour = (h) => { hour = h; store.set('hour', h); if (city && !old) { city.setHour(h); cityLight(); } };
   if (!old) try { await buildCity(); } catch (e) { console.error('city:', e); old = true; }
   const credit = document.createElement('div');
   credit.innerHTML = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' + (old ? '' : ' · <a href="https://opendata.cityofnewyork.us" target="_blank" rel="noopener">NYC Open Data</a>');
@@ -862,6 +870,7 @@ function toggleGui() {
     store.set('gfx', v); store.set('gfxStep3', '');
     const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
   });
+  if (city) gui.add({ hour }, 'hour', Object.fromEntries(ORDER.map((h) => [HOURS[h].name, h]))).name('시간대').onChange((h: Hour) => setHour(h));
   gui.add({ go: () => { toggleGui(); training.show(true); } }, 'go').name('비행 훈련 목록');
   gui.add(sound, 'on').name('소리').onChange((v: boolean) => { store.set('sound', v ? 'on' : 'off'); audio?.mute(!v); });
   for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
@@ -871,6 +880,10 @@ function toggleGui() {
   gui.add({ copy: () => navigator.clipboard?.writeText(JSON.stringify(cfg, null, 2)) }, 'copy').name('Copy JSON');
 }
 
+/** A word on the screen for a moment (the hour chosen). */
+const word = document.createElement('div'); word.id = 'word'; document.body.append(word);
+let wordT = 0;
+const say = (t: string) => { word.textContent = t; word.classList.add('on'); clearTimeout(wordT); wordT = window.setTimeout(() => word.classList.remove('on'), 1300); };
 const actions: Record<string, () => void> = {
   KeyR: () => startOver(),
   KeyP: () => (paused = !paused),
@@ -880,6 +893,7 @@ const actions: Record<string, () => void> = {
   KeyH: () => document.body.classList.toggle('nohud'),
   KeyM: () => { const u = new URL(location.href); if (mapName === 'blocks') u.searchParams.delete('map'); else u.searchParams.set('map', 'blocks'); location.href = u.href; },
   KeyC: () => (fpv = !fpv),
+  KeyN: () => { setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 // Pad buttons (standard numbering; Xbox / PlayStation): Options = pause and menu, Triangle = camera view, touchpad = HUD, Circle =
@@ -2174,7 +2188,7 @@ function frame(now: number) {
     // Sun on the suit: dimmed in the shadow of a building, over ~0.15 s.
     const lit = city.sunAt(suit.pos);
     sunK += (lit - sunK) * Math.min(1, real * 7);
-    sun.intensity = 0.35 + 2.75 * sunK; hemi.intensity = 0.75 + 0.35 * sunK;
+    const l = city.suit; sun.intensity = l.sunMin + l.sunAdd * sunK; hemi.intensity = l.hemiMin + l.hemiAdd * sunK;
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }

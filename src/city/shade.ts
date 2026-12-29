@@ -1,11 +1,9 @@
-// Shadows of the whole city from one texture. The sun stands still, so for every spot of the plan there is one height
+// Shadows of the whole city from one texture. The sun stands still (a new hour = a new sweep), so for every spot of the plan there is one height
 // below which it lies in shadow. Swept once over a height map, away from the sun: H(p) = max(roof(p), H(p - step) - drop).
 // A second channel holds the blurred height of the surroundings: how deep a point sits between buildings.
-import { SUN } from './constants';
 import type { Source } from './source';
 
-export const SHADE_CELLS = 768;
-export function shadeMap(list: Iterable<Source>, cx: number, cz: number, cell: number, n = SHADE_CELLS) {
+export function shadeMap(list: Iterable<Source>, cx: number, cz: number, cell: number, n: number, sun: readonly [number, number, number]) {
   const x0 = cx - (n * cell) / 2, z0 = cz - (n * cell) / 2, H = new Float32Array(n * n);
   for (const b of list) {
     const i0 = Math.max(0, Math.ceil((b.x - b.hx - x0) / cell - 0.5)), i1 = Math.min(n - 1, Math.floor((b.x + b.hx - x0) / cell - 0.5));
@@ -14,7 +12,7 @@ export function shadeMap(list: Iterable<Source>, cx: number, cz: number, cell: n
   }
   const G = blur(blur(H, n, Math.round(20 / cell)), n, Math.round(20 / cell));
   // sweep along the longer of the sun's two directions on the ground
-  const [sx, sy, sz] = SUN, alongX = Math.abs(sx) >= Math.abs(sz), major = alongX ? sx : sz, minor = alongX ? sz : sx;
+  const [sx, sy, sz] = sun, alongX = Math.abs(sx) >= Math.abs(sz), major = alongX ? sx : sz, minor = alongX ? sz : sx;
   const up = major > 0 ? 1 : -1, k = minor / Math.abs(major), drop = (cell * Math.hypot(1, k) * sy) / Math.hypot(sx, sz);
   for (let s = 1; s < n; s++) {
     const a = up > 0 ? n - 1 - s : s, from = a + up;

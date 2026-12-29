@@ -147,3 +147,6 @@ body.nohud #ob, body.nohud #obm, body.nohud #obc { display: none; }
 .cancel { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 212px); width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px dashed rgba(255, 255, 255, 0.75); background: rgba(10, 16, 24, 0.6); color: #fff; font-size: 13px; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 0.12s; }
 .cancel.l { left: calc(10vw + 88px); } .cancel.r { right: calc(10vw + 88px); }
 .aiming .cancel { opacity: 1; } .aiming.dropping .cancel { background: #d23b3b; border-style: solid; }
+
+#word { position: fixed; top: 62%; left: 50%; transform: translateX(-50%); font: 600 26px sans-serif; color: #fff; text-shadow: 0 1px 8px rgba(0,0,0,.7); opacity: 0; transition: opacity .35s; pointer-events: none; z-index: 5; }
+#word.on { opacity: 1; }

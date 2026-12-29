@@ -19,9 +19,40 @@ const TILES = /* glsl */ `
 uniform sampler2D uTiles;
 float tileFade(vec2 xz) { return texelFetch(uTiles, clamp(ivec2(floor(xz / ${f(TILE)})) + ${TILE_SPAN / 2}, 0, ${TILE_SPAN - 1}), 0).r; }
 `;
+/** White balance, contrast around middle grey, saturation: the last thing before the air. The sky is drawn with it already. */
+export const GRADE = /* glsl */ `
+uniform vec3 uGain; uniform vec2 uTone;
+vec3 grade(vec3 c) {
+  c = 0.18 * pow(max(c * uGain, vec3(0.0)) / 0.18, vec3(uTone.x));
+  return max(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uTone.y), vec3(0.0));
+}
+`;
+/** The painted sky (dusk, night). */
+export const SKY_VERT = 'varying vec3 vDir; void main() { vDir = (modelMatrix * vec4(position, 0.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+export const skyFrag = () => /* glsl */ `
+varying vec3 vDir;
+uniform vec3 uTop, uMid, uLow, uGlow, uCloud, uAt; uniform vec2 uStuff; // clouds, stars
+${NOISE}${GRADE}
+float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return s; }
+void main() {
+  vec3 d = normalize(vDir); float h = max(d.y, 0.0), west = 0.5 + 0.5 * dot(normalize(d.xz + 1e-5), normalize(uAt.xz));
+  vec3 low = mix(uLow, uGlow, pow(west, 5.0)), mid = mix(uMid, mix(uMid, uGlow, 0.3), pow(west, 3.0));
+  vec3 c = mix(low, mid, smoothstep(0.0, 0.16, h)); c = mix(c, uTop, smoothstep(0.08, 0.85, h));
+  float cover = smoothstep(1.0 - uStuff.x, 1.25 - uStuff.x * 0.6, fbm(d.xz / (h + 0.16) * 1.1 + 7.0) * 1.35) * smoothstep(0.02, 0.2, h);
+  if (uStuff.y > 0.0) {
+    vec3 a = abs(d), q = a.x > a.y && a.x > a.z ? vec3(d.yz / a.x, 1.0 + step(0.0, d.x)) : a.y > a.z ? vec3(d.xz / a.y, 3.0) : vec3(d.xy / a.z, 5.0 + step(0.0, d.z));
+    vec2 g = q.xy * 150.0, i = floor(g); float r = hash12(i + q.z * 57.0);
+    vec2 o = vec2(hash12(i + 3.1), hash12(i + 8.7)) * 0.6 + 0.2;
+    c += step(0.986, r) * (1.0 - smoothstep(0.05, 0.28, length(fract(g) - o))) * pow(hash12(i + 21.0), 3.0) * mix(vec3(1.0, 0.8, 0.6), vec3(0.7, 0.82, 1.0), hash12(i + 33.0)) * smoothstep(0.08, 0.4, h) * uStuff.y * 0.9;
+  }
+  c = mix(c, uCloud * (0.75 + 1.1 * pow(west, 4.0)) * (0.7 + 0.5 * (1.0 - h)), cover * 0.75);
+  gl_FragColor = vec4(grade(c), 1.0);
+}`;
 export const LIGHT = /* glsl */ `
-uniform vec3 uSun, uSunCol, uSkyCol, uBounce;
-uniform samplerCube uEnv, uSky;
+uniform vec3 uSun, uSunCol, uSkyCol, uBounce, uLamp;
+uniform float uLights;
+float gLow = 0.0; // how near the lit street a point is, set by lightAt
+${GRADE}uniform samplerCube uEnv, uSky;
 uniform sampler2D uShade;
 uniform vec4 uShadeRect; // min x, min z, 1 / size, how much of it there is
 uniform float uHaze;
@@ -33,6 +64,7 @@ vec2 shadeAt(vec2 p) {
 }
 // Share of the sun and of the sky a surface point gets.
 vec2 lightAt(vec3 p, vec3 n) {
+  gLow = exp(-max(p.y, 0.0) / 8.0);
   vec2 s = shadeAt(p.xz + n.xz * 3.2);
   float sun = smoothstep(-0.9, 0.7, p.y + 0.5 * n.y - s.x), sky = mix(0.42, 1.0, exp(-max(s.y * 1.35 - p.y, 0.0) / 30.0));
   return vec2(sun, sky);
@@ -45,15 +77,16 @@ float suitShadow(vec3 p) {
 }
 vec3 lit(vec3 albedo, vec3 n, vec2 l) {
   vec3 amb = (uSkyCol * (0.55 + 0.45 * n.y) + uBounce * (0.5 - 0.35 * n.y)) * l.y;
-  return albedo * (uSunCol * max(dot(n, uSun), 0.0) * l.x + amb);
+  return albedo * (uSunCol * max(dot(n, uSun), 0.0) * l.x + amb + uLamp * gLow * (0.75 + 0.25 * n.y));
 }
 // Air between the eye and the point: it takes on the sky just above the horizon in that direction.
 vec3 hazed(vec3 c, vec3 p) {
+  c = grade(c);
   vec3 v = p - cameraPosition; float d = length(v); v /= d;
   float low = exp(-max(0.5 * (p.y + cameraPosition.y), 0.0) / 1100.0), a = 1.0 - exp(-pow(d * uHaze * mix(0.6, 1.0, low), 1.5));
   a = max(a, smoothstep(3600.0, 5900.0, d));
   float k = smoothstep(2500.0, 5800.0, d); // at the edge of sight exactly the sky behind it
-  vec3 air = textureLod(uSky, vec3(v.x, clamp(v.y, mix(0.05, 0.008, k), 0.4), v.z), 4.0 - 3.5 * k).rgb * mix(vec3(1.0, 0.965, 0.92), vec3(1.0), k);
+  vec3 air = textureLod(uSky, vec3(v.x, clamp(v.y, mix(0.05, 0.008, k), 0.4), v.z), 4.0 - 3.5 * k).rgb * mix(mix(vec3(1.0, 0.965, 0.92), vec3(1.0), uLights), vec3(1.0), k);
   return mix(c, air, min(a, 1.0));
 }
 `;
@@ -269,11 +302,14 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     vec3 frameCol = fract(seed * 3.3) < 0.5 ? vec3(0.06, 0.065, 0.07) : vec3(0.42, 0.43, 0.42);
     ${detail ? 'if (fac < 0) ' : ''}albedo = mix(albedo, frameCol, inWin * frame);
     if (door) { interior *= 0.5; frame = max(frame, inWin * box(fx, 0.5 - 0.04 / cellW, 0.5 + 0.04 / cellW, wx)); pane = inWin * (1.0 - frame); }
-    float day = shop ? 0.32 : cat > 4.5 ? 0.07 : 0.14, on = step(0.86, hash12(room + 23.0)) * (1.0 - far);
+    float day = (1.0 - 0.94 * uLights) * (shop ? 0.32 : cat > 4.5 ? 0.07 : 0.14), share2 = mix(0.14, cat > 2.5 ? (hash12(vec2(row, sid) + 51.0) < 0.3 ? 0.85 : 0.22) : 0.36, uLights) * (row > 0.5 || !shop ? 1.0 : 4.0);
+    float on = mix(step(1.0 - share2, hash12(room + 23.0)), min(share2, 1.0) * uLights, far);
+    vec3 bulb = cat > 2.5 && !shop ? mix(vec3(1.0, 0.78, 0.5), vec3(0.8, 0.9, 0.95), pow(hash12(vec2(row, sid) + 5.0), 1.5)) : mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.8, 0.54), rh); // homes warm, offices whiter
+    bulb *= 0.4 + 0.8 * hash12(room + 71.0);
 #if DETAIL > 0
-    if (fac > 2) { interior = ft.rgb * 5.0; day = 0.3; }
+    if (fac > 2) { interior = ft.rgb * mix(5.0, 7.0, uLights); day = 0.3 * (1.0 - 0.94 * uLights); }
 #endif
-    emis = pane * interior * (day + on * vec3(0.55, 0.42, 0.26));
+    emis = pane * interior * (day + on * mix(vec3(0.55, 0.42, 0.26), bulb * 1.6, uLights));
     // each pane sits a little out of true
     float tilt = 0.012 * (1.0 - far);
     paneN = normalize(gN + gT * (hash12(room + 5.1) - 0.5) * tilt + gB * (hash12(room + 9.4) - 0.5) * tilt);
@@ -326,7 +362,7 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     float graze = pow(1.0 - max(-dot(V, paneN), 0.0), 4.0);
     vec3 mirror = textureLod(uEnv, R, farK * 2.5).rgb, F = mix(glassTint, vec3(1.0), graze * 0.85);
     float open = mix(l.y * l.y, 1.0, smoothstep(0.0, 0.5, R.y));
-    c += pane * (mirror * F * mix(0.35, 1.0, open) * headShade + emis * mix(0.5, 1.0, l.y));
+    c += pane * (mirror * F * mix(0.35, 1.0, open) * headShade + emis * mix(mix(0.5, 1.0, l.y), 1.0, uLights));
 #if DETAIL > 0
     { // dust on the pane: heavier at the foot, wiped here and there
       float df = WEAR * mix(0.35, 1.0, vCode.w) * (0.4 + 0.6 * hash12(room + 63.0)) * (0.25 + 0.75 * vnoise(st * vec2(2.3, 1.1))) * 0.3 * (cat > 4.5 ? 0.3 : 1.0);
@@ -407,6 +443,7 @@ void main() {
     a = mix(a, asphalt(p, near), road);
     vec2 tn = mix(tp.rg, tg.rg, park) * 2.0 - 1.0;
     l.x *= suitShadow(vPos);
+    gLow *= mix(0.55, 0.06, park) + road * 0.7;
     c = lit(a, normalize(n + vec3(tn.x, 0.0, tn.y) * 0.5 * near), l);
   }
   if (water > 0.01) {
@@ -419,6 +456,9 @@ void main() {
     float F = 0.04 + 0.96 * pow(1.0 - max(dot(-V, wn), 0.0), 5.0);
     vec3 deep = vec3(0.012, 0.03, 0.036) * (0.8 + 0.4 * vnoise(p * 0.006));
     vec3 w = deep * (uSkyCol * 1.4 + uSunCol * 0.35 * l.x) + textureLod(uSky, R, 1.0).rgb * F * 0.9;
+    if (uLights > 0.3) { // the lit shore, drawn out by the ripples
+      vec3 Q = normalize(vec3(R.x, max(R.y * 0.35, 0.02), R.z)); w += max(textureLod(uEnv, Q, 1.5).rgb - 0.02, 0.0) * (0.12 + 0.88 * F) * uLights * 0.7;
+    }
     // glitter: many small facets around the mirrored sun
     vec3 H = normalize(uSun - V); float nh = max(dot(normalize(vec3(-slope.x * 1.5, 1.0, -slope.y * 1.5)), H), 0.0);
     w += uSunCol * l.x * (pow(nh, 420.0) * 2.6 + pow(nh, 60.0) * 0.10);
@@ -532,7 +572,7 @@ void main() {
   a *= mix(vec3(1.0), mix(vec3(1.75, 1.12, 0.8), vec3(0.8, 0.8, 1.05), vTint) * (0.85 + 0.5 * fract(vTint * 31.7)), leaf);
   vec2 l = lightAt(vPos, vec3(0.0));
   float ao = m.b, sun = max(dot(n, uSun) * 0.8 + 0.2, 0.0), thru = leaf * pow(max(dot(normalize(vPos - cameraPosition), uSun), 0.0), 3.0) * 0.5;
-  vec3 c = a * (uSunCol * l.x * (sun * ao + thru * ao) * 1.15 + (uSkyCol * (0.6 + 0.4 * n.y) + uBounce * 0.3) * l.y * ao);
+  vec3 c = a * (uSunCol * l.x * (sun * ao + thru * ao) * 1.15 + (uSkyCol * (0.6 + 0.4 * n.y) + uBounce * 0.3) * l.y * ao + uLamp * gLow * (0.4 + 0.6 * ao) * 1.6);
   gl_FragColor = vec4(hazed(c, vPos), 1.0);
 ${OUT}}`;
 
@@ -542,25 +582,26 @@ export const CAR_VERT = /* glsl */ `
 ${VDEPTH_PARS}
 attribute vec3 color; attribute vec4 iCar; // x, z, heading, colour (< 0: another model's)
 uniform vec3 uPaint[11]; uniform float uCarFar;
-varying vec3 vPos, vN, vCol; varying float vGloss;
+varying vec3 vPos, vN, vCol; varying float vGloss; varying float vLampOn;
 void main() {
   float s = sin(iCar.z), c = cos(iCar.z); mat3 R = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
   vPos = R * position + vec3(iCar.x, 0.0, iCar.y); vN = R * normal;
   if (distance(cameraPosition.xz, iCar.xy) > uCarFar) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   bool paint = color.r > 0.99; vCol = paint ? uPaint[int(iCar.w + 0.5)] : color; vGloss = paint ? 0.5 : color.b < 0.055 && color.b > 0.045 ? 1.0 : 0.0;
+  vLampOn = color.b > 0.655 && color.b < 0.665 && fract(iCar.w) > 0.2 ? sign(position.z) : 0.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
   ${VDEPTH()}
 }`;
 export const CAR_FRAG = /* glsl */ `
 #include <common>
 ${LIGHT}
-varying vec3 vPos, vN, vCol; varying float vGloss;
+varying vec3 vPos, vN, vCol; varying float vGloss; varying float vLampOn;
 void main() {
   vec3 n = normalize(vN), V = normalize(vPos - cameraPosition), R = reflect(V, n);
   vec2 l = lightAt(vPos, vec3(0.0));
   float F = vGloss * (0.06 + 0.8 * pow(1.0 - max(-dot(V, n), 0.0), 4.0));
   vec3 c = lit(vCol, n, l) * mix(0.55, 1.0, smoothstep(0.1, 0.7, vPos.y)) + textureLod(uEnv, vec3(R.x, max(R.y, 0.02), R.z), 3.0).rgb * F * l.y;
-  c += uSunCol * l.x * vGloss * pow(max(dot(R, uSun), 0.0), 60.0) * 0.8;
+  c += uSunCol * l.x * vGloss * pow(max(dot(R, uSun), 0.0), 60.0) * 0.8 + uLights * (vLampOn > 0.5 ? vec3(3.2, 3.0, 2.5) : vLampOn < -0.5 ? vec3(1.6, 0.06, 0.03) : vec3(0.0));
   gl_FragColor = vec4(hazed(c, vPos), 1.0);
 ${OUT}}`;
 
@@ -617,4 +658,76 @@ void main() {
   vec2 l = lightAt(vPos, vec3(0.0, 1.0, 0.0));
   float sun = dot(uSunCol, vec3(0.333)) * max(uSun.y, 0.0) * l.x, amb = dot(uSkyCol, vec3(0.333)) * l.y;
   gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - (1.0 - dark * sun / (sun + amb)) * (1.0 - ao * amb / (sun + amb) - ao * 0.12)) * vKeep);
+}`;
+
+// ---------------------------------------------------------------- street lamps: the post, its pool of light on the ground, the glare of its head
+export const LAMP_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 iLamp; uniform vec2 uTreeFar;
+varying vec3 vPos, vN; varying float vHead;
+void main() {
+  float s = sin(iLamp.z), c = cos(iLamp.z); mat3 R = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
+  vPos = R * position + vec3(iLamp.x, 0.0, iLamp.y); vN = R * normal; vHead = step(position.y, 8.36) * step(8.1, position.y) * step(1.0, position.z);
+  if (distance(cameraPosition.xz, iLamp.xy) > min(uTreeFar.y, 420.0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+export const LAMP_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${LIGHT}
+varying vec3 vPos, vN; varying float vHead;
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 n = normalize(vN); vec3 c = lit(vec3(0.045, 0.05, 0.05), n, lightAt(vPos, vec3(0.0)));
+  c += vHead * uLights * vec3(3.4, 2.3, 1.2) * step(n.y, 0.1);
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+/** Light added on top: GLARE = a head seen from anywhere; HEADLAMP = the road before a car; else the pool under a lamp. */
+export const GLOW_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+#ifdef HEADLAMP
+attribute vec4 iCar;
+#else
+attribute vec4 iLamp;
+#endif
+uniform vec2 uTreeFar; uniform float uLights, uCarFar;
+varying vec2 vQ; varying vec3 vPos; flat varying float vKeep;
+void main() {
+  vQ = position.xy; vKeep = uLights;
+#ifdef HEADLAMP
+  float s = sin(iCar.z), c = cos(iCar.z); vec2 q = vec2(position.x * 3.4, 2.2 + (position.y * 0.5 + 0.5) * 15.0), at = iCar.xy;
+  vPos = vec3(at.x + c * q.x + s * q.y, 0.07, at.y - s * q.x + c * q.y); vKeep *= step(0.2, fract(iCar.w)) * (1.0 - smoothstep(0.7, 1.0, distance(cameraPosition.xz, at) / uCarFar));
+#else
+  vec2 to = vec2(sin(iLamp.z), cos(iLamp.z)), at = iLamp.xy + to * 1.7; float d = distance(cameraPosition.xz, at);
+  vKeep *= (0.8 + 0.4 * iLamp.w) * step(0.03, iLamp.w); // a few are out
+#ifdef GLARE
+  vec3 mid = vec3(at.x, 8.15, at.y); d = distance(cameraPosition, mid);
+  float r = 0.55 + d * 0.0052; vPos = mid + (vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * position.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * position.y) * r + (cameraPosition - mid) / max(d, 1.0) * 0.5;
+#else
+  vPos = vec3(at.x + position.x * 13.0, 0.06, at.y + position.y * 13.0); vKeep *= 1.0 - smoothstep(0.6, 1.0, d / min(uTreeFar.y, 600.0));
+#endif
+#endif
+  if (vKeep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+export const GLOW_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+varying vec2 vQ; varying vec3 vPos; flat varying float vKeep; uniform float uHaze;
+void main() {
+  #include <logdepthbuf_fragment>
+  float r = length(vQ); vec3 c;
+#ifdef GLARE
+  c = vec3(1.0, 0.66, 0.32) * (pow(max(1.0 - r, 0.0), 3.0) * 0.55 + smoothstep(0.24, 0.0, r) * 0.9);
+#elif defined(HEADLAMP)
+  float y = vQ.y * 0.5 + 0.5, w = 0.32 + 0.6 * y; c = vec3(1.0, 0.92, 0.76) * 0.16 * smoothstep(0.0, 0.12, y) * pow(1.0 - y, 1.6) * (1.0 - smoothstep(w * 0.4, w, abs(vQ.x)));
+#else
+  c = vec3(1.0, 0.64, 0.31) * 0.15 * pow(max(1.0 - r * r, 0.0), 2.6);
+#endif
+  gl_FragColor = vec4(c * vKeep * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), 1.0);
+#include <colorspace_fragment>
 }`;

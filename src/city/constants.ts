@@ -16,11 +16,6 @@ export const BAY = [3.4, 3.3, 3.2, 3.0, 3.4, 1.5];
 export const TILE = 256;
 /** Tiles -64..63 each way: the size of the texture that says which tiles are drawn in detail. */
 export const TILE_SPAN = 128;
-/** Towards the sun (world, unit): late afternoon, low in the west-north-west of the street grid. */
-export const SUN: [number, number, number] = (() => {
-  const el = (14 * Math.PI) / 180, az = [-0.93, -0.37], l = Math.hypot(az[0], az[1]);
-  return [(az[0] / l) * Math.cos(el), Math.sin(el), (az[1] / l) * Math.cos(el)];
-})();
 /** Where a tile is in that texture. */
 export const tileSlot = (tx: number, tz: number) => (tz + TILE_SPAN / 2) * TILE_SPAN + tx + TILE_SPAN / 2;
 /** What a street triangle is (RoadMesh.way.x); above 0: paint, and half the width of the carriageway. */

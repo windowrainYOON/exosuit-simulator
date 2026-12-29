@@ -7,9 +7,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Solid } from '../camwall';
-import { SUN, TILE, TILE_SPAN, tileSlot } from './constants';
+import { TILE, TILE_SPAN, tileSlot } from './constants';
 import { tileKey, tileOf, type BuildingMesh } from './mesh';
 import * as S from './shaders';
+import { HOURS, type Hour } from './times';
 import { finishOf, jitter, type Source } from './source';
 import type { RoadMesh } from './streets';
 
@@ -19,8 +20,6 @@ const LEVEL: Record<Quality, Level> = {
   low: { near: 340, park: 720, far: 3200, detail: 1, shade: 512, cell: 4.5, sky: 512, env: 128, surf: 256, cars: 130, trees: 720, workers: 1, lod: [100, 450, 950, 1700] },
   high: { near: 780, park: 1250, far: 4600, detail: 2, shade: 768, cell: 3.5, sky: 1024, env: 256, surf: 512, cars: 300, trees: 1250, workers: 2, lod: [450, 1200, 2100, 3100] },
 };
-/** Light of the late afternoon (linear). */
-const SUN_COL = [3.3, 2.1, 1.08], SKY_COL = [0.53, 0.55, 0.64], BOUNCE = [0.48, 0.37, 0.27], HAZE = 1 / 6800, SKY_GAIN = 0.6;
 
 /** Colors up to 0.72 stay as they are, brighter ones roll off and fade to white (three's Neutral without its darker darks). */
 export function softToneMapping(renderer: THREE.WebGLRenderer) {
@@ -44,20 +43,20 @@ export interface CityInput {
   /** The same as classes, for the workers: bit 0 park, bit 1 water. */
   mask: Uint8Array; mw: number; mh: number;
 }
-interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; tris: number; walls: Solid[] }
+interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; lamps: Float32Array; tris: number; walls: Solid[] }
 interface FarTile { m: THREE.Mesh<THREE.InstancedBufferGeometry>; x: number; z: number; counts: number[] }
 
-export async function createCity(renderer: THREE.WebGLRenderer, scene: THREE.Scene, input: CityInput, quality: Quality) {
+export async function createCity(renderer: THREE.WebGLRenderer, scene: THREE.Scene, input: CityInput, quality: Quality, hour: Hour) {
   const root = new THREE.Group(), undo: (() => void)[] = []; root.matrixAutoUpdate = false;
   const dispose = () => {
     scene.remove(root); undo.forEach((f) => f());
     root.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); if (m.material) (m.material as THREE.Material).dispose(); });
   };
   scene.add(root);
-  try { return { ...(await build(renderer, scene, root, undo, input, quality)), dispose }; } catch (e) { renderer.setRenderTarget(null); dispose(); throw e; }
+  try { return Object.assign(await build(renderer, scene, root, undo, input, quality, hour), { dispose }); } catch (e) { renderer.setRenderTarget(null); dispose(); throw e; }
 }
-async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Group, undo: (() => void)[], input: CityInput, quality: Quality) {
-  const L = { ...LEVEL[quality] }, base = `${import.meta.env.BASE_URL}city/`, sunDir = new THREE.Vector3(...SUN);
+async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Group, undo: (() => void)[], input: CityInput, quality: Quality, hour: Hour) {
+  const L = { ...LEVEL[quality] }, base = `${import.meta.env.BASE_URL}city/`, sunDir = new THREE.Vector3(); let T = HOURS[hour];
   const img = async (n: string) => { const r = await fetch(base + n); if (!r.ok) throw new Error(`${n}: ${r.status}`); return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none' }); };
   const tail = quality === 'low' ? '-low.webp' : '.webp', [surfImg, treeImg, treeNImg, facImg, facNImg] = await Promise.all([`surfaces${tail}`, 'tree-color.webp', 'tree-normal.webp', `facade${tail}`, `facade-n${tail}`].map(img));
 
@@ -108,22 +107,28 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   renderer.setRenderTarget(maskRT); renderer.render(quad, new THREE.Camera()); renderer.setRenderTarget(null);
   quad.geometry.dispose(); quad.material.dispose(); input.image.dispose();
 
-  // ---------------------------------------------------------------- sky: three's own, with its clouds, drawn once into a cube
-  const sky = new Sky(), su = sky.material.uniforms;
-  sky.scale.setScalar(1000);
-  su.rayleigh.value = 2.5; su.mieCoefficient.value = 0.013; su.mieDirectionalG.value = 0.82; su.sunPosition.value.copy(sunDir); su.showSunDisc.value = 0;
-  su.cloudCoverage.value = 0.42; su.cloudDensity.value = 0.45; su.cloudElevation.value = 0.55; su.time.value = 400;
-  sky.material.fragmentShader = sky.material.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 )', `gl_FragColor = vec4( texColor * ${SKY_GAIN.toFixed(3)}, 1.0 )`);
+  // ---------------------------------------------------------------- sky: drawn into a cube for every hour (paintSky)
+  const v3 = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
+  const grade = { uGain: { value: new THREE.Vector3(1, 1, 1) }, uTone: { value: new THREE.Vector2(1, 1) } };
   const cube = (n: number) => new THREE.WebGLCubeRenderTarget(n, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-  const skyRT = cube(L.sky), envRT = cube(L.env);
-  const skyScene = new THREE.Scene(); skyScene.add(sky);
-  new THREE.CubeCamera(0.1, 2000, skyRT).update(renderer, skyScene);
-  sky.dispose();
-  // colour of the air at the horizon, all round, for things that only know one fog colour
-  const horizon = new THREE.Color(0, 0, 0);
-  {
-    const buf = new Uint16Array(L.sky * 4), row = Math.floor(L.sky * 0.47);
-    let n = 0;
+  const skyRT = cube(L.sky), envRT = cube(L.env), horizon = new THREE.Color();
+  function paintSky() {
+    const skyScene = new THREE.Scene(), k = T.sky; let done: () => void;
+    if ('gain' in k) { // three's own, with its clouds
+      const sky = new Sky(), su = sky.material.uniforms; sky.scale.setScalar(1000);
+      su.rayleigh.value = k.rayleigh; su.mieCoefficient.value = k.mie; su.mieDirectionalG.value = 0.82; su.sunPosition.value.copy(sunDir); su.showSunDisc.value = 0;
+      su.cloudCoverage.value = k.clouds; su.cloudDensity.value = 0.45; su.cloudElevation.value = 0.55; su.time.value = 400; Object.assign(su, grade);
+      const f = sky.material.fragmentShader, main = f.lastIndexOf('void main');
+      sky.material.fragmentShader = f.slice(0, main) + S.GRADE + f.slice(main).replace('gl_FragColor = vec4( texColor, 1.0 )', `gl_FragColor = vec4( grade( texColor * ${k.gain.toFixed(3)} ), 1.0 )`);
+      skyScene.add(sky); done = () => sky.dispose();
+    } else {
+      const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false, vertexShader: S.SKY_VERT, fragmentShader: S.skyFrag(), uniforms: { ...grade, uTop: { value: v3(k.top) }, uMid: { value: v3(k.mid) }, uLow: { value: v3(k.low) }, uGlow: { value: v3(k.glow) }, uCloud: { value: v3(k.cloud) }, uAt: { value: sunDir }, uStuff: { value: new THREE.Vector2(k.clouds, k.stars) } } });
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1000, 1000, 1000), m); skyScene.add(box); done = () => { box.geometry.dispose(); m.dispose(); };
+    }
+    const tone = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
+    new THREE.CubeCamera(0.1, 2000, skyRT).update(renderer, skyScene); renderer.toneMapping = tone; done();
+    // colour of the air at the horizon, all round, for things that only know one fog colour
+    const buf = new Uint16Array(L.sky * 4), row = Math.floor(L.sky * 0.47); let n = 0; horizon.setRGB(0, 0, 0);
     for (const f of [0, 1, 4, 5]) {
       renderer.readRenderTargetPixels(skyRT, 0, row, L.sky, 1, buf, f);
       for (let i = 0; i < buf.length; i += 32) { horizon.r += THREE.DataUtils.fromHalfFloat(buf[i]); horizon.g += THREE.DataUtils.fromHalfFloat(buf[i + 1]); horizon.b += THREE.DataUtils.fromHalfFloat(buf[i + 2]); n++; }
@@ -132,13 +137,12 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   }
 
   // ---------------------------------------------------------------- materials
-  const v3 = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
   const suitCam = new THREE.OrthographicCamera(-2.4, 2.4, 2.4, -2.4, 0.1, 40), blob = blobTexture();
   const suitRT = quality === 'high' ? new THREE.WebGLRenderTarget(256, 256, { generateMipmaps: false }) : null;
   const U = {
-    uSun: { value: sunDir }, uSunCol: { value: v3(SUN_COL) }, uSkyCol: { value: v3(SKY_COL) }, uBounce: { value: v3(BOUNCE) },
+    uSun: { value: sunDir }, uSunCol: { value: new THREE.Vector3() }, uSkyCol: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLights: { value: 0 }, ...grade,
     uEnv: { value: skyRT.texture as THREE.Texture }, uSky: { value: skyRT.texture as THREE.Texture }, uShade: { value: shade as THREE.Texture }, uShadeRect: { value: new THREE.Vector4(0, 0, 1, 0) },
-    uHaze: { value: HAZE }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uCells: { value: quality === 'low' ? 3 : 6 },
+    uHaze: { value: 0 }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uCells: { value: quality === 'low' ? 3 : 6 },
     uSuitMap: { value: suitRT ? suitRT.texture : blob }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
     uMask: { value: maskRT.texture }, uMaskRect: { value: new THREE.Vector4(...input.rect) },
     uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars },
@@ -181,53 +185,67 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     root.add(m);
     far.push({ m, x, z, counts: LOD.map((h) => { const k = l.findIndex((b) => out(b) < h); return k < 0 ? n : k; }) });
   }
-  // What glass and metal mirror: the city itself, seen once from 60 m over 57th Street, sky above.
-  {
-    const cam = new THREE.CubeCamera(1, 5000, envRT); cam.position.set(-420, 70, 620);
-    const hidden = [...scene.children, ...root.children].filter((o) => o.visible && o !== root && o !== ground && !far.some((t) => t.m === o)); hidden.forEach((o) => { o.visible = false; });
-    cam.updateMatrixWorld(); cam.update(renderer, scene);
-    hidden.forEach((o) => { o.visible = true; });
-    U.uEnv.value = envRT.texture;
-  }
-  const pm = new THREE.PMREMGenerator(renderer), pmRT = pm.fromCubemap(envRT.texture as THREE.CubeTexture), environment = pmRT.texture;
-  pm.dispose();
-  // the sun itself
-  const disc = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({ map: sunTexture(), color: new THREE.Color(1.6, 1.25, 0.85), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+  // the sun itself, or the moon
+  const disc = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({ map: sunTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
   disc.renderOrder = 1; disc.frustumCulled = false; root.add(disc);
+  // ---------------------------------------------------------------- the hour: light, sky, and what glass and metal mirror
+  let pmRT: THREE.WebGLRenderTarget | null = null, redoShade = () => {};
+  function setHour(h: Hour) {
+    T = HOURS[h]; sunDir.set(...T.sun);
+    U.uSunCol.value.set(...T.sunCol); U.uSkyCol.value.set(...T.skyCol); U.uBounce.value.set(...T.bounce); U.uLamp.value.set(...T.lamp); U.uLights.value = T.lights; U.uHaze.value = T.haze;
+    grade.uGain.value.set(...T.gain); grade.uTone.value.set(T.contrast, T.sat); paintSky(); U.uEnv.value = skyRT.texture;
+    disc.visible = T.disc.size > 0; disc.scale.setScalar(Math.max(T.disc.size, 0.01)); disc.material.color.setRGB(...T.disc.col);
+    // the city itself, seen once from 60 m over 57th Street, sky above; graded when it is mirrored, not here
+    const cam = new THREE.CubeCamera(1, 5000, envRT); cam.position.set(-420, 70, 620);
+    const hidden = [...scene.children, ...root.children].filter((o) => o.visible && o !== root && o !== ground && !far.some((t) => t.m === o)), back = scene.background; hidden.forEach((o) => { o.visible = false; });
+    const drawn = far.map((t) => [t.m.visible, t.m.geometry.instanceCount] as const); far.forEach((t) => { t.m.visible = true; t.m.geometry.instanceCount = t.counts[0]; });
+    const real = tilesData.slice(); tilesData.fill(0); tilesTex.needsUpdate = true; scene.background = skyRT.texture;
+    grade.uGain.value.set(1, 1, 1); grade.uTone.value.set(1, 1); cam.updateMatrixWorld(); cam.update(renderer, scene); grade.uGain.value.set(...T.gain); grade.uTone.value.set(T.contrast, T.sat);
+    tilesData.set(real); tilesTex.needsUpdate = true; scene.background = back; far.forEach((t, i) => { [t.m.visible, t.m.geometry.instanceCount] = drawn[i]; });
+    hidden.forEach((o) => { o.visible = true; }); U.uEnv.value = envRT.texture;
+    const pm = new THREE.PMREMGenerator(renderer), was = pmRT; pmRT = pm.fromCubemap(envRT.texture as THREE.CubeTexture); pm.dispose(); was?.dispose();
+    redoShade();
+  }
+  setHour(hour);
 
   // ---------------------------------------------------------------- pools: trees and cars of all near tiles in one mesh per model
   const castMat = (tree: boolean) => mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...(tree ? { defines: { TREE: 1 } } : {}) });
-  const pool = (geo: THREE.BufferGeometry, m: THREE.Material, name: string, castM: THREE.Material) => {
+  const pool = (geo: THREE.BufferGeometry, m: THREE.Material, name: string, extras: { m: THREE.Material; order: number; when?: () => boolean }[]) => {
     const g = new THREE.InstancedBufferGeometry();
     if (geo.index) g.setIndex(geo.index);
     for (const [k, a] of Object.entries(geo.attributes)) g.setAttribute(k, a);
     g.instanceCount = 0;
     const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.visible = false; root.add(mesh);
-    const cg = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(2, 2); cg.setIndex(quad.index); cg.setAttribute('position', quad.attributes.position); cg.instanceCount = 0; // their shadows
-    const cast = new THREE.Mesh(cg, castM); cast.frustumCulled = false; cast.visible = false; cast.renderOrder = 5; root.add(cast);
+    const more = extras.map(({ m, order, when }) => { // flat things at the same places: shadows, light
+      const eg = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(2, 2); eg.setIndex(quad.index); eg.setAttribute('position', quad.attributes.position); eg.instanceCount = 0;
+      const e = new THREE.Mesh(eg, m); e.frustumCulled = false; e.visible = false; e.renderOrder = order; root.add(e); return { e, eg, when };
+    });
     let room = 0, data = new Float32Array(0);
     return {
       mesh,
+      lights() { more.forEach(({ e, eg, when }) => { e.visible = (eg.instanceCount as number) > 0 && (!when || when()); }); },
       /** Refills from the tiles' lists of 4 numbers each (`pick`: which of them, changed in place). */
       fill(lists: Iterable<Float32Array>, total: number, pick?: (v: Float32Array, o: number) => boolean) {
         if (total * 4 > room) {
           room = Math.ceil(total * 1.5) * 4; data = new Float32Array(room);
           g.deleteAttribute(name); g.dispose(); g.setAttribute(name, new THREE.InstancedBufferAttribute(data, 4).setUsage(THREE.DynamicDrawUsage));
-          cg.deleteAttribute(name); cg.dispose(); cg.setAttribute(name, g.getAttribute(name));
+          more.forEach(({ eg }) => { eg.deleteAttribute(name); eg.dispose(); eg.setAttribute(name, g.getAttribute(name)); });
         }
         let o = 0;
         for (const a of lists) for (let i = 0; i < a.length && o < room; i += 4) { data[o] = a[i]; data[o + 1] = a[i + 1]; data[o + 2] = a[i + 2]; data[o + 3] = a[i + 3]; if (!pick || pick(data, o)) o += 4; }
-        g.instanceCount = cg.instanceCount = o / 4; mesh.visible = cast.visible = o > 0;
+        g.instanceCount = o / 4; mesh.visible = o > 0; more.forEach(({ eg }) => { eg.instanceCount = o / 4; }); this.lights();
         const at = g.getAttribute(name) as THREE.InstancedBufferAttribute | undefined;
         if (at) { at.clearUpdateRanges(); at.addUpdateRange(0, o); at.needsUpdate = true; }
       },
     };
   };
-  const trees = pool(new THREE.PlaneGeometry(2, 2), treeMat, 'iTree', castMat(true));
-  const carCast = castMat(false), carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar', carCast));
+  const trees = pool(new THREE.PlaneGeometry(2, 2), treeMat, 'iTree', [{ m: castMat(true), order: 5 }]);
+  const lit = () => T.lights > 0.3, glow = (d: string) => mat('city-glow', S.GLOW_VERT, S.GLOW_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.AdditiveBlending, defines: { [d]: 1 } });
+  const carCast = { m: castMat(false), order: 5 }, headlamps = { m: glow('HEADLAMP'), order: 6, when: lit }, carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar', [carCast, headlamps]));
+  const lamps = pool(lampPost(), mat('city-lamps', S.LAMP_VERT, S.LAMP_FRAG), 'iLamp', [{ m: glow('POOL'), order: 6, when: lit }, { m: glow('GLARE'), order: 7, when: lit }]);
 
   // ---------------------------------------------------------------- near tiles
-  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array; walls: Solid[] }[] = [];
+  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array; lamps: Float32Array; walls: Solid[] }[] = [];
   const workers: { w: Worker; jobs: number; ready: boolean }[] = []; undo.push(() => workers.forEach((s) => s.w.terminate()));
   workers.push(...Array.from({ length: Math.min(L.workers, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) }, () => ({ w: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }), jobs: 0, ready: false })));
   let carX = 1e9, carZ = 1e9, shadeBusy = false, shadeAt: [number, number] | null = null, shadeData: Uint16Array | null = null, poolsStale = false, err = '';
@@ -253,6 +271,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       if (data.type === 'ready') { s.ready = true; return; }
       s.jobs--;
       if (data.type === 'shade') {
+        if (data.sun[0] !== T.sun[0] || data.sun[1] !== T.sun[1]) { shadeBusy = false; return; } // the hour has changed meanwhile
         shadeData = data.data; shadeAt = [data.cx, data.cz]; shadeBusy = false;
         shade.image.data = data.data; shade.needsUpdate = true;
         const w = L.shade * data.cell; U.uShadeRect.value.set(data.cx - w / 2, data.cz - w / 2, 1 / w, U.uShadeRect.value.w);
@@ -267,7 +286,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     g.setAttribute(n, b);
   };
   function install(d: (typeof ready)[number]) {
-    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, tris: 0, walls: d.walls }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
+    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, lamps: d.lamps, tris: 0, walls: d.walls }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
     asked.delete(k);
     const add = (g: THREE.BufferGeometry, m: THREE.ShaderMaterial, index: Uint32Array, order: number) => {
       const small = g.attributes.position.count < 65536, ib = new THREE.BufferAttribute(small ? Uint16Array.from(index) : index, 1);
@@ -291,6 +310,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     }
     near.set(k, t); poolsStale = true;
   }
+  redoShade = () => { shadeAt = null; shadeData = null; U.uShadeRect.value.w = 0; };
   const lead = new THREE.Vector3(), q = new THREE.Matrix4(), order: { tx: number; tz: number; d: number }[] = [];
   const keyXZ = (k: number): [number, number] => [Math.floor(k / 1024) - 512, (k % 1024) - 512];
   let scanT = 0;
@@ -320,6 +340,8 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       poolsStale = false;
       let n = 0; for (const t of near.values()) n += t.trees.length / 4;
       trees.fill(treesOf(), n); carX = 1e9;
+      n = 0; for (const t of near.values()) n += t.lamps.length / 4;
+      lamps.fill(lampsOf(), n);
     } else if (Math.hypot(carX - lead.x, carZ - lead.z) > 60) {
       carX = lead.x; carZ = lead.z;
       const R = (L.cars + 80) ** 2; let m = 0;
@@ -344,7 +366,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     }
     if (!shadeBusy && workers[0].ready && (!shadeAt || Math.hypot(shadeAt[0] - lead.x, shadeAt[1] - lead.z) > L.shade * L.cell * 0.14)) {
       shadeBusy = true; workers[0].jobs++;
-      workers[0].w.postMessage({ type: 'shade', cx: Math.round(lead.x / L.cell) * L.cell, cz: Math.round(lead.z / L.cell) * L.cell, cell: L.cell, n: L.shade });
+      workers[0].w.postMessage({ type: 'shade', cx: Math.round(lead.x / L.cell) * L.cell, cz: Math.round(lead.z / L.cell) * L.cell, cell: L.cell, n: L.shade, sun: T.sun });
     }
     for (const s of workers) while (s.ready && s.jobs < 2 && order.length && ready.length < 4) {
       const o = order.shift()!; asked.add(tileKey(o.tx, o.tz)); s.jobs++;
@@ -375,15 +397,18 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   }
   const clear = new THREE.Color(), flat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   function* treesOf() { for (const t of near.values()) yield t.trees; }
+  function* lampsOf() { for (const t of near.values()) yield t.lamps; }
   function* carsOf() { for (const t of near.values()) yield t.cars; }
-  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, blob, maskRT, skyRT, envRT, pmRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); });
+  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, blob, maskRT, skyRT, envRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); pmRT?.dispose(); });
   /** Last resort before the old look: a short reach, few trees and cars. */
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
     U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9;
   }
   return {
-    lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, environment, sunDir,
+    lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, sunDir,
+    get environment() { return pmRT!.texture; }, get suit() { return T.suit; },
+    setHour(h: Hour) { setHour(h); trees.lights(); lamps.lights(); carPools.forEach((p) => p.lights()); },
     /** For tests and the tuning panel. */
     stats: () => ({ cars: carPools.map((p) => p.mesh.geometry.instanceCount), far: far.reduce((a, t) => a + (t.m.visible ? t.m.geometry.instanceCount * 6 : 0), 0), farMeshes: far.filter((t) => t.m.visible).length, near: near.size, asked: asked.size, queued: ready.length, tris: [...near.values()].reduce((a, t) => a + t.tris, 0), trees: trees.mesh.geometry.instanceCount, error: err }),
     /** Is the tile at (x, z) drawn in detail? (tests) */
@@ -438,6 +463,11 @@ const CARS: { w: number; wheels: number; at: [number, number, number, number][] 
   { w: 0.95, wheels: 1.4, at: [[-2.26, 0.7, 0.8, 0.66], [-2.2, 1.0, 1.1, 0.72], [-1.85, 1.04, 1.6, 0.62], [-0.8, 1.04, 1.7, 0.63], [0.1, 1.02, 1.67, 0.63], [0.45, 1.02, 1.58, 0.63], [1.12, 1.0, 1.1, 0.76], [2.0, 0.9, 0.98, 0.74], [2.24, 0.66, 0.74, 0.62]] },
   { w: 1.0, wheels: 1.75, at: [[-2.75, 1.1, 2.0, 0.8], [-2.7, 1.12, 2.26, 0.82], [-1.5, 1.14, 2.36, 0.82], [0, 1.14, 2.36, 0.82], [0.95, 1.13, 2.3, 0.8], [1.25, 1.12, 2.15, 0.78], [1.95, 1.1, 1.24, 0.8], [2.55, 0.96, 1.05, 0.76], [2.74, 0.66, 0.74, 0.66]] },
 ];
+/** A lamp post: a mast, an arm over the road (+z), the head at its end. */
+function lampPost() {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  return mergeGeometries([box(0.3, 0.9, 0.3, 0, 0.45, 0), box(0.14, 8.4, 0.14, 0, 4.2, 0), box(0.08, 0.08, 1.7, 0, 8.36, 0.8), box(0.26, 0.12, 0.7, 0, 8.3, 1.8)].map((g) => { g.deleteAttribute('uv'); return g; }));
+}
 function vehicle({ w, wheels, at }: (typeof CARS)[number]) {
   const body = [1, 1, 1], glass = [0.03, 0.04, 0.05], black = [0.03, 0.03, 0.032], lamp = [0.7, 0.7, 0.66], M = 10;
   const pos: number[] = [], idx: number[] = [], tint: number[][] = [];

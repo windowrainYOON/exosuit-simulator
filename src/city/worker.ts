@@ -5,7 +5,7 @@ import { readTile, type Piece, type TileData } from './data';
 import { asPiece, buildingMesh, edgeDistance, inside, tileKey, tileOf } from './mesh';
 import { shadeMap } from './shade';
 import type { Source } from './source';
-import { buildStreets, cars, junctions, lineStreet, mappedStreets, measure, parkTrees, roadMesh, streetTrees, type Near, type Street } from './streets';
+import { buildStreets, cars, lamps, junctions, lineStreet, mappedStreets, measure, parkTrees, roadMesh, streetTrees, type Near, type Street } from './streets';
 
 export interface InitMsg {
   type: 'init';
@@ -18,7 +18,7 @@ export interface InitMsg {
   mask: Uint8Array; mw: number; mh: number; rect: [number, number, number, number];
 }
 export interface TileMsg { type: 'tile'; tx: number; tz: number; cars: boolean; /** All the roof equipment. */ rich: boolean }
-export interface ShadeMsg { type: 'shade'; cx: number; cz: number; cell: number; n: number }
+export interface ShadeMsg { type: 'shade'; cx: number; cz: number; cell: number; n: number; sun: [number, number, number] }
 
 const tiles = new Map<number, Source[]>(), bare = new Map<number, Source[]>(), mappedTiles = new Set<number>(), cells = new Map<number, Source[]>();
 let streets = new Map<number, Street[]>(), m: InitMsg;
@@ -90,11 +90,11 @@ async function run(data: InitMsg | TileMsg | ShadeMsg) {
     post({
       type: 'tile', tx, tz, mapped: !!t, buildings: buildingMesh([...(t ? t.pieces : []), ...(bare.get(k) ?? []).map(asPiece)], covered, data.rich), roads: t ? mappedStreets(t, cx, cz) : roadMesh(st),
       trees: Float32Array.from([...streetTrees(st, near, (x, z) => water(x, z) || (t ? t.roads.some((r) => inside(x, z, r)) : false)), ...(green ? parkTrees(tx, tz, park, near, onRoad) : [])]),
-      cars: Float32Array.from(data.cars ? cars(st) : []),
+      cars: Float32Array.from(data.cars ? cars(st) : []), lamps: Float32Array.from(lamps(st)),
       walls: t ? t.pieces.map(prism) : [],
     });
   } else {
-    post({ type: 'shade', cx: data.cx, cz: data.cz, cell: data.cell, data: shadeMap(around(data.cx, data.cz, (data.n * data.cell) / 2 + 200), data.cx, data.cz, data.cell, data.n) });
+    post({ type: 'shade', cx: data.cx, cz: data.cz, cell: data.cell, data: shadeMap(around(data.cx, data.cz, (data.n * data.cell) / 2 + 200), data.cx, data.cz, data.cell, data.n, data.sun), sun: data.sun });
   }
 }
 self.onmessage = ({ data }: MessageEvent<InitMsg | TileMsg | ShadeMsg>) => {
