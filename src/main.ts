@@ -37,11 +37,11 @@ const params = new URLSearchParams(location.search);
 const mapName = params.get('map') === 'blocks' ? 'blocks' : 'manhattan';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['low', 'high', 'old'].includes(gfxAsked);
-let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep3'), Date.now()) ?? (mobile ? PHONE : 0);
+let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep4'), Date.now()) ?? (mobile ? PHONE : 0);
 // If the browser itself died within seconds of the last two starts (out of memory on a small phone), start a step lower.
 if (gfxAuto && STEPS[gfxStep].look !== 'old') {
   const died = +(store.get('gfxBoot') || 0); // starts in a row that ended within seconds; one alone can be a quick reload or a closed app
-  if (died >= 2) { gfxStep = nextStep(gfxStep); store.set('gfxStep3', `${gfxStep}:${Date.now()}`); }
+  if (died >= 2) { gfxStep = nextStep(gfxStep); store.set('gfxStep4', `${gfxStep}:${Date.now()}`); }
   store.set('gfxBoot', String(died >= 2 ? 1 : died + 1));
   addEventListener('pagehide', () => store.set('gfxBoot', ''));
   addEventListener('visibilitychange', () => { if (document.hidden) store.set('gfxBoot', ''); });
@@ -169,7 +169,7 @@ if (mapName === 'manhattan') {
   const credit = document.createElement('div');
   credit.innerHTML = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' + (old ? '' : ' · <a href="https://opendata.cityofnewyork.us" target="_blank" rel="noopener">NYC Open Data</a>');
   credit.className = 'credit';
-  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5';
   document.body.append(credit);
 } else {
   let seed = 7;
@@ -420,8 +420,8 @@ const drones = new Drones(scene, new World(grid, road), fx, AIR_N, GROUND_N), st
 enemies.forEach((e, i) => (isGround(i) ? drones.road(i, gFrom[i - AIR_N], gTo[i - AIR_N], e) : drones.place(i, e, star)));
 for (let k = 0; k < FILMS; k++) { enemies[AIR_N - 1 - k].set(0, -1000, 0); respawnAt[AIR_N - 1 - k] = performance.now() + 9000 + k * 22000; } // the film drones come one after another
 const drawn = () => { // credit for the two library models
-  let c = document.querySelector<HTMLElement>('.credit'); if (!c) { c = document.createElement('div'); c.className = 'credit'; c.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(c); } else c.append(' · ');
-  c.insertAdjacentHTML('beforeend', 'drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified · cars: <a href="https://skfb.ly/6sUFy" target="_blank" rel="noopener">Comrade1280</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified');
+  let c = document.querySelector<HTMLElement>('.credit'); if (!c) { c = document.createElement('div'); c.className = 'credit'; c.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(c); } else c.append(' · ');
+  c.insertAdjacentHTML('beforeend', 'drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a> · cars: <a href="https://skfb.ly/6sUFy" target="_blank" rel="noopener">Comrade1280</a> (both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified)');
 };
 drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || STEPS[gfxStep].look === 'low' ? 'low' : 'high').then(drawn).catch((e) => console.error('drones:', e));
 /** Respawn hostile i near the suit. */
@@ -1371,7 +1371,7 @@ const settings = new Settings(() => [
   ] },
   { name: '화면', rows: [
     ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
-    ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep3', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
+    ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
     { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
   ] },
@@ -1393,7 +1393,7 @@ async function takeStep(i: number) {
   if (changing || old) return;
   changing = true;
   const was = STEPS[gfxStep].look, { look } = STEPS[i];
-  gfxStep = i; if (gfxAuto) store.set('gfxStep3', `${i}:${Date.now()}`);
+  gfxStep = i; if (gfxAuto) store.set('gfxStep4', `${i}:${Date.now()}`);
   tuner.set(STEPS[i].px, STEPS[i].min, Math.min(devicePixelRatio, STEPS[i].max)); renderer.setPixelRatio(pixels());
   try {
     if (look === 'old') { city?.dispose(); city = null; oldLook(); }
@@ -2281,7 +2281,7 @@ function frame(now: number) {
       ? `BANK ${Math.round(att.roll * 57.3)}° PITCH ${Math.round(att.pitch * 57.3)}°`
       : `TILT ${tilt}°`;
     const cr = suit.mode === 'cruise' ? ` THR ${suit.throttle >= 0 ? '+' : ''}${suit.throttle.toFixed(1)}${suit.pitchLatch ? ' LATCH' : ''}` : '';
-    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' AIM' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps`;
+    hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' AIM' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps | ${STEPS[gfxStep].look} x${pixels().toFixed(2)}${city ? ` near ${Math.round(city.stats().share * 100)}%` : ''}`;
   }
 }
 requestAnimationFrame(frame);

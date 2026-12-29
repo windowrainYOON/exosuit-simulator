@@ -788,7 +788,7 @@ void main() {
   // bumps: which way u and v run on the surface
   vec3 px = dFdx(vPos), py = dFdy(vPos); vec2 ux = dFdx(vU), uy = dFdy(vU); vec3 q1 = cross(py, n), q0 = cross(n, px), T = q1 * ux.x + q0 * uy.x, B = q1 * ux.y + q0 * uy.y; float k = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-20)); vec2 m = b.xy * 2.0 - 1.0;
   n = normalize(n + (T * m.x - B * m.y) * k * (gl_FrontFacing ? 1.0 : 1.0));
-  vec2 l = lightAt(vPos, vec3(0.0)); float ao = mix(0.5, 1.0, smoothstep(0.0, 0.35, vPos.y)), metal = b.z, r = clamp(t.a, 0.2, 1.0), f0 = mix(0.04, 0.45, metal);
+  vec2 l = lightAt(vPos, vec3(0.0)); float ao = mix(0.5, 1.0, smoothstep(0.0, 0.35, vPos.y)), metal = b.z * (vPic > 4.5 ? 0.25 : 0.8), r = clamp(t.a + (vPic > 4.5 ? 0.2 : 0.08), 0.2, 1.0), f0 = mix(0.04, 0.45, metal);
   vec3 c = lit(a * (1.0 - 0.6 * metal), n, l) * ao + gloss(n, V, r, f0, l, ao);
   if (vPic > 4.5) c += uLights * vec3(1.0, 0.66, 0.32) * (vBulb * 14.0 + 0.5 * smoothstep(3.0, 3.3, vPos.y / ${f(LAMP_SCALE)}) * step(vPos.y / ${f(LAMP_SCALE)}, 3.56));
   gl_FragColor = vec4(hazed(c, vPos), 1.0);

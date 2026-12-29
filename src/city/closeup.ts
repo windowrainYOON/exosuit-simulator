@@ -13,14 +13,14 @@ export const wanted = (on: boolean, speed: number, height: number) => (on ? spee
 export function radii(d: ArrayLike<number>, a: number, b: number, reach: number): [number, number] {
   const at = (n: number, max: number) => (n <= 0 ? 0 : d.length > n ? Math.min(max, d[n]) : max), B = at(a + b, reach); return [Math.min(B, at(a, reach * 0.5)), B];
 }
-/** Watches the frame rate while the detail is on and takes some away when it costs too much. */
+/** Watches the frame rate while the detail is on and takes trees and cars away when they cost too much. The ground, the things on the pavement and the nearest few always stay. */
 export class Guard {
   share = 1; private t: number[] = []; private wait = 90;
   add(ms: number) {
     if (this.wait > 0) { this.wait--; return; } if (ms > 400) { this.wait = 60; return; }
     this.t.push(ms); if (this.t.length < 100) return;
     const s = this.t.sort((a, b) => a - b), mid = s[50]; this.t = [];
-    if (mid > 21 && !(Math.abs(mid - 33.4) < 1.5 && s[90] < 38)) { this.share = this.share > 0.6 ? 0.5 : 0; this.wait = 120; } // (a steady 30 is a phone saving power)
+    if (mid > 21 && !(Math.abs(mid - 33.4) < 1.5 && s[90] < 38)) { this.share = this.share > 0.6 ? 0.5 : 0.25; this.wait = 120; } // (a steady 30 is a phone saving power)
   }
   rest() { this.t.length = 0; this.wait = 90; }
 }

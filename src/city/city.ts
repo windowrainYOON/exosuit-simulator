@@ -97,9 +97,11 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     return { a: tex(A, THREE.RGBAFormat), b: tex(B, THREE.RGFormat) };
   })();
   // The ground from close by (scripts/city/ground.py): colour; normal x, normal y, roughness.
-  const stack = (p: ImageBitmap, layers: number) => {
+  // `m`: a grey picture for the alpha. Never keep data in a picture's own alpha: Safari gives it back as 1 from a canvas.
+  const stack = (p: ImageBitmap, layers: number, m?: ImageBitmap) => {
     const N = p.width, c = new OffscreenCanvas(N, N * layers), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(p, 0, 0, N, N * layers);
-    const t = new THREE.DataArrayTexture(new Uint8Array(g.getImageData(0, 0, N, N * layers).data.buffer), N, N, layers); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
+    const px = new Uint8Array(g.getImageData(0, 0, N, N * layers).data.buffer); if (m) { g.drawImage(m, 0, 0, N, N * layers); const q = g.getImageData(0, 0, N, N * layers).data; for (let i = 0; i < q.length; i += 4) px[i + 3] = q[i]; }
+    const t = new THREE.DataArrayTexture(px, N, N, layers); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
     t.anisotropy = Math.min(quality === 'high' ? 8 : 4, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; t.onUpdate = () => { t.image.data = null as unknown as Uint8Array<ArrayBuffer>; }; return t;
   };
   const groundA = stack(gaImg, 6), groundB = stack(gbImg, 6), paveA = stack(paImg, 2), paveB = stack(pbImg, 2);
@@ -263,8 +265,8 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   const carFlat = pool(new THREE.PlaneGeometry(2, 2), castMat(false), 'iCar', [{ m: glow('HEADLAMP'), order: 6, when: lit }], MOVING * 2); carFlat.mesh.renderOrder = 5;
   const carPools: ReturnType<typeof pool>[] = [], carNear: Copies[] = [], stands: Copies[] = []; let standFlat: Copies | null = null;
   const img2 = async (n: string) => createImageBitmap(await (await fetch(base + n)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  Promise.all([loadModels(`${base}things.bin`), img2(`cars${tail}`), img2('things-a.webp'), img2('things-b.webp')]).then(([models, c, a, b]) => {
-    U.uCarTex.value = stack(c, 7); U.uThingA.value = stack(a, 6); U.uThingB.value = stack(b, 6); undo.push(() => [U.uCarTex, U.uThingA, U.uThingB].forEach((u) => u.value?.dispose()));
+  Promise.all([loadModels(`${base}things.bin`), img2(`cars${tail}`), img2('things-a.webp'), img2('things-b.webp'), img2(`cars-m${tail}`), img2('things-m.webp')]).then(([models, c, a, b, cm, am]) => {
+    U.uCarTex.value = stack(c, 7, cm); U.uThingA.value = stack(a, 6, am); U.uThingB.value = stack(b, 6); undo.push(() => [U.uCarTex, U.uThingA, U.uThingB].forEach((u) => u.value?.dispose()));
     for (const m of models) {
       if (m.level === 1) carPools.push(pool(m.geo, carMat(m.axle, false), 'iCar', [], MOVING));
       else if (m.level === 0) { const k = new Copies(m.geo, carMat(m.axle, true), ['iCar', 'iMove'], 40); carNear.push(k); root.add(k.mesh); }
@@ -390,14 +392,14 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
         for (let i = 0; i < t.lamps.length; i += 4) if ((t.lamps[i] - cx) ** 2 + (t.lamps[i + 1] - cz) ** 2 < S2) stand.push(Float32Array.of(t.lamps[i], t.lamps[i + 1], t.lamps[i + 2], 5 + t.lamps[i + 3] * 0.98));
       }
       for (const c of traffic.cars) { const q = Math.hypot(c.x - cx, c.z - cz); if (q < R) d.push(q); }
-      d.sort((a, b) => a - b); carGoal[0] = radii(d, 0, Math.round(N0.cars * share), N0.carReach)[1];
+      d.sort((a, b) => a - b); carGoal[0] = radii(d, 0, Math.max(8, Math.round(N0.cars * share)), N0.carReach)[1];
       for (const k of [...stands, standFlat]) k.begin(); for (const s of stand) { stands[Math.floor(s[3]) % 8].add(s[0], s[1], s[2], s[3]); standFlat.add(s[0], s[1], s[2], s[3]); } for (const k of [...stands, standFlat]) k.end();
     }
     U.uCarNear.value = go(U.uCarNear.value, on ? carGoal[0] : 0); U.uThings.value = go(U.uThings.value, on ? N0.things : 0);
     if (!on && U.uThings.value === 0 && standFlat && standFlat.count) for (const k of [...stands, standFlat]) { k.begin(); k.end(); }
   }
   function closeup(dt: number, real: number, camera: THREE.Camera, speed: number, height: number) {
-    on = share > 0 && wanted(on, speed, height); gate = THREE.MathUtils.clamp(gate + (on ? real : -real) * 1.4, 0, 1); U.uClose.value = gate * gate * (3 - 2 * gate);
+    on = wanted(on, speed, height); gate = THREE.MathUtils.clamp(gate + (on ? real : -real) * 1.4, 0, 1); U.uClose.value = gate * gate * (3 - 2 * gate);
     if (on && gate === 1) { guard.add(real * 1000); share = Math.min(share, guard.share); } else guard.rest();
     around(real, camera);
     if (!forest) return; const near2 = U.uTreeNear.value, cx = camera.position.x, cz = camera.position.z;
@@ -490,10 +492,10 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   function* lampsOf() { for (const t of near.values()) yield t.lamps; }
   function* carsOf() { for (const t of near.values()) yield t.cars; }
   undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, treeNearTex, groundA, groundB, paveA, paveB, blob, maskRT, skyRT, envRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); pmRT?.dispose(); });
-  /** Last resort before the old look: a short reach, few trees and cars. */
+  /** Last resort before the old look: a short reach, few trees and cars, little detail close by. */
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
-    U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9; share = 0;
+    U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9; share = Math.min(share, 0.25);
   }
   return {
     lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, sunDir,
