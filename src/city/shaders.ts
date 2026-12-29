@@ -131,7 +131,7 @@ export const facadeFrag = (detail: 0 | 1 | 2) => /* glsl */ `
 #include <common>
 ${detail ? '#include <logdepthbuf_pars_fragment>' : ''}
 ${NOISE}${LIGHT}
-${detail ? SURF : ''}
+${detail ? SURF + 'uniform float uWear;' : ''}
 ${FACADE_VARYINGS('varying')}
 void main() {
   // tiles fade in as the far boxes fade out: complementary dots
@@ -278,6 +278,33 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
       albedo = mix(albedo, k < 0.3 ? vec3(0.02, 0.09, 0.06) : k < 0.5 ? vec3(0.03, 0.04, 0.09) : k < 0.7 ? vec3(0.16, 0.02, 0.025) : k < 0.85 ? vec3(0.32, 0.29, 0.22) : vec3(0.03), sign);
     }
   }
+#if DETAIL > 0
+  // Weather and years: every building its own amount, an old one more. Soot in broad clouds and under the roofline, rain
+  // carrying dirt down from the corners of the sills, salt bleeding out of the masonry, walls patched with other bricks, dusty panes.
+  if (uWear > 0.0 && kind < 0.5) {
+    float W = uWear * mix(0.4, 1.0, vCode.w) * (0.55 + 0.75 * fract(seed * 37.1)) * (cat > 4.5 ? 0.25 : 1.0);
+    vec2 q = st + seed * vec2(310.0, 170.0);
+    float cloud = vnoise(q * vec2(0.09, 0.05)) * 0.6 + vnoise(q * vec2(0.31, 0.17)) * 0.4, fine = vnoise(q * vec2(3.1, 0.7));
+    float soot = smoothstep(0.42, 0.85, cloud + 0.12 * (fine - 0.5)) * 0.5;
+    soot += (1.0 - smoothstep(0.0, 7.0, height - v)) * smoothstep(0.25, 0.8, vnoise(vec2(q.x * 0.9, q.y * 0.08))) * 0.55; // from under the cornice
+    soot += (1.0 - smoothstep(0.4, 4.5, v)) * 0.35; // the street
+    if (cellW > 0.5 && v > floorH) {
+      float fx = fract(u), fy = fract(v / floorH), id = hash12(room + 77.0), sill = fac >= 0 ? 0.18 : 0.29; vec2 half2 = fac >= 0 ? vec2(0.12, 0.88) : vec2(0.2, 0.8);
+      float below = fy < sill ? sill - fy : sill - fy + 1.0; // storeys under the sill above
+      float wob = (vnoise(vec2(q.x * 0.6, q.y * 1.4)) - 0.5) * 0.05, wd = 0.035 + 0.05 * below;
+      float run = max(1.0 - smoothstep(0.0, wd, abs(fx - half2.x + wob)), (1.0 - smoothstep(0.0, wd, abs(fx - half2.y + wob))) * step(0.3, id));
+      soot += run * (0.6 + 0.4 * fine) * exp(-below * 2.6) * step(0.25, id) * 1.15 * (1.0 - farK);
+      soot += box(fx, half2.x, half2.y, 0.02) * exp(-below * 9.0) * 0.4 * (1.0 - farK);
+    }
+    vec3 grime = mix(vec3(0.30, 0.27, 0.235), vec3(0.17, 0.16, 0.15), cloud);
+    albedo = mix(albedo, albedo * grime * 1.6, clamp(soot * W, 0.0, 0.85));
+    float salt = smoothstep(0.72, 0.92, vnoise(q * vec2(0.23, 0.12) + 90.0)) * smoothstep(0.3, 0.7, vnoise(q * 1.7));
+    albedo *= 1.0 + salt * 0.22 * min(W, 1.0) * step(cat, 3.5);
+    vec2 pc = floor(q / vec2(5.3, 3.1)); vec2 pq = fract(q / vec2(5.3, 3.1)); float ph = hash12(pc + 5.0); // patched: a rectangle of newer bricks
+    float patchy = step(0.9, ph) * box(pq.x, 0.15, 0.55 + 0.35 * fract(ph * 97.0), 0.01) * box(pq.y, 0.2, 0.85, 0.015);
+    albedo *= 1.0 + patchy * W * (fract(ph * 53.0) < 0.5 ? vec3(0.3, 0.2, 0.12) : vec3(-0.28, -0.3, -0.3)) * step(cat, 3.5) * (1.0 - farK);
+  }
+#endif
   vec2 l = lightAt(vPos, gN);
   l.x *= ${detail ? 'suitShadow(vPos)' : '1.0'};
   vec3 c = lit(albedo * (1.0 - pane), n, l) * headShade;
@@ -288,6 +315,12 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     vec3 mirror = textureLod(uEnv, R, farK * 2.5).rgb, F = mix(glassTint, vec3(1.0), graze * 0.85);
     float open = mix(l.y * l.y, 1.0, smoothstep(0.0, 0.5, R.y));
     c += pane * (mirror * F * mix(0.35, 1.0, open) * headShade + emis * mix(0.5, 1.0, l.y));
+#if DETAIL > 0
+    if (uWear > 0.0) { // dust on the pane: heavier at the foot, wiped here and there
+      float df = uWear * mix(0.35, 1.0, vCode.w) * (0.4 + 0.6 * hash12(room + 63.0)) * (0.25 + 0.75 * vnoise(st * vec2(2.3, 1.1))) * 0.3 * (cat > 4.5 ? 0.3 : 1.0);
+      c = mix(c, lit(vec3(0.34, 0.32, 0.29), gN, l) * headShade, pane * df);
+    }
+#endif
     // the sun in the glass
     vec3 wob = gT * (vnoise(st * 0.8 + seed * 9.0) - 0.5) + gB * (vnoise(st * 0.8 + 31.0 + seed * 9.0) - 0.5);
     float s = max(dot(reflect(V, normalize(paneN + wob * 0.035)), uSun), 0.0);
