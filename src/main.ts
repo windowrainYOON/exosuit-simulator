@@ -8,7 +8,8 @@ import { buildRig, loadSuit, RIG } from './suitModel';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
-import { FEEL, ThrustFeel } from './feel';
+import { isPadLevel, padFeel } from './padcurve';
+import { FEEL, steadyRumble, ThrustFeel } from './feel';
 import { Sound } from './sound';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
@@ -953,11 +954,14 @@ lookEl.addEventListener('pointermove', (e) => {
   lookX = e.clientX; lookY = e.clientY;
 });
 for (const t of ['pointerup', 'pointercancel']) lookEl.addEventListener(t, (e) => { if ((e as PointerEvent).pointerId === lookId) lookId = -1; });
-addEventListener('resize', () => {
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-});
+/** Sizes the picture and the HUD to the window. Asked before every picture, not on 'resize': an iPhone that starts the app upright and turns it
+ *  sends its last 'resize' while the window still reads as a square, and no other after it. */
+let fitW = 0, fitH = 0;
+function fit() {
+  const W = innerWidth, H = innerHeight; if ((W === fitW && H === fitH) || !W || !H) return;
+  fitW = W; fitH = H; renderer.setSize(W, H); camera.aspect = W / H; camera.updateProjectionMatrix();
+  hudc.width = W * hudDpr; hudc.height = H * hudDpr;
+}
 
 // --- Audio: recordings in layers (sound.ts), loaded on the first gesture ---
 function startAudio() {
@@ -987,8 +991,7 @@ function thrustOnset(k: number) {
   leanV += FEEL.lean * k;
   audio?.play('ignite', { g: 0.35 + 0.5 * Math.min(k, 1.2), r: 1.12 - 0.22 * Math.min(k, 1.2) });
   if (!suit.launched) navigator.vibrate?.(Math.round(15 + 25 * k)); // a launch has its own
-  gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 130, strongMagnitude: Math.min(0.35 + 0.6 * k, 1), weakMagnitude: 0.3 });
-  lastRumble = performance.now() + 40; // the steady rumble waits for the pulse
+  if (suit.launched || suit.mode !== 'hover') buzz(0.15 + 0.4 * Math.min(k, 1), 0.25, 130); // still while hovering, a climb too
 }
 let walkedWas = false;
 function feel(now: number, ratio: number, speed: number) {
@@ -1004,14 +1007,14 @@ function feel(now: number, ratio: number, speed: number) {
   }
   const act = gamepad()?.vibrationActuator;
   if (suit.braked) {
-    act?.playEffect('dual-rumble', { duration: 90, strongMagnitude: 0.3, weakMagnitude: 0.4 }); // the hit itself comes with the legs, 0.2 s later
+    buzz(0.3, 0.4, 90); // the hit itself comes with the legs, 0.2 s later
     navigator.vibrate?.(80);
   } else if (suit.hardLanded) {
-    act?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 });
+    buzz(1, 1, 300);
     navigator.vibrate?.(200);
   } else if (act && !paused && source === 'pad' && now - lastRumble > 100) {
-    lastRumble = now;
-    act.playEffect('dual-rumble', { duration: 120, strongMagnitude: Math.min(ratio * 0.15, 0.6), weakMagnitude: Math.min(speed / 90, 1) * 0.4 });
+    const [s, w] = steadyRumble(suit.mode, suit.vel, thrustFeel.acc); lastRumble = now;
+    if (w > 0.02) act.playEffect('dual-rumble', { duration: 120, strongMagnitude: s, weakMagnitude: w });
   }
   if (suit.mode !== lastMode) {
     navigator.vibrate?.(40);
@@ -1038,9 +1041,7 @@ if (!old) {
   hctx.stroke = () => { edge(stroke); stroke(); };
   hctx.fillText = (t: string, x: number, y: number) => { edge(() => hctx.strokeText(t, x, y)); text(t, x, y); };
 }
-const sizeHud = () => { hudc.width = innerWidth * hudDpr; hudc.height = innerHeight * hudDpr; };
-sizeHud();
-addEventListener('resize', sizeHud);
+fit();
 
 /** Pilot frame: hover = facing +Z with head up; cruise = head first (+Y) with the back (-Z) up. */
 function attitude() {
@@ -1211,7 +1212,7 @@ function drawTargets() {
     else if (t + dt >= LOCK_TIME) {
       detected.delete(i);
       if (locked.size >= LOCK_N) { const k = [...locked].sort((a, b) => scr[b].aim - scr[a].aim)[0]; if (scr[k].aim > scr[i].aim) { locked.delete(k); hidden.delete(k); } } // the one aimed at goes first
-      if (locked.size < LOCK_N) { locked.add(i); audio?.play('lock', { g: 0.35 }); shotCam.lock(); buzz(0, 0.35, 50); }
+      if (locked.size < LOCK_N) { locked.add(i); audio?.play('lock', { g: 0.35 }); shotCam.lock(); } // no rumble: locks come by themselves in level flight
     }
     else detected.set(i, t + dt);
   }
@@ -1357,10 +1358,12 @@ function startOver() { paused = false; resetAll(); shot = look = null; training.
 const course = new CourseView(scene);
 // The settings panel (the gear at the top left). Letter keys do the same.
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
+{ const v = store.get('padFeel'); if (isPadLevel(v)) padFeel.level = v; }
 const settings = new Settings(() => [
   { name: '비행', rows: [
     { kind: 'do', name: '튜토리얼 목록', act: () => training.show(true) }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
     { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
+    { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
     { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audio?.mute(!v); } },
   ] },
   { name: '화면', rows: [
@@ -1417,7 +1420,7 @@ function frame(now: number) {
     if (tuner.add(now - last) !== null) { renderer.setPixelRatio(pixels()); watch.reset(1500); }
     const n = slower(gfxStep); if (watch.add(now - last) && tuner.floor && n !== null) void takeStep(n);
   }
-  requestAnimationFrame(frame);
+  requestAnimationFrame(frame); fit();
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
   const inp = { ...training.hands(readInput(real), real) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
@@ -1519,7 +1522,7 @@ function frame(now: number) {
       acc -= DT;
       if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel, color: DUST_HEX });
       if (suit.hardLanded) { const big = -vy0 > 9; landShake = big ? 0.6 : 0.4; hardPose = big ? 1.3 : 0.9; hitT = 0; audio?.play('slam', { g: big ? 1.1 : 0.7, r: big ? 0.92 : 1.12, hush: big ? 0.9 : 0.4 }); perform(big ? 'hero' : 'hard', null); buzz(1, big ? 1 : 0.6, big ? 380 : 220); navigator.vibrate?.(big ? [90, 40, 50] : 60); }
-      if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
+      if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); buzz(1, 1, 300); }
       if (suit.softLanded && suit.autoLand) shot = null, gSpd = Math.hypot(suit.vel.x, suit.vel.z), wasRun = true, runFor = 0.5, body.beat('land', 0.9), weight.push('stop', 1.3), landShake = Math.max(landShake, 0.3), audio?.play('slam', { g: 0.6, r: 1.15 }), buzz(0.9, 0.5, 220), navigator.vibrate?.(50); // hits the ground running
       else if (suit.softLanded) softDip = 0.45, perform('land', 'Land_Soft'), body.beat('land', 0.8), audio?.play('land', { g: 0.8 }), buzz(0.6, 0.3, 140);
       if (suit.braked) { brakeFlash = 1; audio?.play('ignite', { g: 1, r: 0.8, hush: 0.3 }); perform('emergency', 'Emergency_Stop', { fast: vy0v > 55, side: turnSide() }); body.beat('brake', 0.6); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }

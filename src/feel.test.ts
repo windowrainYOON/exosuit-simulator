@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { FEEL, ThrustFeel } from './feel';
+import { FEEL, steadyRumble, ThrustFeel } from './feel';
 import { Suit } from './physics';
 
 const DT = 1 / 60;
@@ -62,4 +62,10 @@ describe('thrust feel', () => {
   it('the flame starts small, passes full and settles', () => {
     const f = new ThrustFeel(); f.t = 0; f.k = 1; expect(f.plume).toBeCloseTo(FEEL.plumeLow); f.t = FEEL.plumeIn; expect(f.plume).toBeCloseTo(FEEL.plumeHigh); f.t = 1; expect(f.plume).toBe(1);
   });
+});
+
+it('the pad is still while hovering, gliding along, turning or slowing, and hums while gaining speed', () => {
+  const v = new THREE.Vector3(0, 0, 60), at = (m: string, x: number, z: number) => steadyRumble(m, v, new THREE.Vector3(x, 0, z));
+  for (const r of [at('hover', 0, 15), at('cruise', 0, 0), at('cruise', 0, 3), at('cruise', 30, 0), at('cruise', 0, -30), at('ground', 0, 15)]) expect(r).toEqual([0, 0]);
+  const [s, w] = at('cruise', 0, 18); expect(s).toBeGreaterThan(0.1); expect(Math.max(s, w)).toBeLessThan(0.4);
 });

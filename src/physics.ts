@@ -349,7 +349,7 @@ export class Suit {
         this.launchLatch = this.launched = true;
         this.launchAge = 0;
       }
-      if (this.launchLatch) { if (Math.abs(trig) < 0.1) this.launchLatch = false; trig = 0; } // arms still out from the launch
+      if (this.launchLatch) { if (trig < 0.1) this.launchLatch = false; else trig = 0; } // arms still out from the launch; pulled in at once they bring it down
       if (trig !== 0) this.altHold = null;
       if (this.altHold !== null) { // launch: fly the braking curve that stops right at the hold altitude
         const d = this.altHold - this.pos.y;

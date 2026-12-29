@@ -945,3 +945,12 @@ describe('pad buttons', () => {
     const s = new Suit(); s.pos.y = 0; s.mode = 'ground'; for (const a of ['stop', 'cut'] as const) { s.ask = a; run(s, ZERO_INPUT, 0.3); expect(s.mode).toBe('ground'); }
   });
 });
+
+it('after a spring up the arms pulled in straight away bring the suit down, without letting go first', () => {
+  const s = new Suit(); s.reset(); s.mode = 'hover'; s.onGround = false; s.pos.y = 40;
+  for (let i = 0; i < 300 && !s.launchLatch; i++) s.step({ ...ZERO_INPUT, lx: -1, rx: 1 });
+  expect(s.launchLatch).toBe(true);
+  for (let i = 0; i < 12; i++) s.step({ ...ZERO_INPUT, lx: 0.2 * i - 1, rx: 1 - 0.2 * i }); // through the middle in 0.2 s, never still
+  for (let i = 0; i < 240; i++) s.step({ ...ZERO_INPUT, lx: 0.6, rx: -0.6 });
+  expect(s.vel.y).toBeLessThan(-3);
+});

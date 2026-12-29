@@ -1,4 +1,5 @@
 // Gamepad, keyboard and touch. The last source with non-zero input wins (no summing).
+import { padStick } from './padcurve';
 import { type Input, ZERO_INPUT } from './physics';
 
 type Source = 'pad' | 'key' | 'touch';
@@ -30,15 +31,16 @@ function readPadRaw(): Input | null {
   const p = gamepad();
   if (!p) return null;
   const a = p.axes, b = p.buttons;
+  const sticks = (ry: number) => { const [lx, ly] = padStick(a[0] ?? 0, -(a[1] ?? 0)), [rx, y] = padStick(a[2] ?? 0, -ry); return { lx, ly, rx, ry: y }; };
   // Axes y are down-positive, so negate. Buttons 6/7 = L2/R2 (LT/RT).
   if (p.mapping === 'standard' || !isPS(p) || a.length < 6)
-    return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0, to: b[0]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // A / Cross = take-off
+    return { ...sticks(a[3] ?? 0), lt: b[6]?.value ?? 0, rt: b[7]?.value ?? 0, to: b[0]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // A / Cross = take-off
   const trig = (k: 0 | 1) => {
     const v = a[3 + k] ?? 0;
     if (v !== 0) trigSeen[k] = true;
     return Math.max(b[6 + k]?.value ?? 0, trigSeen[k] ? (v + 1) / 2 : 0);
   };
-  return { lx: dz(a[0] ?? 0), ly: -dz(a[1] ?? 0), rx: dz(a[2] ?? 0), ry: -dz(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)), to: b[1]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // raw PS HID: Cross = 1
+  return { ...sticks(a[5] ?? 0), lt: dz(trig(0)), rt: dz(trig(1)), to: b[1]?.pressed ? 1 : 0, rk: b[5]?.pressed ? 1 : 0, ms: b[4]?.pressed ? 1 : 0 }; // raw PS HID: Cross = 1
 }
 
 // Pad buttons in standard numbering: 0 cross / A, 1 circle / B, 2 square / X, 3 triangle / Y, 8 create, 9 options, 17 touchpad

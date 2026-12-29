@@ -34,6 +34,12 @@ export type FeelState = {
 const cl = (x: number, a: number, b: number) => Math.min(Math.max(x, a), b);
 const R = new THREE.Vector3(), U = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3();
 
+/** Steady pad rumble [strong, weak], only while the suit really gains speed in cruise; hovering, gliding along, turning and slowing are still. */
+export function steadyRumble(mode: string, vel: THREE.Vector3, acc: THREE.Vector3): [number, number] {
+  const v = vel.length(), a = mode === 'cruise' && v > 1 ? acc.dot(vel) / v : 0, k = cl((a - 4) / 14, 0, 1); // m/s^2: from 4, full at 18
+  return [0.22 * k, 0.3 * k];
+}
+
 export class ThrustFeel {
   /** Filtered acceleration (world, m/s^2) and its slow part. */
   readonly acc = new THREE.Vector3();
