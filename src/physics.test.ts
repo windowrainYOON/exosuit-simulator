@@ -636,13 +636,15 @@ describe('ground (walking)', () => {
     expect(s.stun).toBe(0);
     expect(run(landed(), { lx: -1, rx: 1 }, 2).mode).toBe('ground');
   });
-  it('take-off button held past takeoffHold, then let go: springs off and settles about launchAlt up', () => {
+  it('a press that is still down after a launch does not launch again on touching down', () => {
+    const s = landed(); run(s, { to: 1 }, cfg.takeoffHold + 0.05); s.mode = 'ground'; s.onGround = true; s.pos.y = cfg.comHeight; s.vel.set(0, 0, 0);
+    run(s, { to: 1 }, 1); expect(s.mode).toBe('ground'); run(s, {}, 0.1); run(s, { to: 1 }, cfg.takeoffHold + 0.05); expect(s.mode).toBe('hover');
+  });
+  it('take-off button held for takeoffHold: springs off by itself and settles about launchAlt up', () => {
     const s = landed(), y0 = s.pos.y;
     run(s, { to: 1 }, cfg.takeoffHold + 0.05);
-    expect(s.mode).toBe('ground'); // the launch comes on letting go
-    expect(s.launchT).toBeGreaterThan(cfg.takeoffHold);
-    run(s, {}, DT);
-    expect(s.mode).toBe('hover');
+    expect(s.mode).toBe('hover'); // by itself, the button still down
+    expect(s.launchT).toBe(0);
     run(s, {}, 3); // let go at once: settles at launchAlt
     expect(s.pos.y - y0).toBeGreaterThan(cfg.launchAlt - 1.5);
     expect(s.pos.y - y0).toBeLessThan(cfg.launchAlt + 1.5);
@@ -775,9 +777,13 @@ describe('launch into the vertical climb', () => {
   const launch = () => {
     const s = new Suit(); s.mode = 'ground'; s.onGround = true; s.pos.y = cfg.comHeight;
     run(s, { to: 1 }, cfg.takeoffHold + 0.05);
-    run(s, {}, DT); // let go: launch
+    run(s, {}, DT);
     return s;
   };
+  it('the arms may go out up to launchCatch s after the button is let go, however long it was held on', () => {
+    const s = new Suit(); s.mode = 'ground'; s.onGround = true; s.pos.y = cfg.comHeight; run(s, { to: 1 }, cfg.takeoffHold + 0.4); run(s, {}, 0.3);
+    run(s, { lx: -1, rx: 1 }, cfg.launchClimbHold + 0.1); expect(s.vClimb).toBe(true);
+  });
   it('arms kept spread 1 s after the launch: straight into the vertical climb, still fast', () => {
     const s = launch();
     run(s, { lx: -1, rx: 1 }, cfg.launchClimbHold + 0.1);

@@ -133,3 +133,8 @@ body.nohud #ob, body.nohud #obm, body.nohud #obc { display: none; }
 #padh { position: fixed; left: 50%; top: 60%; transform: translateX(-50%); z-index: 5; padding: 6px 14px 9px; background: rgba(4, 16, 12, 0.8); border-radius: 8px; font: 700 14px system-ui, sans-serif; }
 #padh i { display: block; height: 4px; margin-top: 5px; background: #ffd24a; border-radius: 2px; transform-origin: left; }
 .pad #obc { display: none; }
+
+/* Reloading: the edge fills up until the next rocket / chest beam. */
+.trig.cool::after { content: ''; position: absolute; inset: -3px; padding: 3px; border-radius: inherit; pointer-events: none; background: conic-gradient(#ffb36b calc(var(--cd) * 360deg), rgba(255, 255, 255, 0.18) 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.trig.rk.cool { opacity: 0.55; }

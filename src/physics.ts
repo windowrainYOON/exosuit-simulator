@@ -77,6 +77,7 @@ export class Suit {
   jumped = false; jumpLanded = false; // true for the step a jump starts / lands
   launchKind: 'stand' | 'move' | 'run' = 'stand'; // ground launch: from standing, walking, or a run (a run takes off into cruise)
   launched = false; // true for the step the suit springs off the ground
+  private toSpent = false; // the press that launched is still down: it does not charge the next take-off
   launchLatch = false; // after a launch: arm throttle ignored until the sticks come back
   launchHoldT = 0; // s the arms stayed spread after a launch (vertical climb entry)
   altHold: number | null = null; // hover: altitude the launch settles at (cleared by any climb/descend input)
@@ -215,7 +216,8 @@ export class Suit {
     // Arms snapped in to the stop, as quick as the emergency stop, cut the thrust (a slower pull, however far, brakes or descends); not with the sticks far apart in y (that is a roll starting or ending).
     if (inward <= 0) this.inT = this.t;
     const cut = ask === 'cut' || (inward >= cfg.cutStick && this.t - this.inT <= cfg.brakeWindow && Math.abs(diffY) < 0.5 && !this.rollArmed);
-    this.launchAge += dt;
+    if (inp.to < 0.5) this.toSpent = false;
+    if (!this.toSpent) this.launchAge += dt; // counted from letting go of the button: until then the thumb is busy
     if (this.mode !== 'cruise') this.wheelBank = 0;
     const u = this.up();
     const hq = new Quaternion().setFromAxisAngle(Y, wasHover ? this.look : this.heading); // hover: the frame of the view
@@ -613,14 +615,15 @@ export class Suit {
   private groundStep(inp: Input, dt: number) {
     if (Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) < 0.15) this.groundLatch = false;
     const { lx: xL, ly: yL, rx: xR } = this.groundLatch ? ZERO_INPUT : inp; // sticks still held from the descent
-    // Take-off button: held = the charge (crouch, HUD ring over takeoffHold); let go after takeoffHold = launch,
-    // sooner = a jump. Walking and running go on while it is held.
+    // Take-off button: held = the charge (crouch, HUD ring over takeoffHold); full = launch at once, no letting go needed;
+    // let go sooner = a jump. Walking and running go on while it is held.
     let launch = false;
-    if (inp.to > 0.5 && !this.jumping) this.launchT += dt;
-    else if (this.launchT > 0) {
-      if (this.launchT >= cfg.takeoffHold) launch = true;
-      else { this.jumping = this.jumped = true; this.vel.y = cfg.jumpSpeed; }
-      this.launchT = 0;
+    if (inp.to > 0.5) {
+      if (!this.jumping && !this.toSpent) this.launchT += dt;
+      if (this.launchT >= cfg.takeoffHold) { launch = this.toSpent = true; this.launchT = 0; }
+    } else {
+      if (this.launchT > 0) { this.jumping = this.jumped = true; this.vel.y = cfg.jumpSpeed; this.launchT = 0; }
+      this.toSpent = false;
     }
     const hs = Math.hypot(this.vel.x, this.vel.z);
     if (launch) this.launchKind = this.running ? 'run' : hs > 0.5 ? 'move' : 'stand';
@@ -637,7 +640,7 @@ export class Suit {
       this.vsCmd = 0;
       this.vel.y = cfg.launchSpeed;
       this.altHold = this.pos.y + cfg.launchAlt;
-      this.launchLatch = this.launched = true;
+      this.launchLatch = this.launched = true; this.launchAge = 0;
     } else {
       const mx = xL, my = yL, mag = Math.min(Math.hypot(mx, my), 1);
       this.look -= cfg.lookRate * xR * dt; // right stick right = view turns right

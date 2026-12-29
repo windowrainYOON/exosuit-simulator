@@ -313,7 +313,7 @@ function handClip(from: HandState, to: HandState, sfx: string) {
   if (from === 'beam') return 'Hand_Close_Beam' + sfx; // back to a fist (then on to the thrust hand if flying)
   return (to === 'thrust' ? (cr ? 'Cruise_Hand_Open_Thrust' : 'Hand_Open_Thrust') : cr ? 'Cruise_Hand_Close' : 'Hand_Close_Thrust') + sfx;
 }
-const takeoffBtn = document.querySelector<HTMLElement>('.takeoff')!, missileBtn = document.querySelector<HTMLElement>('.msl')!;
+const takeoffBtn = document.querySelector<HTMLElement>('.takeoff')!, missileBtn = document.querySelector<HTMLElement>('.msl')!, rocketBtn = document.querySelector<HTMLElement>('.trig.rk')!, beamBtns = ['lt', 'rt'].map((n) => document.querySelector<HTMLElement>('.trig.' + n)!);
 const ankleS = [0, 0], curlS = [0.4, 0.4]; // ankle angle and finger curl (0 open .. 1 fist) per side
 const FWD = new THREE.Vector3(0, 0, 1), ARM_SPREAD = 0.14; // rad (~8°): flight arms ride wider
 /** Two-bone leg IK in the hip's frame: d = sole target from the hip. Returns [hip pitch, hip roll, knee bend]
@@ -555,6 +555,9 @@ const BEAM_RANGE = 300; // m: the hand beam's reach; a lock farther out does not
 // ahead), destroys every hostile within CHEST_R m of it out to CHEST_LEN m, and kicks the suit back CHEST_RECOIL m/s.
 const CHEST_AIM = 0.3, CHEST_T = CHEST_AIM + 0.8, CHEST_R = 6, CHEST_LEN = 600, CHEST_RECOIL = 6, CHEST = new THREE.Vector3(0, -0.2, 0.16);
 const held: Record<number, boolean> = { 1: false, [-1]: false };
+const reload = { rocket: 0, chest: 0 }; // s left until the next one
+let chestOff = false; // both fire buttons went down while the reactor was reloading: two hand beams until one is let go
+const chestReady = () => !chestOff && (suit.mode === 'hover' || suit.mode === 'ground');
 let chestT = 0, chestFired = false, chestPose = 0, chestAt: THREE.Vector3 | null = null, chestI: number | null = null, chestTilt = 0; // chestAt / chestI: the locked target, followed until the shot
 // Beams (effect pack): one per hand (0 = left) and one for the chest reactor; each charges, fires, fades.
 const palmBeams = [fx.beam({ radius: 0.035 }), fx.beam({ radius: 0.035 })], chestBeam = fx.beam({ radius: 0.075 });
@@ -563,6 +566,7 @@ const palmPos = (k: number) => rig.hands[k].localToWorld(new THREE.Vector3(0, -0
 const chestPos = () => CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
 /** Wide beam at the lock, or at `to` (aim mode). */
 function fireChest(to?: THREE.Vector3) {
+  chestFired = true; reload.chest = cfg.chestReload;
   const from = CHEST.clone().applyQuaternion(suit.q).add(suit.pos);
   const at = to ?? chestAt ?? aimPoint(CHEST_LEN).p, dir = at.clone().sub(from).normalize(), wall = wallTo(from, from.clone().addScaledVector(dir, CHEST_LEN)), len = wall ? wall.distanceTo(from) : CHEST_LEN; // through every drone, up to the first wall
   enemies.forEach((e, i) => {
@@ -591,7 +595,7 @@ const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0);
 const KILL = { slow: 0.3, hold: 0.3, out: 0.25, look: 0.95, turn: 0.13, reach: 0.9, gap: 1.5 }; // time factor, s, s, s, rad at most, rad off the view, s
 let killT = 99, killAt: THREE.Vector3 | null = null;
 const killSlow = () => 1 - (1 - KILL.slow) * (1 - THREE.MathUtils.smoothstep(killT, KILL.hold, KILL.hold + KILL.out));
-const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3; rk?: boolean }[] = []; // rk: the forearm rocket at a lock
+const AIM_T = 0.45, AIM_HOLD = 0.2, CHARGE_T = 0.3, aims: { side: 1 | -1; i: number; t: number; at: THREE.Vector3; rk?: boolean; rel?: boolean }[] = []; // rk: the forearm rocket at a lock; rel: the button was let go (nothing fires before)
 const shoulder = (side: number) => new THREE.Vector3(RIG.shoulder[0] * side, 0, 0).applyQuaternion(suit.q).add(suit.pos);
 function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
@@ -609,7 +613,7 @@ function lockIn(range: number, not?: (i: number) => boolean): number | undefined
   return [...locked].filter((j) => alive(j) && enemies[j].distanceTo(suit.pos) < range && !not?.(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
 }
 const chased = (i: number) => missiles.some((m) => m.t === i);
-/** BEAM button: a repulsor charge at a lock in reach (letting go early drops it), else aim mode. side: +1 = left (LT), -1 = right (RT). */
+/** BEAM button: aims at a lock in reach and charges; the shot leaves on letting go. No lock: aim mode. side: +1 = left (LT), -1 = right (RT). */
 function fire(side: 1 | -1) {
   const taken = (j: number) => aims.some((a) => a.i === j), i = lockIn(BEAM_RANGE, (j) => taken(j) || chased(j)) ?? lockIn(BEAM_RANGE, taken);
   if (i === undefined) { if (!snipe && !aims.some((a) => a.t < AIM_T)) snipe = { kind: 'palm', side, t: 0, adj: false, rel: false }; return; }
@@ -620,6 +624,7 @@ function fire(side: 1 | -1) {
 /** Rocket button: at the lock closest to the aim, else aim mode. Right forearm, as the button is on the right. */
 function pressRocket() {
   if (snipe || aims.some((a) => a.rk)) return;
+  if (reload.rocket > 0) { buzz(0, 0.2, 40); return; }
   const i = lockIn(LOCK_RANGE * 1.2);
   if (i !== undefined && drill !== 'rocket') { aims.length = 0; aims.push({ side: -1, i, t: 0, at: enemies[i].clone(), rk: true }); }
   else snipe = { kind: 'rocket', side: -1, t: 0, adj: false, rel: false };
@@ -628,7 +633,7 @@ function pressRocket() {
 /** What the missile button would hit: a lock at any distance that no missile is chasing yet. */
 const missileLock = () => (snipe || (drill && drill !== 'missile' && drill !== 'hunt') ? undefined : lockIn(Infinity, chased)); // not while another attack is taught
 let mslSide: 1 | -1 = -1;
-/** Missile button: one missile per press, the shoulders in turn. A hand already charging for that target stands down. */
+/** Missile button let go: one missile per press, the shoulders in turn. A hand already charging for that target stands down. */
 function pressMissile() {
   const i = missileLock(); if (i === undefined) return;
   for (let j = aims.length - 1; j >= 0; j--) if (aims[j].i === i && aims[j].t < AIM_T) aims.splice(j, 1);
@@ -658,7 +663,7 @@ function shootBeam(side: 1 | -1, to: THREE.Vector3, i?: number, hit = true) {
 // straight ahead without the close view. The rocket flies ROCKET_SPEED and bursts where it hits; missiles need a lock.
 type AimKind = 'palm' | 'chest' | 'rocket';
 const AIM_MODE = { palm: { range: 330, fov: 42, zoom: 2, rate: 0.4 }, chest: { range: 600, fov: 50, zoom: 2, rate: 0.5 }, rocket: { range: 5000, fov: 35, zoom: 4, rate: 0.25 } }; // m, deg, deg closer over 1.5 s, rad/s at full throw
-const SNIPE_LONG = 15, SCOPE_T = 0.18, BLAST_R = 9; // s: a rocket aimed by dragging goes off by itself; s: a press this long opens the view; m
+const SCOPE_T = 0.18, BLAST_R = 9; // s: a press this long opens the view; m
 const ROCKET_SPEED = 5000; // m/s
 let snipe: { kind: AimKind; side: 1 | -1 | 0; t: number; adj: boolean; rel: boolean } | null = null, snipeAt = new THREE.Vector3(), snipeC = 0, snipeFov = 35, // rel: let go before it was ready
    snipeS = 0, snipeYaw = 0, snipePitch = 0, snipeHold = 0, snipeSide = 1, snipeT = 0;
@@ -692,6 +697,7 @@ const rockets: { p: THREE.Vector3; t: number; age: number; s: number; to: THREE.
 /** World position of that forearm's weapon bay (side +1 = left arm). */
 const bayPos = (side: 1 | -1) => arms[side === 1 ? 0 : 1].elbow.localToWorld(new THREE.Vector3(side * 0.06, -0.15, 0));
 function fireRocket(side: 1 | -1, i: number | undefined, to: THREE.Vector3, hit = true) {
+  reload.rocket = cfg.rocketReload;
   const p = bayPos(side);
   rockets.push({ p, t: i ?? -1, age: 0, s: newSmoke(), to: to.clone(), hit }); fx.smoke.set(smokeSlot, p, 1);
   arms[side === 1 ? 0 : 1].fired = true; // the rocket left the bay
@@ -702,10 +708,11 @@ function fireRocket(side: 1 | -1, i: number | undefined, to: THREE.Vector3, hit 
   buzz(0.95, 0.6, 260); shotCam.shoot('rocket', side); snipeHold = Math.min(1.1, 0.45 + to.distanceTo(p) / ROCKET_SPEED); // stays in the scope until the hit is seen
   navigator.vibrate?.([40, 30, 60]);
 }
-/** Missile off that shoulder (body +X is the left), kicked outward, then it turns in. */
+/** Missile from behind that shoulder (body +X is the left), tossed up clear of the suit; its motor lights after EJECT s and it turns in. */
+const EJECT = 0.3;
 function launchMissile(i: number, side: 1 | -1) {
-  const p = new THREE.Vector3(0.35 * side, 0.1, 0.2).applyQuaternion(suit.q).add(suit.pos);
-  const out = new THREE.Vector3(side, 0.5, 0).applyQuaternion(suit.q).multiplyScalar(6);
+  const p = new THREE.Vector3(0.15 * side, 0.12, -0.17).applyQuaternion(suit.q).add(suit.pos);
+  const out = new THREE.Vector3(0.35 * side, 1, -0.35).applyQuaternion(suit.q).multiplyScalar(7);
   missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 0.02);
   buzz(0.35, 0.7, 180); shotCam.shoot('missile', side);
 }
@@ -719,15 +726,15 @@ function updateMissiles(dt: number) {
       missiles.splice(j, 1); continue;
     }
     if (m.age > 16 || !alive(m.t)) { fx.smoke.set(m.s, m.p, 0); missiles.splice(j, 1); continue; }
-    const speed = Math.min(40 + m.age * 200, 180 + 270 * THREE.MathUtils.clamp((d - 500) / 1500, 0, 1)); // boosts to 180 m/s; up to 450 while the target is far (3 km in about 11 s)
+    const speed = Math.min(40 + Math.max(0, m.age - EJECT) * 200, 180 + 270 * THREE.MathUtils.clamp((d - 500) / 1500, 0, 1)); // boosts to 180 m/s; up to 450 while the target is far (3 km in about 11 s)
     let top = 0; // a building in the way: up and over it
     if (m.age > 0.2) for (const b of buildingsAlong(m.p, e)) if (b.h > top && throughBox(m.p, to, b)) top = b.h;
     if (top) { const low = top + 12 - m.p.y; to.setY(0); to.setLength(1).setY(low > 0 ? Math.min(3, 0.4 + low / 12) : 0).setLength(d); }
-    m.v.lerp(to.multiplyScalar(speed / Math.max(d, 1e-3)), Math.min(1, dt * (m.age < 0.25 ? 1 : 6))); // steers in after launch
+    m.v.lerp(to.multiplyScalar(speed / Math.max(d, 1e-3)), m.age < EJECT ? 0 : Math.min(1, dt * 6)); // steers in after launch
     const next = m.p.clone().addScaledVector(m.v, dt), w = m.age > 0.3 ? wallTo(m.p, next) : null;
     if (w) { explode(w, 5); fx.smoke.set(m.s, w, 0); missiles.splice(j, 1); continue; } // flew into a wall
     m.p.copy(next);
-    fx.smoke.set(m.s, m.p, THREE.MathUtils.clamp((m.age - 0.12) / 0.25, 0.02, 1));
+    fx.smoke.set(m.s, m.p, THREE.MathUtils.clamp((m.age - EJECT) / 0.12, 0.02, 1));
   }
   for (let j = rockets.length - 1; j >= 0; j--) { // straight to the lock at ROCKET_SPEED, on a line of smoke
     const r = rockets[j];
@@ -748,13 +755,16 @@ function updateMissiles(dt: number) {
   for (let j = aims.length - 1; j >= 0; j--) {
     const a = aims[j], was = a.t;
     if (alive(a.i)) a.at.copy(enemies[a.i]); // the arm tracks the target live (after the hit it holds the last spot)
-    // The charge needs its button held; both buttons held means a chest charge instead.
-    const chestOk = suit.mode === 'hover' || suit.mode === 'ground';
-    if (a.rk) { a.t += dt; if (was < AIM_T && a.t >= AIM_T) fireRocket(a.side, alive(a.i) ? a.i : undefined, a.at.clone()); if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1); continue; }
-    if (a.t < AIM_T && (!held[a.side] || (chestOk && held[1] && held[-1]))) {
+    // Held: the arm points and the charge waits, full. Let go: it fires (a tap as soon as it is charged). Both buttons: the chest instead.
+    if (a.rk ? !rkWas : !held[a.side]) a.rel = true;
+    if (a.t < AIM_T && !alive(a.i)) { aims.splice(j, 1); continue; } // its target is gone before the shot
+    const go = a.rel ? dt : Math.max(0, Math.min(dt, AIM_T - 1e-4 - a.t));
+    if (!a.rel && a.t + dt >= AIM_T && was + 1e-3 < AIM_T - 1e-4) buzz(0, 0.3, 40); // ready
+    if (a.rk) { a.t += go; if (was < AIM_T && a.t >= AIM_T) fireRocket(a.side, alive(a.i) ? a.i : undefined, a.at.clone()); if (a.t > AIM_T + AIM_HOLD) aims.splice(j, 1); continue; }
+    if (a.t < AIM_T && chestReady() && held[1] && held[-1]) {
       aims.splice(j, 1); continue;
     }
-    a.t += dt;
+    a.t += go;
     if (was < AIM_T && a.t >= AIM_T && alive(a.i)) { // fire from the pointing hand: short cyan beam, instant hit
       const w = wallTo(shoulder(a.side), enemies[a.i]); // behind a wall by now: the beam burns the wall
       if (w || enemies[a.i].distanceTo(suit.pos) > BEAM_RANGE * 1.15) shootBeam(a.side, w ?? enemies[a.i].clone(), undefined, !!w); else shootBeam(a.side, enemies[a.i].clone(), a.i);
@@ -768,17 +778,19 @@ function updateMissiles(dt: number) {
     else if (a && alive(a.i)) { palmTo[k].copy(a.at); b.charge(THREE.MathUtils.clamp(1 - (AIM_T - a.t) / CHARGE_T, 0, 1)); } else b.charge(0);
     if (b.state !== 'idle') b.aim(palmPos(k), palmTo[k], palmHit[k]);
   });
-  // Chest reactor: both buttons held CHEST_T s charges it (glow grows), then a wide beam fires once.
-  if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground')) {
+  // Chest reactor: both buttons held CHEST_T s charges it (glow grows); letting go fires one wide beam.
+  reload.rocket = Math.max(0, reload.rocket - dt); reload.chest = Math.max(0, reload.chest - dt);
+  if (held[1] && held[-1] && chestReady()) {
     if (chestT === 0) chestI = snipe ? null : lockIn(CHEST_LEN) ?? null, chestAt = null; // the lock closest to the aim
     if (chestI !== null && !chestFired) { // the body turns to it and follows it until the shot
       if (alive(chestI)) (chestAt ??= new THREE.Vector3()).copy(enemies[chestI]);
       if (chestAt) dragYaw = THREE.MathUtils.euclideanModulo(Math.atan2(chestAt.x - suit.pos.x, chestAt.z - suit.pos.z) - (suit.mode === 'ground' || suit.mode === 'hover' ? suit.look : suit.heading) + Math.PI, 2 * Math.PI) - Math.PI;
     }
-    chestT += snipe ? realDt : dt;
-  } else chestT = 0, chestFired = false; // hover / ground only
-  if (chestT >= CHEST_T && !chestFired && !snipe) { // in aim mode the charge waits for the hand to let go
-    chestFired = true; fireChest(); }
+    const was = chestT; chestT += snipe ? realDt : dt; if (was < CHEST_T && chestT >= CHEST_T) buzz(0, 0.4, 60);
+  } else { // let go: fires if it is charged (in aim mode fireAimed has done it), else nothing
+    if (chestT >= CHEST_T && !chestFired && !snipe && chestReady()) fireChest();
+    chestT = 0; chestFired = false;
+  }
   // Chest charge over the last CHEST_T - CHEST_AIM s (toward the lock, else straight ahead); the beam follows the chest.
   chestBeam.charge(chestT > CHEST_AIM && !chestFired ? Math.min(1, (chestT - CHEST_AIM) / (CHEST_T - CHEST_AIM)) : 0);
   if (chestBeam.state === 'charge') chestTo.copy(chestAt ?? snipeAt);
@@ -790,7 +802,7 @@ function updateMissiles(dt: number) {
   enemyDots.visible = !drones.renderer;
   if (enemyDots.visible) enemyGeo.setFromPoints(enemies);
 }
-let ltWas = false, rtWas = false, msWas = false, rkWas = false; const waiting: Record<number, boolean> = { 1: false, [-1]: false };
+let ltWas = false, rtWas = false, msWas = false, rkWas = false, rkWait = false; const waiting: Record<number, boolean> = { 1: false, [-1]: false };
 let paused = false, slow = false, fpv = false, acc = 0, landShake = 0, brakeFlash = 0;
 let atkS = 0, atkHold = 0, atkSide = 1; // repulsor attack camera blend; cruise hold after the shot; firing hand
 const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir = new THREE.Vector3(0, 0, 1);
@@ -1144,6 +1156,11 @@ function drawTargets() {
     const b = box(snipeLock, 'rgba(255,60,60,0.95)', true);
     c.fillText(snipe?.kind === 'palm' ? 'BEAM' : snipe?.kind === 'chest' ? 'CHEST' : 'RKT', scr[snipeLock].x, scr[snipeLock].y - b - 11);
   }
+  { // charging at a lock: the same ring, red once letting go fires at once
+    const a = aims.find((x) => x.t < AIM_T), f = snipe ? 0 : chestT > 0 && !chestFired ? chestT / CHEST_T : a ? (a.t + 2e-4) / AIM_T : 0, r = H * 0.045;
+    if (f > 0) { c.lineWidth = 3; c.strokeStyle = f >= 1 ? 'rgba(255,90,90,1)' : 'rgba(120,255,160,1)'; c.beginPath(); c.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + Math.min(1, f) * 2 * Math.PI); c.stroke(); }
+    if (source === 'key') { c.lineWidth = 1.5; c.fillStyle = 'rgba(255,190,120,1)'; const t = [reload.rocket > 0 ? `ROCKET ${reload.rocket.toFixed(1)}` : '', reload.chest > 0 ? `CHEST ${reload.chest.toFixed(1)}` : ''].filter(Boolean).join('   '); if (t) c.fillText(t, ax, ay + r + 30); }
+  }
   if (scoped() && snipe) { // the aim: a ring that closes with the charge, solid when letting go will fire; the distance under it
     const f = Math.min(1, snipe.kind === 'chest' ? chestT / CHEST_T : snipe.t / AIM_T), r = H * 0.045, on = f >= 1 ? 'rgba(255,90,90,1)' : 'rgba(120,255,160,1)', d = snipeAt.distanceTo(suit.pos);
     c.lineWidth = 2; c.strokeStyle = 'rgba(120,255,160,0.35)'; c.beginPath(); c.arc(ax, ay, r, 0, 7); c.stroke();
@@ -1206,7 +1223,7 @@ const training = new Training({
     stage(suit, m.start, top?.x ?? 0, top?.z ?? 0, hd, top?.h ?? 0);
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); suit.water = waterAt(suit.pos.x, suit.pos.z);
     camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
-    aims.length = 0; chestT = 0; chestFired = false; recenterTouch();
+    aims.length = 0; chestT = 0; chestFired = false; reload.rocket = reload.chest = 0; recenterTouch();
   },
   drill: setDrill, pad: () => padKind() ?? 'ps',
   pause: (v) => (paused = v),
@@ -1257,7 +1274,7 @@ function frame(now: number) {
   realDt = real;
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
-  // Hand repulsors charge only while their button stays held (see the aims loop).
+  // No weapon fires while its button is down: held = aim and charge, let go = the shot (see the aims loop).
   padUI.set(padKind());
   for (const btn of padPressed()) { if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
   holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; resetAll(); buzz(0.4, 0.4, 120); }
@@ -1265,13 +1282,15 @@ function frame(now: number) {
   for (const [sd, v, was] of [[1, inp.lt, ltWas], [-1, inp.rt, rtWas]] as const) { // a press while another weapon is being aimed counts once that one is done
     if (!v) waiting[sd] = false; else if (!paused && (!was || waiting[sd])) { waiting[sd] = !!snipe && snipe.kind === 'rocket'; if (!waiting[sd]) fire(sd); }
   }
-  if (inp.rk > 0 && !rkWas && !paused) pressRocket();
+  if (inp.rk <= 0 || paused) rkWait = false; else if (!rkWas || (rkWait && reload.rocket <= 0)) { rkWait = reload.rocket > 0; pressRocket(); } // pressed while reloading: aims as soon as it is ready
   rkWas = inp.rk > 0;
-  if (inp.ms > 0 && !msWas && !paused) pressMissile();
-  msWas = inp.ms > 0;
+  if (inp.ms <= 0 && msWas && !paused) pressMissile(); // on letting go, like every weapon
+  msWas = inp.ms > 0 && !paused;
+  { const both = inp.lt > 0 && inp.rt > 0; chestOff = both && (chestOff || (reload.chest > 0 && chestT === 0 && !(ltWas && rtWas))); }
   ltWas = held[1] = inp.lt > 0; rtWas = held[-1] = inp.rt > 0;
+  if (paused) { aims.length = 0; snipe = null; chestT = 0; chestFired = held[1] && held[-1]; } // a pause drops what was being aimed: letting go in the menu fires nothing
   if (!paused) {
-    if (held[1] && held[-1] && (suit.mode === 'hover' || suit.mode === 'ground') && snipe?.kind !== 'rocket' && !chestFired) { // both: the chest beam
+    if (held[1] && held[-1] && chestReady() && snipe?.kind !== 'rocket' && !chestFired) { // both: the chest beam
       if (lockIn(CHEST_LEN) !== undefined && snipe?.kind !== 'chest') { if (snipe) snipe = null; }
       else if (snipe?.kind !== 'chest' && chestT === 0) snipe = { kind: 'chest', side: 0, t: 0, adj: false, rel: false };
     }
@@ -1280,7 +1299,7 @@ function frame(now: number) {
       snipe.t += real; if (!down) snipe.rel = true;
       snipeAt.copy(snipeLock !== null && alive(snipeLock) ? enemies[snipeLock] : aimPoint(K.range).p);
       if (snipe.kind === 'chest' && snipe.rel && chestT < CHEST_T) snipe = null; // let go before it was charged
-      else if (snipe.rel ? snipe.kind === 'chest' || snipe.t >= AIM_T : snipe.kind === 'rocket' && snipe.adj && snipe.t >= SNIPE_LONG) fireAimed();
+      else if (snipe.rel && (snipe.kind === 'chest' || snipe.t >= AIM_T)) fireAimed();
       else if (!snipe.rel) {
         const { lt, rt, rk } = fireStick, fs = source === 'pad' ? padAim(inp, snipe.side) : snipe.kind === 'rocket' ? rk : snipe.kind === 'palm' ? (snipe.side === 1 ? lt : rt) : Math.hypot(lt.x, lt.y) > Math.hypot(rt.x, rt.y) ? lt : rt; // pad: D-pad
         if (Math.hypot(fs.x, fs.y) > 0.1) {
@@ -1363,6 +1382,8 @@ function frame(now: number) {
   takeoffBtn.hidden = !(suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only, in the place of the right stick
   document.body.classList.toggle('grounded', !takeoffBtn.hidden);
   missileBtn.classList.toggle('ready', missileLock() !== undefined);
+  for (const [b, left, all] of [[rocketBtn, reload.rocket, cfg.rocketReload], [beamBtns[0], reload.chest, cfg.chestReload], [beamBtns[1], reload.chest, cfg.chestReload]] as const) {
+    b.classList.toggle('cool', left > 0); if (left > 0) b.style.setProperty('--cd', (1 - left / all).toFixed(3)); }
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);

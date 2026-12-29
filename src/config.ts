@@ -112,7 +112,8 @@ export const cfg = {
   lookRate: 2.5, // rad/s ground turn with the right stick
   launchStick: 0.7, // hover (in the air): both sticks pushed out past this charge a launch kick
   launchTime: 1, // s of that charge
-  takeoffHold: 0.5, // ground: take-off button held this long then let go = launch; a quicker tap = jump
+  rocketReload: 2.5, chestReload: 4, // s after a shot until the next rocket / chest beam
+  takeoffHold: 0.5, // ground: take-off button held this long = launch, by itself; a quicker tap = jump
   jumpSpeed: 4, // m/s up on a jump (~0.8 m high)
   runTakeoffSpeed: 25, // m/s along the run when a running take-off goes into cruise
   runTakeoffClimbDeg: 15, // its climb angle
