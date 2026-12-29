@@ -1,0 +1,23 @@
+--- c2.py
++++ c2g.py
+@@ -4 +4 @@
+-D=os.path.expanduser("~/Developer/suit-blender/"); bpy.ops.wm.open_mainfile(filepath=D+"suit_cinematic.blend")
++D=os.path.expanduser("~/Developer/suit-blender/"); bpy.ops.wm.open_mainfile(filepath=D+"work/game_src.blend")
+@@ -39,3 +39,3 @@
+-    bv=b.n("ShaderNodeBevel",samples=6); bv.inputs["Radius"].default_value=.0032; dp=b.n("ShaderNodeVectorMath",operation="DOT_PRODUCT"); b.put(dp.inputs[0],bv.outputs[0]); b.put(dp.inputs[1],geo.outputs["Normal"]); cv=b.m("MULTIPLY",b.m("SUBTRACT",1.,dp.outputs["Value"]),b.ss(ao.outputs["AO"],.55,.85))
+-    edge=b.ss(b.m("ADD",cv,b.m("MULTIPLY",b.m("SUBTRACT",mid,.5),.16)),.035,.075); pt=None
+-    edge=b.m("MULTIPLY",edge,b.ss(big,.34,.52)); chips=b.m("MULTIPLY",b.ss(b.noise(pos,95.,3.,.5,.4),.735,.755),b.ss(big,.52,.66))
++    bv=b.n("ShaderNodeBevel",samples=6); bv.inputs["Radius"].default_value=.0045; dp=b.n("ShaderNodeVectorMath",operation="DOT_PRODUCT"); b.put(dp.inputs[0],bv.outputs[0]); b.put(dp.inputs[1],geo.outputs["Normal"]); cv=b.m("MULTIPLY",b.m("SUBTRACT",1.,dp.outputs["Value"]),b.ss(ao.outputs["AO"],.55,.85))
++    edge=b.ss(b.m("ADD",cv,b.m("MULTIPLY",b.m("SUBTRACT",mid,.5),.16)),.024,.058); pt=None
++    edge=b.m("MULTIPLY",edge,b.ss(big,.28,.46)); chips=b.m("MULTIPLY",b.ss(b.noise(pos,95.,3.,.5,.4),.70,.72),b.ss(big,.47,.61))
+@@ -46 +46 @@
+-        q=b.ss(b.noise(b.mapv(pos,sc,rot),26.+7*k,2.,.4),.735,.75); q=b.m("MULTIPLY",q,b.ss(b.noise(pos,9.+k,2.),.54,.66)); scr=q if scr is None else b.m("MAXIMUM",scr,q)
++        q=b.ss(b.noise(b.mapv(pos,sc,rot),26.+7*k,2.,.4),.695,.712); q=b.m("MULTIPLY",q,b.ss(b.noise(pos,9.+k,2.),.54,.66)); scr=q if scr is None else b.m("MAXIMUM",scr,q)
+@@ -52 +52 @@
+-    c=b.mix(b.m("MULTIPLY",scr,.35),c,(.62,.62,.62,1)); c=b.mix(wear,c,gi["Bare Metal"]); c=b.mix(gr,c,(.030,.026,.021,1)); c=b.mix(du,c,(.30,.265,.215,1)); b.put(go["Base"],c)
++    c=b.mix(b.m("MULTIPLY",scr,.6),c,(.62,.62,.62,1)); c=b.mix(wear,c,gi["Bare Metal"]); c=b.mix(gr,c,(.030,.026,.021,1)); c=b.mix(du,c,(.30,.265,.215,1)); b.put(go["Base"],c)
+@@ -107,2 +107,2 @@
+-os.chdir(D+"work"); exec(open("c3.py").read())
+-bpy.ops.wm.save_as_mainfile(filepath=D+"suit_cinematic.blend"); print("OK2",[m.name for m in bpy.data.materials])
++os.chdir(D+"work"); pass
++bpy.ops.wm.save_as_mainfile(filepath=D+"work/game_src.blend"); print("OK2",[m.name for m in bpy.data.materials])

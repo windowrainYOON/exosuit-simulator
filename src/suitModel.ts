@@ -1,5 +1,5 @@
-// Suit model: the user's own armor design (mobile model v3, modeling/README.md), one skinned mesh with a 77-bone
-// skeleton in public/models/suit.glb (modeling/suit_mobile.glb + the detail pass of modeling/detail). Not a copy of any film suit.
+// Suit model: the user's own armor design (mobile model v5, modeling/README.md), one skinned mesh with a 77-bone
+// skeleton and 40 piston pins in public/models/suit.glb (modeling/suit_mobile.glb + the detail pass of modeling/detail). Not a copy of any film suit.
 // The sim poses a rig of plain bones (buildRig: limbs straightened to hang along -Y, shoulders at y 0, soles at
 // -1.44 = cfg.comHeight); syncSuit() carries that pose onto the model's skeleton each frame and drives the model's
 // helper bones (shoulder plate, plate slides, half-angle creases, wrist twist, toe) by the same rules its clips use.
@@ -127,6 +127,20 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
     }
   });
   const helpers = new Set(['pauldron', 'arm_half', 'elbow_half', 'lip_up', 'slide_fore', 'hip_half', 'knee_half', 'toe'].flatMap((n) => [bone[n + '_l'], bone[n + '_r']]));
+  // Pistons across the joints: the housing hangs on one limb, the rod on the other, each turned to the other's pin, so they slide as
+  // the joint bends. Both pins lie under the plates.
+  const pistons = order.filter((o) => o.name.startsWith('pin_a_')).map((a) => {
+    const b = bone['pin_b_' + a.name.slice(6)], g = restW(b.name).sub(restW(a.name)), L = g.length(), d = g.normalize();
+    return { a, b, d, L, e: d.clone().negate(), pa: v3(0, 0, 0), pb: v3(0, 0, 0) };
+  });
+  for (const p of pistons) helpers.add(p.a).add(p.b);
+  const aimPin = (o: THREE.Object3D, rest: THREE.Vector3, dir: THREE.Vector3) => { o.parent!.getWorldQuaternion(tmpQ).invert(); o.quaternion.setFromUnitVectors(rest, dir.applyQuaternion(tmpQ)); };
+  const slidePistons = () => {
+    model.parent!.updateMatrixWorld(true);
+    for (const p of pistons) { p.a.getWorldPosition(p.pa); p.b.getWorldPosition(p.pb); }
+    for (const p of pistons) { aimPin(p.a, p.d, fw.copy(p.pb).sub(p.pa).normalize()); aimPin(p.b, p.e, fw.copy(p.pa).sub(p.pb).normalize());
+      const D = p.pa.distanceTo(p.pb) / p.L; p.b.scale.setScalar(Math.min(1, D / 0.87)); p.a.scale.setScalar(Math.min(1, D / 0.5)); } // fully in: neither part comes out past the other's pin
+  };
   // Back airbrake flaps: their own layer, on top of any pose.
   const flapB = FLAPS.flatMap((f, k) => [1, -1].map((side) => ({ k, side, b: bone[f.bone + (side > 0 ? '_l' : '_r')] }))).filter((f) => f.b);
   for (const f of flapB) helpers.add(f.b);
@@ -173,7 +187,10 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
       b('knee_half').quaternion.copy(half(b('shin').quaternion));
       b('toe').quaternion.identity();
     }
-    if (floorY === undefined) return;
+    if (floorY !== undefined) toes(floorY);
+    slidePistons();
+  };
+  const toes = (floorY: number) => {
     // Toe (suit/rig5.py toe_track): the front of the foot stays flat on the ground while the heel lifts.
     model.parent!.updateMatrixWorld(true);
     for (const x of ['l', 'r']) {

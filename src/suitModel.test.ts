@@ -41,4 +41,9 @@ describe('suit model', () => {
     expect(Math.abs(P('forearm_l').distanceTo(P('upper_arm_l')) - RIG.upperArm)).toBeLessThan(0.002);
     expect(Math.abs(P('hand_l').distanceTo(P('forearm_l')) - RIG.forearm)).toBeLessThan(0.002);
   });
+  it('every piston has both its pins, on different limbs', () => {
+    const M = load('public/models/suit.glb'), names: string[] = M.g.nodes.map((n: { name?: string }) => n.name ?? ''), par = (n: string) => M.g.nodes.find((q: { children?: number[] }) => q.children?.includes(names.indexOf(n)))?.name;
+    const a = names.filter((n) => n.startsWith('pin_a_')); expect(a.length).toBe(20);
+    for (const n of a) { const b = 'pin_b_' + n.slice(6); expect(names).toContain(b); expect(par(n)).not.toBe(par(b)); expect(par(b)).toBeTruthy(); }
+  });
 });
