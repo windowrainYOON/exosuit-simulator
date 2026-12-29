@@ -45,13 +45,14 @@ export function buildRig() {
   const knees = hips.map((h) => B([0, -RIG.thigh, 0], h));
   const ankles = knees.map((k) => B([0, -RIG.ankle, 0], k));
   const kneecaps = hips.map((h) => B([0, -RIG.thigh, 0], h)); // turns half the knee angle, as on the model
+  // give: how far each shoulder joint has moved with its arm (chest frame, m; the clavicle's work).
   // Finger bones are the model's own (loadSuit); curl 0..1 = setFromAxisAngle(axis, curl * fist). pos: the joint in
   // the straightened hand frame (sim).
   const fingers: { bone: THREE.Object3D; axis: THREE.Vector3; fist: number; side: number; name: string; pos: THREE.Vector3 }[] = [];
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
-  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, fade: (_a: number) => {} };
+  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, give: [new THREE.Vector3(), new THREE.Vector3()], sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, fade: (_a: number) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
 
@@ -156,15 +157,15 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
       else if (nm.startsWith('forearm_twist')) { // the twist bone takes the hand's twist about the forearm, the hand the rest
         const hd = drive.get(bone['hand_' + x])!;
         o.quaternion.copy(twistOf(pq.clone().invert().multiply(sq(hd.s)).multiply(hd.u), twAx[x]));
-      } else if (nm.startsWith('shoulder_')) o.quaternion.identity(); // the sim has no clavicle: the upper arm takes it all
+      } else if (nm.startsWith('shoulder_')) { o.quaternion.identity(); o.position.copy(rest.get(o)!).add(rig.give[x === 'l' ? 0 : 1]); } // the clavicle: the joint moves, the upper arm turns
       if (o === bone.hips) o.position.copy(rest.get(o)!).sub(v3(0, SHIFT, 0)).applyQuaternion(rig.root.quaternion).add(rig.root.position).add(v3(0, SHIFT, 0));
       gq.set(o, pq.clone().multiply(o.quaternion));
     }
     for (const [i, x] of (['l', 'r'] as const).entries()) {
       const side = i === 0 ? 1 : -1, b = (n: string) => bone[`${n}_${x}`];
       const T = b('upper_arm').quaternion, F = b('forearm').quaternion, h = armHelpers(side, T, F);
-      b('pauldron').quaternion.copy(h.pq); b('pauldron').position.copy(rest.get(b('pauldron'))!).add(h.pp);
-      b('arm_half').quaternion.copy(half(T));
+      b('pauldron').quaternion.copy(h.pq); b('pauldron').position.copy(rest.get(b('pauldron'))!).add(h.pp).add(rig.give[i]);
+      b('arm_half').quaternion.copy(half(T)); b('arm_half').position.copy(rest.get(b('arm_half'))!).addScaledVector(rig.give[i], 0.6);
       b('elbow_half').quaternion.copy(half(F));
       b('lip_up').position.copy(rest.get(b('lip_up'))!).add(h.lip);
       b('slide_fore').position.copy(rest.get(b('slide_fore'))!).add(h.sld);

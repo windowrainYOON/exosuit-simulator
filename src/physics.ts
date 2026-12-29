@@ -657,7 +657,7 @@ export class Suit {
       else if (speed) { turn(go, cfg.turnRate); this.follow = false; }
       else if (this.follow && turn(this.look, cfg.turnRate)) this.follow = false;
       const want = new Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)).multiplyScalar(speed * Math.max(0, Math.cos(wrapPi(go - this.heading))));
-      const k = Math.min(1, dt * 10);
+      const now = Math.hypot(this.vel.x, this.vel.z), k = Math.min(1, dt * (speed > now + 1.5 ? cfg.runUp : now > cfg.walkSpeed + 1 ? cfg.runDown : 10)); // the suit has weight: a run builds up and brakes over a few steps
       this.vel.set(this.vel.x + (want.x - this.vel.x) * k, this.jumping ? this.vel.y - cfg.g * dt : 0, this.vel.z + (want.z - this.vel.z) * k);
     }
     this.q.setFromAxisAngle(Y, this.heading);

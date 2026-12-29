@@ -48,3 +48,7 @@ Browser flight-feel test bed (Vite + TypeScript + three.js), deployed to GitHub 
 
 ## Commands
 - `npm run dev` (LAN, for phones), `npm test`, `npm run build`.
+
+## Body motion (`src/body.ts`)
+Laid over the clips, presentation only: `BodyMotion` = springs per part (head, chest, pelvis, legs in that order), inertia against the acceleration, thrust-directed arms, hand and foot trim, and `BEATS` (wind-up, burst, settle) fired from the events in `simulate`. `shoulderGive` moves the shoulder joint with the arm (`rig.give`). `FootLock` + `legIk` hold a planted sole; not at full run. `later(s, f)` = camera, rumble and vibration hit with the burst, not the wind-up.
+Ground clips: `public/models/ground.json`, baked by `scripts/mocap.py` from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu; free to use and modify, not to resell as data): walk, jog, run start, stops, skids, soft landing. It overrides clips of the same name in `anims.json`. A run builds up and brakes over a few steps (`cfg.runUp`, `cfg.runDown`).

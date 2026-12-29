@@ -598,7 +598,7 @@ describe('ground (walking)', () => {
   it('after a run toward the camera the body stays; it faces the view to take off or to attack, and never backs up then', () => {
     const s = run(landed(), { ly: -1 }, 1.5); run(s, {}, 1);
     expect(Math.abs(s.heading)).toBeGreaterThan(3);
-    const f = run(landed(), { ly: -1 }, 1.5); f.faceLook = true; run(f, { ly: -1 }, 1);
+    const f = run(landed(), { ly: -1 }, 1.5); f.faceLook = true; run(f, { ly: -1 }, 1.2); // (a run takes ~1 s to stop: cfg.runDown)
     expect(Math.abs(f.heading)).toBeLessThan(0.05); expect(Math.hypot(f.vel.x, f.vel.z)).toBeLessThan(0.1);
     run(s, { to: 1 }, cfg.takeoffHold + 0.05); run(s, {}, DT);
     expect(s.mode).toBe('hover'); expect(Math.abs(s.heading)).toBeLessThan(0.05);

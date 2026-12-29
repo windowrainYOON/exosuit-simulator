@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
-import { addClip, emptyPose, finish, loadAnims, type Anims } from './anims';
+import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
 import { FEEL, ThrustFeel } from './feel';
@@ -19,6 +19,7 @@ import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './ci
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import { PadUI } from './padui';
+import { BodyMotion, FootLock, shoulderGive } from './body';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
 
@@ -276,6 +277,11 @@ const legs = [0, 1].map((i) => {
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
 let footIk = 0, footPar = 0;
+const body = new BodyMotion(), feetOn = new FootLock(); // src/body.ts: the whole body's answer to the flight; feet that stay where they step
+const pivot0 = rig.pivots.map((p) => p.position.clone());
+let move: { name: string; t: number; rate: number } | null = null, moveW = 0, wasRun = false, runFor = 0; // a start, stop or turn on the ground (motion capture)
+const queue: { t: number; f: () => void }[] = []; // things due a moment later: the camera, the pad and the sound hit with the burst, not with its wind-up
+const later = (s: number, f: () => void) => queue.push({ t: s, f });
 // Motion clips (src/anims.ts): every state has its clip, picked by mode, sticks and events (see the clip pose block).
 let anims: Anims | null = null;
 animsP.then((a) => (anims = a));
@@ -804,7 +810,7 @@ function resetAll() {
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
   camYaw = 0;
-  thrustFeel.reset();
+  thrustFeel.reset(); body?.reset();
   fx.trails.clear(); fx.smoke.clear();
 }
 resetAll();
@@ -894,7 +900,7 @@ function feel(now: number, ratio: number, speed: number) {
   audio?.update(ratio, speed, paused);
   const act = gamepad()?.vibrationActuator;
   if (suit.braked) {
-    act?.playEffect('dual-rumble', { duration: 150, strongMagnitude: 0.8, weakMagnitude: 0.4 });
+    act?.playEffect('dual-rumble', { duration: 90, strongMagnitude: 0.3, weakMagnitude: 0.4 }); // the hit itself comes with the legs, 0.2 s later
     navigator.vibrate?.(80);
   } else if (suit.hardLanded) {
     act?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 });
@@ -912,7 +918,7 @@ function feel(now: number, ratio: number, speed: number) {
 
 // --- Loop ---
 let sunK = 1;
-const Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 const hud = document.getElementById('hud')!;
 const hudc = document.getElementById('hudc') as HTMLCanvasElement, hctx = hudc.getContext('2d')!;
@@ -1310,29 +1316,31 @@ function frame(now: number) {
       suit.step(inp);
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
-      if (push) thrustOnset(push);
+      if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
       training.tick();
       if (suit.jumped) startShot('Jump_Start', 1.6); // the clip's air time squeezed into the ~0.8 s jump
-      if (suit.jumpLanded) startShot('Jump_Land');
+      if (suit.jumpLanded) startShot('Jump_Land'), body.beat('land', 0.6);
       if (suit.launched) { // sprung off the ground (clip from the take-off: run = into cruise, on the move = into hover, standing = soft lift); in the air: launch kick
-        landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60);
+        landShake = Math.max(landShake, 0.35); navigator.vibrate?.(60); body.beat('launch'); buzz(0.9, 0.7, 240);
         if (wasMode !== 'ground') startShot('Launch');
         else if (suit.launchKind === 'run') startShot(((locoPh % 1) + 1) % 1 < 0.5 ? 'Run_Takeoff' : 'Run_Takeoff_M', 1, 0.8); // past the run-up steps; _M leads with the other foot
         else startShot(suit.launchKind === 'move' ? 'Run_Takeoff_Hover' : 'Takeoff_Soft', 1, suit.launchKind === 'move' ? 0.8 : 1); // past the crouch (the charge did it)
       }
-      if (suit.mode === 'cruise' && wasMode === 'hover') startShot('Hover_To_Cruise');
-      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed) startShot(suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop'); // low: flare upright, legs down to land
-      else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) startShot('Relight');
+      if (suit.mode === 'cruise' && wasMode === 'hover') { startShot('Hover_To_Cruise'); body.beat('cruise'); later(0.12, () => { shotCam.shoot('blast', 0, 0.9); buzz(0.7, 0.7, 260); navigator.vibrate?.(50); }); }
+      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed) startShot(suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop'), body.beat('brake', 0.5); // low: flare upright, legs down to land
+      else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) { startShot('Relight'); body.beat('relight'); later(0.1, () => { landShake = Math.max(landShake, 0.3); buzz(0.9, 0.8, 260); }); }
+      if (suit.mode === 'fall' && wasMode !== 'fall' && !suit.crashed) body.beat('cut');
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel, color: DUST_HEX });
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3, startShot('Land_Hard');
       if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
-      if (suit.softLanded) softDip = 0.45, startShot('Land_Soft');
-      if (suit.braked) brakeFlash = 1, startShot('Emergency_Stop');
+      if (suit.softLanded) softDip = 0.45, startShot('Land_Soft'), body.beat('land', 0.8), buzz(0.6, 0.3, 140);
+      if (suit.braked) { brakeFlash = 1; startShot('Emergency_Stop'); body.beat('brake'); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }
     }
   }
 
+  if (!paused) for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].t -= real * ts) <= 0) queue.splice(i, 1)[0].f();
   simInput = inp; training.update(real, paused);
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   if (!paused) {
@@ -1414,8 +1422,24 @@ function frame(now: number) {
         ang = suit.mode === 'ground' ? 0 : Math.atan2(vLoc.x, vLoc.z); // walking: always forward, the body turns there
         if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
         ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
-        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + (w / wL) / c[n].dur, 0); // each clip at its own cadence
-        kLoco = rem * (1 - crouch);
+        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15)) / c[n].dur, 0); // the step follows the speed
+        // Starts and stops of a run: motion capture of the real thing, entered on the foot that is down and left into the run on the right one.
+        if (c.Run_Start && suit.mode === 'ground') {
+          if (suit.running && !wasRun && gSpd < 3) move = { name: 'Run_Start', t: 0.12, rate: 1.55 };
+          else if (!suit.running && wasRun && gSpd > 4) { // a long run ends in a sideways skid, a short one in two quick steps
+            const n = runFor > 1.1 ? (Math.random() < 0.5 ? 'Run_Skid_L' : 'Run_Skid_R') : 'Run_Stop';
+            move = { name: n, t: matchTime(A, n, 'Run', locoPh, 0.03, 0.4), rate: 1.2 };
+          }
+          runFor = suit.running ? runFor + real : 0; wasRun = suit.running;
+        } else { move = null; wasRun = false; }
+        if (move) {
+          move.t += real * move.rate; const d = c[move.name].dur, start = move.name === 'Run_Start';
+          if (start ? !suit.running : suit.running || gSpd < 0.3 && Math.abs(inp.lx) + Math.abs(inp.ly) > 0.15 && move.t > 0.6) { if (suit.running && !start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
+          else if (move.t >= d - 0.18) { if (start) locoPh = matchPhase(A, 'Run', move.name, Math.round((move.t / d) * (c[move.name].frames.length - 1))); move = null; }
+        }
+        if (move) { moveW += (1 - moveW) * Math.min(1, real * 16); add(move.name, move.t / c[move.name].dur, moveW * rem * (1 - crouch), true); }
+        else moveW *= Math.exp(-real * 11);
+        kLoco = rem * (1 - crouch) * (1 - (move ? moveW : 0));
         for (const [n, w] of loco) add(n, locoPh, w * kLoco);
         const turn = gSpd < 0.3 ? THREE.MathUtils.clamp(inp.rx, -1, 1) : 0; // turning on the spot (right stick right = turn right)
         blend('Idle', [['Turn_R', turn], ['Turn_L', -turn]], (1 - wL) * kLoco);
@@ -1465,10 +1489,17 @@ function frame(now: number) {
   chestTilt += (tiltT - chestTilt) * Math.min(1, real * 8);
   if (Math.abs(chestTilt) > 1e-3) { rig.waist.rotation.x -= 0.45 * chestTilt; rig.chest.quaternion.premultiply(tmpQ.setFromAxisAngle(tmp.set(1, 0, 0), -0.35 * chestTilt)); }
   const pointK = Math.min(1, Math.abs(aimTw) / AIM_TWIST);
+  // The body's own answer to the flight, over the clips (src/body.ts): trunk 45% in the waist, 55% in the chest, the pelvis a little behind.
+  const scripted = suit.mode === 'flip' || suit.slam || hardPose > 0 || suit.stun > 0 || !!suit.rollArmed;
+  if (!paused) body.step(real * ts, { mode: suit.mode, q: suit.q, vel: suit.vel, onGround: suit.onGround, bank: suit.bank, throttle: suit.throttle, pullG: suit.pullG, free: scripted ? 0 : chestPose > 0 || pointing[0] || pointing[1] ? 0.45 : 1 });
+  const bo = body.out;
+  rig.root.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, bo.py));
+  rig.waist.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.45 * bo.tx, 0.45 * bo.ty, 0.45 * bo.tz)));
+  rig.chest.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.55 * bo.tx, 0.55 * bo.ty, 0.55 * bo.tz)));
   const chestQ = rig.root.quaternion.clone().multiply(rig.waist.quaternion).multiply(rig.chest.quaternion); // chest in the body frame
   const chestQi = chestQ.clone().invert();
   // Arms point along their exhaust (body frame); flames scale with thrust.
-  const inv = suit.q.clone().invert();
+  const inv = suit.q.clone().invert(), brakeQ = suitObj.quaternion.clone().invert(); // (the body as drawn, leans included)
   // Arms move less than the sticks: small inputs barely twitch (power curve), hard maneuvers (camera
   // drama `man`) swing them wide. Cruise arms pulled inward stop at attention instead of crossing the torso.
   const armGain = 0.35 + 0.65 * man, armCurve = (v: number) => Math.sign(v) * Math.abs(v) ** 1.5 * armGain;
@@ -1559,6 +1590,12 @@ function frame(now: number) {
         wpnPalm[i] = wc[0].includes('Palm'); wpnClip[i] = [wc[0], wc[2] ? wc[1] : ((wc[1] % 1) + 1) % 1];
       }
     }
+    const bodyArm = !aim && !wpnOn[i] && !pointing[i] && hardPose <= 0, o1 = i === 0 ? 1 : -1;
+    if (bodyArm && bo.pu > 0.01) { const w = Math.min(1, bo.pu), lv = (x: number, y: number, z: number) => tmp2.set(x, y, z).normalize().applyAxisAngle(Y, suit.heading).applyQuaternion(brakeQ); dir.lerp(lv(o1 * 0.38, -0.55, 0.85), w).normalize(); foreT.lerp(lv(o1 * 0.14, -0.14, 1), w).normalize(); } // braking: palms out against the way it goes
+    if (bodyArm) { // swung by the flight, thrust turned against the push, small corrections all the time
+      const free = 1 - Math.min(1, bo.pu), fwd = -(bo.ax * free + body.hand[i][0]), out = (o1 * bo.ao + bo.as) * free + o1 * body.hand[i][1];
+      for (const [d, k] of [[dir, 1], [foreT, 1.25]] as const) d.applyAxisAngle(X, fwd * k - (d === foreT ? bo.el : 0)).applyAxisAngle(FWD, out * (d === dir ? 1 : 0.8));
+    }
     const aw = aim || wpnOn[i] ? 30 : apOn && suit.mode === 'ground' ? 40 : armW; // aiming: the arm snaps up fast; ground clips: stiff, so a stride is not lagged
     for (let k = 0; k < n; k++) {
       for (const [p, v, t, w] of [[a.dir, a.v, dir, aw], [a.fore, a.fv, foreT, aw * 0.6]] as const) {
@@ -1566,6 +1603,7 @@ function frame(now: number) {
         p.addScaledVector(v, h).normalize();
       }
     }
+    shoulderGive(tmp2.copy(a.dir).applyQuaternion(chestQi), o1, bo.sh, rig.give[i]); a.pivot.position.copy(pivot0[i]).add(rig.give[i]); // the shoulder goes with the arm
     a.pivot.quaternion.copy(chestQi).multiply(new THREE.Quaternion().setFromUnitVectors(DOWN, a.dir)); // shoulders ride the chest
     a.elbow.quaternion.setFromUnitVectors(DOWN, a.fore.clone().applyQuaternion(chestQ.clone().multiply(a.pivot.quaternion).invert()));
     handCurl[i] = null;
@@ -1573,7 +1611,7 @@ function frame(now: number) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
       const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'fall' || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
       handThr[i] = !!suit.vert || jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
-      const want: HandState = wpnOn[i] && wpnPalm[i] ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise') ? 'fist' : 'thrust'; // cruise: always open
+      const want: HandState = (wpnOn[i] && wpnPalm[i]) || (bodyArm && bo.pu > 0.3) ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise') ? 'fist' : 'thrust'; // cruise: always open
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
       let h;
       if (hs.clip) {
@@ -1592,7 +1630,7 @@ function frame(now: number) {
       handCurl[i] = h.curl;
     }
     const fistNow = !!anims && (handS[i].clip ? handS[i].next === 'fist' : handS[i].state === 'fist'); // a fist, or a hand that aims, fires no palm plume
-    a.f.set(fistNow || pointing[i] ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6)) * thrustFeel.plume);
+    a.f.set(fistNow || pointing[i] ? 0 : (0.05 + (suit.vert ? Math.min(jb.length(), 4) * 0.55 : Math.min(jb.length(), 2) * 0.6) + (bodyArm ? 0.9 * bo.pu : 0)) * thrustFeel.plume * body.plume[i]);
     // Weapon bay: open while this arm aims in sniper mode, folds back in after.
     a.bayS += (((snipe?.kind === 'rocket' && snipe.side === (i === 0 ? 1 : -1)) || aims.some((x) => x.rk && x.side === (i === 0 ? 1 : -1)) ? 1 : 0) - a.bayS) * Math.min(1, real * 8);
     a.lid.quaternion.setFromAxisAngle(a.axis, -a.sg * (wpnOn[i] ? wpnCov[i] : 1.75 * a.bayS)); // the clip's lid, else opens up to 100° on the model's hinge
@@ -1631,9 +1669,10 @@ function frame(now: number) {
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
-    l.hip.rotation.set(l.q[0], 0, l.q[1]);
-    l.knee.rotation.set(l.q[2], 0, 0);
-    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (suit.vert ? 0.12 + Math.min(suit.Ffeet.length() / mg, 4) * (suit.vert > 0 ? 0.35 : 0.5) : 0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume); // no feet flame while walking
+    const lt = (li === 0 ? -1 : 1) * bo.lt;
+    l.hip.rotation.set(l.q[0] + bo.lp + lt - 0.5 * (bo.kn + body.knee[li]), 0, l.q[1] + bo.lr);
+    l.knee.rotation.set(Math.max(0, l.q[2] + bo.kn + body.knee[li]), 0, 0);
+    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (suit.vert ? 0.12 + Math.min(suit.Ffeet.length() / mg, 4) * (suit.vert > 0 ? 0.35 : 0.5) : 0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume * body.plume[li + 2]); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1) * (1 - animW);
@@ -1645,7 +1684,7 @@ function frame(now: number) {
   }
   // Foot planting (two-bone IK): standing on the ground, each sole is solved onto the floor under its hip, so body
   // lean, the recoil jolt and the crouch bend the knees instead of pushing the feet through or off the floor.
-  footIk += ((suit.onGround && hardPose <= 0 && (suit.mode === 'hover' || (suit.mode === 'ground' && gSpeed < 0.3)) ? 1 : 0) - footIk) * Math.min(1, real * 8);
+  footIk += ((suit.onGround && hardPose <= 0 && !move && (suit.mode === 'hover' || (suit.mode === 'ground' && gSpeed < 0.3)) ? 1 : 0) - footIk) * Math.min(1, real * 8);
   if (footIk > 0.01) {
     suitObj.updateMatrixWorld();
     const floorY = suit.pos.y - cfg.comHeight * suit.up().y;
@@ -1659,6 +1698,19 @@ function frame(now: number) {
     }
   }
 
+  // Steps do not slide: a sole that is down stays on its spot (two-bone IK) until the clip lifts it. Not at full run, where the feet only touch.
+  if (suit.onGround && hardPose <= 0 && apOn && !paused) {
+    suitObj.updateMatrixWorld(true);
+    const floorY = suit.pos.y - cfg.comHeight * suit.up().y, ok = gSpeed < 5 && suit.launchT <= 0;
+    for (const [li, l] of legs.entries()) {
+      const p = l.knee.localToWorld(new THREE.Vector3(0, -RIG.shin, 0)), w = feetOn.step(li, real * ts, p, floorY, ok);
+      if (w < 0.01) continue;
+      const [hx, hz, kb] = legIk(rig.root.worldToLocal(p).sub(l.hip.position)), k = Math.min(1, w * 2);
+      l.hip.rotation.set(THREE.MathUtils.lerp(l.hip.rotation.x, hx, k), 0, THREE.MathUtils.lerp(l.hip.rotation.z, hz, k));
+      l.knee.rotation.x = THREE.MathUtils.lerp(l.knee.rotation.x, kb, k);
+    }
+  } else if (!suit.onGround) feetOn.reset();
+
   // Ankles: on the ground the sole stays parallel to the floor (in a step's swing the toes hang down); in flight
   // the feet point (cruise, dive, vertical climb). Limited to the model's ankle range (-25..45°).
   const bodyPitch = lean + runLean * runAxis.x;
@@ -1669,7 +1721,7 @@ function frame(now: number) {
       : suit.vClimb ? 0.5 : suit.mode === 'cruise' ? 0.45 : suit.mode === 'fall' ? 0.15 + 0.4 * suit.diveS : 0.2;
     const t = apOn ? t0 + (ap.ank[li] - t0) * animW * (1 - footIk) : t0; // clip ankle while stepping; planted feet stay flat
     ankleS[li] += (THREE.MathUtils.clamp(t, -0.44, 0.79) - ankleS[li]) * Math.min(1, real * 20);
-    rig.ankles[li].rotation.set(ankleS[li], 0, 0); // + = toes down
+    rig.ankles[li].rotation.set(THREE.MathUtils.clamp(ankleS[li] + body.ank[li], -0.44, 0.79), 0, 0); // + = toes down
     rig.kneecaps[li].rotation.x = l.knee.rotation.x / 2; // the kneecap slides at half the knee angle
   }
   // Cruise: both feet turn (about the shin) so their soles, and the two plumes, face the same way (the mean of the shins).
@@ -1709,8 +1761,9 @@ function frame(now: number) {
   // Head look (body frame, on a spring): toward the newest aim, else ahead along the path in cruise, else into the turn.
   const aimH = aims[aims.length - 1] ?? armSeq.find((q) => q && q.t < 0.45), hd = new THREE.Vector3();
   if (aimH) hd.copy(aimH.at).sub(suit.pos).applyQuaternion(inv);
-  else if (suit.mode === 'cruise') hd.set(0, 0.7, 1);
+  else if (suit.mode === 'cruise') hd.set(0, 1, 0.75);
   else hd.set(THREE.MathUtils.clamp(wb.y * 0.35, -0.6, 0.6), -0.1, 1);
+  if (!aimH) hd.normalize().applyAxisAngle(suit.mode === 'cruise' ? FWD : Y, suit.mode === 'cruise' ? -bo.hy : bo.hy).applyAxisAngle(X, bo.hx); // the eyes go first
   hd.normalize();
   if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round
   head.quaternion.slerp(chestQi.clone().multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd)), Math.min(1, real * 7)); // look in the body frame; the head rides the chest
