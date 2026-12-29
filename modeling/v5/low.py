@@ -51,13 +51,13 @@ def cable(name,pts,r,ba,bb,ends=True):
     for i in range(1,len(c)-2):
         for k in range(K): t=k/K; path.append(.5*((2*c[i])+(c[i+1]-c[i-1])*t+(2*c[i-1]-5*c[i]+4*c[i+1]-c[i+2])*t*t+(3*c[i]-c[i-1]-3*c[i+1]+c[i+2])*t**3))
     path.append(c[-2]); d0=(path[1]-path[0]).normalized(); d1=(path[-1]-path[-2]).normalized(); e=.011
-    P=[(path[0],1.45),(path[0]+d0*e,1.45),(path[0]+d0*e*1.05,1.)]+[(p,1.) for p in path[1:-1]]+[(path[-1]-d1*e*1.05,1.),(path[-1]-d1*e,1.45),(path[-1],1.45)]
+    P=[(path[0],1.),(path[0]+d0*e,1.),(path[0]+d0*e*1.05,1.)]+[(p,1.) for p in path[1:-1]]+[(path[-1]-d1*e*1.05,1.),(path[-1]-d1*e,1.),(path[-1],1.)]
     n=6; v=[];f=[];m=[];w=[]; N=len(P); u=d0.orthogonal().normalized(); s=[0]
     for i in range(1,N): s.append(s[-1]+(P[i][0]-P[i-1][0]).length)
     for i,(p,k) in enumerate(P):
         t=(P[min(i+1,N-1)][0]-P[max(i-1,0)][0]).normalized(); u=(u-t*u.dot(t)).normalized(); q=t.cross(u); v+=[p+(u*math.cos(2*math.pi*j/n)+q*math.sin(2*math.pi*j/n))*r*k for j in range(n)]; x=s[i]/s[-1]; x=x*x*(3-2*x); w+=[{ba:1.} if ba==bb else {ba:1-x,bb:x}]*n
     for i in range(N-1):
-        for j in range(n): f.append((i*n+j,i*n+(j+1)%n,(i+1)*n+(j+1)%n,(i+1)*n+j)); m.append(4 if i in(0,N-2) else 3)
+        for j in range(n): f.append((i*n+j,i*n+(j+1)%n,(i+1)*n+(j+1)%n,(i+1)*n+j)); m.append(3)
     emit(v,f,m,w)
 mc=Fake(); mc.objects=bones; exec(open("mech.py").read())
 # flat arrays with split, smoothed-within-angle normals

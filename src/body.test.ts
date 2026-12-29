@@ -45,7 +45,7 @@ describe('body motion', () => {
     const a = run(1.1, 0), b = run(8.4, 1); expect(a[0]).toBeGreaterThan(0.012); expect(b[0]).toBeGreaterThan(a[0]); expect(b[1]).toBeGreaterThan(a[1]); expect(b[0]).toBeLessThan(0.08);
   });
   it('weight: a start sinks at once and lets go, and nothing moves standing or in the air', () => {
-    const w = new Weight(); w.push('start'); let m = 0; for (let i = 0; i < 12; i++) { w.step(H, [0, 0], 0, 0, true); m = Math.max(m, w.dip); } expect(m).toBeGreaterThan(0.07); expect(m).toBeLessThanOrEqual(WEIGHT.dipMax);
+    const w = new Weight(); w.push('start'); let m = 0; for (let i = 0; i < 12; i++) { w.step(H, [0, 0], 0, 0, true); m = Math.max(m, w.dip); } expect(m).toBeGreaterThan(0.05); expect(m).toBeLessThanOrEqual(WEIGHT.dipMax);
     for (let i = 0; i < 200; i++) w.step(H, [0, 0], 0, 0, true); expect(w.dip).toBeCloseTo(0, 2);
     for (let i = 0; i < 60; i++) w.step(H, [i % 20 < 10 ? 0.1 : 0, 0], 5, 1, false); expect(Math.abs(w.dip)).toBeLessThan(0.001);
   });

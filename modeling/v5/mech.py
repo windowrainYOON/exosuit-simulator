@@ -18,8 +18,10 @@ for s,x in((1,"l"),(-1,"r")):
     d=(el-sh).normalized(); g=(wr-el).normalized(); b0=Vector((0,-1,0))
     for k,w in enumerate((.013,-.013)):
         f1=m(sh+d*.180)+ex*w; a=hit(f1+b0*.3,-b0)[0]; f2=m(el+g*.085)+ex*w; b=hit(f2+b0*.3,-b0)[0]; linear(f"Elbow_Piston{k}_{x}","upper_arm_"+x,a-b0*.034,a,"forearm_"+x,b-b0*.022,b,X,.0070,split=.34)
-    # power: spine to hip, hip to knee, shoulder to elbow
-    h0=out(hp.y,hp.z+.012,.30); c1=back(.075,1.10); cable("Cable_Hip_"+x,[c1+Vector((0,-.004,0)),c1+Vector((s*.030,.026,-.035)),h0+Vector((-s*.004,.085,.065)),h0+Vector((s*.006,.046,.012))],.0048,"spine","hips")
-    k0=out(kn.y,kn.z); t1=out(hp.y+.03,.80,.30); cable("Cable_Knee_"+x,[h0+Vector((s*.008,.030,-.040)),t1+Vector((s*.010,.010,0)),out(kn.y+.018,.66,.30)+Vector((s*.009,.004,0)),k0+Vector((s*.010,.030,.030))],.0045,"thigh_"+x,"thigh_"+x)
-    e0=hit(m(el)+ex*.12,-ex)[0]; s1=hit(m(sh+d*.10)+X*.2,-X)[0]; s2=hit(m(sh+d*.20)+X*.2,-X)[0]; cable("Cable_Elbow_"+x,[s1+Vector((s*.002,.02,0)),s2+Vector((s*.012,.022,.01)),e0+ex*.010+Vector((0,.022,.020))],.0040,"upper_arm_"+x,"forearm_"+x)
+    # power cables: laid under the plates, seen only where they cross the waist, the back of the knee and the crook of the arm
+    cable("Cable_Waist_"+x,[m((.140,-.008,1.250)),m((.149,-.009,1.185)),m((.150,-.009,1.120)),m((.146,-.010,1.060)),m((.136,-.010,1.010))],.0050,"chest","hips")
+    cable("Cable_Knee_"+x,[m((.166,.004,.700)),m((.168,.026,.625)),m((.169,.036,.545)),m((.168,.037,.465)),m((.166,.030,.400))],.0045,"thigh_"+x,"shin_"+x)
+    P=[]
+    for q,deep in((sh+d*.180,.026),(el-d*.035,.003),(el+g*.030,.003),(el+g*.095,.024)): f3=m(q)+ex*.029; P.append(hit(f3+b0*.3,-b0)[0]-b0*deep)
+    cable("Cable_Elbow_"+x,P,.0040,"upper_arm_"+x,"forearm_"+x)
 print("MECH",len(mc.objects))

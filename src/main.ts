@@ -1478,7 +1478,7 @@ function frame(now: number) {
         ang = suit.mode === 'ground' ? 0 : Math.atan2(vLoc.x, vLoc.z); // walking: always forward, the body turns there
         if (Math.abs(ang) > 1.75) { ang -= Math.sign(ang) * Math.PI; back = -1; }
         ang = THREE.MathUtils.clamp(ang, -Math.PI / 2, Math.PI / 2);
-        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15 - (n === 'Run' ? WEIGHT.cadence : 0))) / c[n].dur, 0); // the step follows the speed
+        if (wL > 0) locoPh += back * real * loco.reduce((r, [n, w]) => r + ((w / wL) * THREE.MathUtils.clamp(gSpd / (c[n].speed || 1), 0.75, 1.15 - (n === 'Run' ? WEIGHT.cadence : 0)) * (n === 'Walk' ? WEIGHT.walkSteps : 1)) / c[n].dur, 0); // the step follows the speed
         // Starts and stops of a run: motion capture of the real thing, entered on the foot that is down and left into the run on the right one.
         if (c.Run_Start && suit.mode === 'ground') {
           if (suit.running && !wasRun && gSpd < 0.6) { move = { name: 'Run_Start', t: 0.12, rate: 1.55 }; weight.push('start'); }
@@ -1737,7 +1737,7 @@ function frame(now: number) {
       const sl = ap.sn[li].clone().applyQuaternion(hq).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(hp, 0, hr)).invert());
       const kb = Math.max(0, Math.atan2(-sl.z, -sl.y));
       for (const [j, x] of [hp, hr, kb].entries()) t[j] += (x - t[j]) * animW;
-      if (suit.mode === 'ground') t[0] += (t[0] + 0.2) * WEIGHT.reach * runS * animW; // longer strides at a run
+      if (suit.mode === 'ground') t[0] += (t[0] + 0.2) * (WEIGHT.reach * runS - (1 - 1 / WEIGHT.walkSteps) * (1 - THREE.MathUtils.smoothstep(gSpd, 1.3, 2.8)) * THREE.MathUtils.smoothstep(gSpd, 0.3, 0.8)) * animW; // longer strides at a run, shorter ones at a walk
       if (suit.mode === 'cruise') t[1] += (li === 0 ? 1 : -1) * CRUISE_LEGS_OUT * animW; // cruise: the clip's legs, spread a little so they do not touch
     }
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans

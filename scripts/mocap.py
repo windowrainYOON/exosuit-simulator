@@ -68,8 +68,8 @@ def wide(f, arm=.13, leg=.03):  # the armour is wider than the actor: arms and l
         f[:, u:u+3] = R.from_euler('z', s * a).apply(f[:, u:u+3])
     return f
 clips = {}
-def manly(f, hip_roll=.45, hip_yaw=.7, chest=1.5, legs=.05, arms=.17, elbow=.12, lean=.04):
-    """A big man in armour: the pelvis stays level and square, the shoulders do the work, feet apart, arms held off the body."""
+def manly(f, hip_roll=.45, hip_yaw=.75, chest=1.1, legs=-.012, arms=.10, elbow=.12, lean=.03):
+    """A big man in armour: the pelvis stays level and square, the shoulders do the work, feet under the hips, arms just clear of the body."""
     e = lambda q: R.from_quat(q).as_euler('yxz'); h = e(f[:, 26:30]); w = (R.from_quat(f[:, 26:30]) * R.from_quat(f[:, 30:34])).as_euler('yxz'); m = h.mean(0); mw = w.mean(0)
     h2 = np.c_[(h[:, 0] - m[0]) * hip_yaw, m[1] * .5 + lean + (h[:, 1] - m[1]) * .6, (h[:, 2] - m[2]) * hip_roll]
     w2 = np.c_[(w[:, 0] - mw[0]) * chest, lean * 1.5 + (w[:, 1] - mw[1]) * .7, (w[:, 2] - mw[2]) * 1.1]
@@ -116,7 +116,7 @@ def shot(name, take, t0, t1, lean=((0, 0), (1, 0)), gain=1, **k):
     for u in (12, 19):
         a = np.arctan2(f[:, u+2], -f[:, u+1]); f[:, u:u+3] = rx(f[:, u:u+3], -a * (gain - 1))
     put(name, f, v, (len(f) - 1) / FPS, v=[round(float(x), 2) for x in v], lead=[round(float(x), 2) for x in (foot[0] - foot[1])[:, 2]])
-half('Walk', '39_01', .3, 2.8, step=(14, 20)); half('Jog', '16_35', 0, 1.3, step=(9, 14), hip_roll=.6, chest=1.2, legs=.02, arms=.12, elbow=.25, lean=.12); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
+half('Walk', '39_01', .3, 2.8, step=(14, 20)); half('Jog', '16_35', 0, 1.3, step=(9, 14), hip_roll=.6, chest=1.1, legs=-.035, arms=.10, elbow=.25, lean=.12); # (the run itself stays the library's: 143_01 is a relaxed run, too upright for 30 km/h in armour; half('Run', '143_01', 0, .8) would bake it)
 shot('Run_Start', '143_03', .85, 2.0, lean=((0, .1), (.25, .42), (.6, .36), (1, .22)), gain=1.25)
 shot('Run_Stop', '143_02', .2, 1.7, lean=((0, .15), (.18, -.16), (.45, -.2), (.7, .1), (1, 0)), gain=1.1)
 SK = ((0, .12), (.2, -.12), (.55, -.16), (.8, .06), (1, 0))

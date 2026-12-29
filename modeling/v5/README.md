@@ -12,4 +12,4 @@ Blender 장면 (`~/Developer/suit-blender/`):
 2. `low.py`: 같은 자리의 가벼운 부품 → `body.npz`, `mech.npz`, `mech.json` (v4의 `final.blend` 필요)
 3. `pack.py suit_v4.glb suit.glb`
 
-삼각형 94,724(몸 84,564 + 부품 10,160), 6.2 MB, 재질 2개. 피스톤은 `src/suitModel.ts`의 `slidePistons`가 매 프레임 두 핀을 서로 향하게 돌립니다.
+삼각형 약 95,000(몸 84,564 + 부품 10,448), 6.2 MB, 재질 2개. 피스톤은 `src/suitModel.ts`의 `slidePistons`가 매 프레임 두 핀을 서로 향하게 돌립니다.
