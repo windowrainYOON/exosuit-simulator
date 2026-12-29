@@ -81,6 +81,16 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     t.onUpdate = () => { t.image.data = null as unknown as Uint8Array; }; // on the graphics card now
     return t;
   })();
+  // Facades: photographed-like walls with their windows, 6 bays x 6 storeys per layer. a = colour, glass; b = normal x, y.
+  const facades = await (async () => {
+    const on = new URLSearchParams(location.search).get('fac') !== null, N = on ? 1024 : 1, layers = 4;
+    const [a, b] = on ? await Promise.all(['facade.webp', 'facade-n.webp'].map(img)) : [null, null];
+    const read = (p: ImageBitmap) => { const c = new OffscreenCanvas(N, N * layers), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(p, 0, 0, N, N * layers); return g.getImageData(0, 0, N, N * layers).data; };
+    const A = new Uint8Array(N * N * layers * 4), B = new Uint8Array(N * N * layers * 2);
+    if (a && b) { const pa = read(a), pb = read(b); for (let i = 0; i < N * N * layers; i++) { A[i * 4] = pa[i * 4]; A[i * 4 + 1] = pa[i * 4 + 1]; A[i * 4 + 2] = pa[i * 4 + 2]; A[i * 4 + 3] = pb[i * 4 + 2]; B[i * 2] = pb[i * 4]; B[i * 2 + 1] = pb[i * 4 + 1]; } }
+    const tex = (d: Uint8Array, f: THREE.PixelFormat) => { const t = new THREE.DataArrayTexture(d as Uint8Array<ArrayBuffer>, N, N, layers); t.format = f; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.unpackAlignment = 1; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t; };
+    return { on, a: tex(A, THREE.RGBAFormat), b: tex(B, THREE.RGFormat) };
+  })();
   const pic = (b: ImageBitmap) => { const t = new THREE.Texture(b); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; };
   const treeTex = pic(treeImg), treeNTex = pic(treeNImg);
   // Map picture -> classes (park, water, road), so that they can be blended and mipmapped.
@@ -126,7 +136,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   const U = {
     uSun: { value: sunDir }, uSunCol: { value: v3(SUN_COL) }, uSkyCol: { value: v3(SKY_COL) }, uBounce: { value: v3(BOUNCE) },
     uEnv: { value: skyRT.texture as THREE.Texture }, uSky: { value: skyRT.texture as THREE.Texture }, uShade: { value: shade as THREE.Texture }, uShadeRect: { value: new THREE.Vector4(0, 0, 1, 0) },
-    uHaze: { value: HAZE }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf },
+    uHaze: { value: HAZE }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uFacOn: { value: facades.on ? 1 : 0 },
     uSuitMap: { value: suitRT ? suitRT.texture : blob }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
     uMask: { value: maskRT.texture }, uMaskRect: { value: new THREE.Vector4(...input.rect) },
     uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars },

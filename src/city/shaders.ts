@@ -67,7 +67,7 @@ const OUT = /* glsl */ `
 #include <colorspace_fragment>
 `;
 const SURF = /* glsl */ `
-uniform sampler2DArray uSurf;
+uniform sampler2DArray uSurf, uFac, uFacN; uniform float uFacOn;
 const float SCALE[10] = float[10](${LAYER_SCALE.map(f).join(', ')});
 const float DETAIL_OF[10] = float[10](${LAYER_DETAIL.map(f).join(', ')});
 `;
@@ -157,7 +157,8 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     wall = mix(wall, stone * 1.1, clamp(b2, 0.0, 1.0) * 0.8 * (1.0 - smoothstep(0.4, 2.0, w)));
   }
 #if DETAIL > 0
-  vec3 tx = texture(uSurf, vec3(st / SCALE[layer], float(layer))).rgb;
+  vec3 tx = texture(uSurf, vec3(st / SCALE[layer], float(layer))).rgb, plain = wall;
+  vec2 fuv = vec2(u, -v / floorH) / 6.0, fdx = dFdx(fuv), fdy = dFdy(fuv); // (sampled inside a branch below)
   wall *= mix(1.0, tx.b * 2.0, DETAIL_OF[layer]);
 #endif
   wall *= 0.9 + 0.2 * vnoise(st * 0.11 + seed * 50.0);
@@ -176,6 +177,14 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
   if (kind < 0.5 && cat < 4.5 && v < floorH) { // the ground storey: a plinth and, on masonry, grooves between the courses
     float gw = max(fwidth(v), 0.004), cut = (1.0 - smoothstep(0.02, 0.02 + gw, abs(fract(v / 0.62) - 0.5) * 0.62)) * (1.0 - smoothstep(0.05, 0.3, gw)) * step(1.0, v);
     albedo *= 1.0 - 0.4 * cut * vCode.w; albedo = mix(albedo, vec3(0.2, 0.19, 0.175) * (0.8 + 0.4 * vnoise(st * 1.3)), 1.0 - smoothstep(0.7 - gw, 0.7 + gw, v));
+  }
+#endif
+#if DETAIL > 0
+  int fac = -1;
+  if (uFacOn > 0.5 && kind < 0.5 && cellW > 0.5 && v >= floorH && v < height - 0.9) {
+    float k = fract(seed * 91.7);
+    if (cat > 0.5 && cat < 2.5) fac = k < 0.62 ? 0 : 1;
+    else if (cat > 2.5 && cat < 3.5) fac = vCode.w > 0.5 ? (k < 0.5 ? 0 : 3) : k < 0.5 ? 2 : 3;
   }
 #endif
   float pane = 0.0, wash = 0.0, headShade = 1.0, farK = 1.0;
@@ -199,7 +208,10 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     bool door = !shop && row < 0.5 && cat < 4.5 && mod(col + sid, cat < 0.5 ? 2.0 : 5.0) < 0.5;
     if (door) r = vec4(0.5 - min(0.34, 0.75 / cellW), 0.5 + min(0.34, 0.75 / cellW), 0.02, min(0.86, 2.6 / floorH));
     float valid = step(0.0, v) * step(v, height - 0.9);
-    if (cat < 2.5 && !shop && !door) valid *= step(0.08, hash12(room + 41.0));
+#if DETAIL > 0
+    if (fac >= 0) r = vec4(0.13, 0.87, 0.18, 0.85);
+#endif
+    if (cat < 2.5 && !shop && !door${detail ? ' && fac < 0' : ''}) valid *= step(0.08, hash12(room + 41.0));
     float share = (r.y - r.x) * (r.w - r.z);
     float inWin = mix(box(fx, r.x, r.y, wx) * box(fy, r.z, r.w, wy), share, far) * valid;
     // frame and mullions, in metres from the window's edge
@@ -216,6 +228,19 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     // dark spandrels under the windows of some office blocks: the piers run up in one line
     if (cat > 2.5 && cat < 3.5 && fract(seed * 5.3) < 0.5 && !shop) albedo *= 1.0 - 0.45 * box(fx, r.x, r.y, wx) * (1.0 - inWin) * valid * (1.0 - far * 0.6);
 
+#if DETAIL > 0
+    vec4 ft = vec4(0.0);
+    if (fac >= 0) {
+      fuv += floor(vec2(hash12(vec2(sid, 3.0)), hash12(vec2(sid, 8.0))) * 6.0) / 6.0; // another cut of the picture for every building
+      ft = textureGrad(uFac, vec3(fuv, float(fac)), fdx, fdy); ft.rgb = pow(ft.rgb, vec3(2.2));
+      vec2 nx = textureGrad(uFacN, vec3(fuv, float(fac)), fdx, fdy).rg * 2.0 - 1.0;
+      vec3 mean = fac == 0 ? vec3(0.299, 0.230, 0.194) : fac == 1 ? vec3(0.152, 0.125, 0.108) : fac == 2 ? vec3(0.162, 0.129, 0.117) : vec3(0.105, 0.105, 0.106);
+      float dirt = dot(albedo, vec3(0.333)) / max(dot(plain * mix(1.0, tx.b * 2.0, DETAIL_OF[layer]), vec3(0.333)), 1e-3);
+      albedo = mix(ft.rgb / dot(mean, vec3(0.333)) * dot(plain, vec3(0.333)), ft.rgb / mean * plain, 0.55) * dirt; // the picture's own light and dark in the building's own colour
+      pane = ft.a; inWin = max(pane, inWin * 0.999); frame = 1.0 - pane;
+      n = normalize(gN + (gT * nx.x + gB * nx.y) * 0.9 * (1.0 - far));
+    }
+#endif
     float rh = hash12(room);
     vec3 interior = mix(vec3(0.74, 0.69, 0.6), vec3(0.6, 0.63, 0.68), rh);
     float blind = step(0.5, hash12(room + 7.7)) * hash12(room + 3.1), wyLocal = (fy - r.z) / (r.w - r.z);
@@ -234,9 +259,12 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     interior = mix(interior, vec3(0.42, 0.42, 0.4), far);
     glassTint = cat > 4.5 ? mix(vec3(0.34, 0.46, 0.54), vec3(0.46, 0.5, 0.5), fract(seed * 5.7)) : vec3(0.2, 0.22, 0.24);
     vec3 frameCol = fract(seed * 3.3) < 0.5 ? vec3(0.06, 0.065, 0.07) : vec3(0.42, 0.43, 0.42);
-    albedo = mix(albedo, frameCol, inWin * frame);
+    ${detail ? 'if (fac < 0) ' : ''}albedo = mix(albedo, frameCol, inWin * frame);
     if (door) { interior *= 0.5; frame = max(frame, inWin * box(fx, 0.5 - 0.04 / cellW, 0.5 + 0.04 / cellW, wx)); pane = inWin * (1.0 - frame); }
     float day = shop ? 0.32 : cat > 4.5 ? 0.07 : 0.14, on = step(0.86, hash12(room + 23.0)) * (1.0 - far);
+#if DETAIL > 0
+    if (fac > 1) { interior = ft.rgb * 5.0; day = 0.3; }
+#endif
     emis = pane * interior * (day + on * vec3(0.55, 0.42, 0.26));
     // each pane sits a little out of true
     float tilt = 0.012 * (1.0 - far);
