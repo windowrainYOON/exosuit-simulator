@@ -1,5 +1,5 @@
 // Suit model: the user's own armor design (mobile model v3, modeling/README.md), one skinned mesh with a 77-bone
-// skeleton in public/models/suit.glb (copied from modeling/suit_mobile.glb). Not a copy of any film suit.
+// skeleton in public/models/suit.glb (modeling/suit_mobile.glb + the detail pass of modeling/detail). Not a copy of any film suit.
 // The sim poses a rig of plain bones (buildRig: limbs straightened to hang along -Y, shoulders at y 0, soles at
 // -1.44 = cfg.comHeight); syncSuit() carries that pose onto the model's skeleton each frame and drives the model's
 // helper bones (shoulder plate, plate slides, half-angle creases, wrist twist, toe) by the same rules its clips use.
