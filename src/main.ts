@@ -811,6 +811,7 @@ const atkAt = new THREE.Vector3(), atkDir = new THREE.Vector3(0, 0, 1), chestDir
 let killYaw = 0, killPitch = 0; const tmpQ = new THREE.Quaternion();
 const BODY_FOV = 44; // body cam of the hand beam: narrow, so the hand is large in the picture
 let atkV = 0, bodyCam = 0, atkSideS = 1, chestS = 0, atkChest = false; // eased shoulder, eased chest framing; the last attack was the chest beam
+let wasLand = false;
 let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0, camTilt = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
@@ -1381,15 +1382,18 @@ function frame(now: number) {
         else startShot(suit.launchKind === 'move' ? 'Run_Takeoff_Hover' : 'Takeoff_Soft', 1, suit.launchKind === 'move' ? 0.8 : 1); // past the crouch (the charge did it)
       }
       if (suit.mode === 'cruise' && wasMode === 'hover') { startShot('Hover_To_Cruise'); body.beat('cruise'); later(0.12, () => { shotCam.shoot('blast', 0, 0.9); buzz(0.7, 0.7, 260); navigator.vibrate?.(50); }); }
-      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed) startShot(suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop'), body.beat('brake', 0.5); // low: flare upright, legs down to land
+      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed && !suit.autoLand) startShot(suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop'), body.beat('brake', 0.5); // low: flare upright, legs down to land
       else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) { startShot('Relight'); body.beat('relight'); later(0.1, () => { landShake = Math.max(landShake, 0.3); buzz(0.9, 0.8, 260); }); }
+      if (suit.autoLand && !wasLand) startShot('Cruise_Brake_Land'), body.beat('brake', 0.45), buzz(0.4, 0.3, 200); // lands by itself: flares upright, legs down
+      wasLand = suit.autoLand;
       if (suit.mode === 'fall' && wasMode !== 'fall' && !suit.crashed) body.beat('cut');
       if ((suit.vClimb && !wasVClimb) || (suit.mode === 'cruise' && wasMode === 'hover')) recenterTouch(); // held thumbs become the new neutral
       acc -= DT;
       if (suit.softLanded || suit.hardLanded) fx.landing(new THREE.Vector3(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z), -vy0, { drift: suit.vel, color: DUST_HEX });
       if (suit.hardLanded) landShake = 0.4, hardPose = 1.3, startShot('Land_Hard');
       if (suit.crashed) { startShot('Stagger'); landShake = 0.6; navigator.vibrate?.(200); gamepad()?.vibrationActuator?.playEffect('dual-rumble', { duration: 300, strongMagnitude: 1, weakMagnitude: 1 }); }
-      if (suit.softLanded) softDip = 0.45, startShot('Land_Soft'), body.beat('land', 0.8), buzz(0.6, 0.3, 140);
+      if (suit.softLanded && suit.autoLand) softDip = 0.3, shot = null, body.beat('land', 0.55), weight.push('stop', 0.7), buzz(0.6, 0.3, 140); // on one foot and on, walking
+      else if (suit.softLanded) softDip = 0.45, startShot('Land_Soft'), body.beat('land', 0.8), buzz(0.6, 0.3, 140);
       if (suit.braked) { brakeFlash = 1; startShot('Emergency_Stop'); body.beat('brake'); later(0.2, () => { landShake = Math.max(landShake, 0.3); buzz(1, 0.8, 320); navigator.vibrate?.(80); }); }
     }
   }
@@ -1456,8 +1460,9 @@ function frame(now: number) {
       else if (suit.slam) add('Slam', loop('Slam'), rem), rem = 0;
       if (shot) { // one-shot: ends a little before its last frame, or early when the state it belongs to is left
         shot.t += real * shot.rate;
+        if (suit.stopping && shot.name === 'Emergency_Stop') shot.t = Math.min(shot.t, 0.55); // braced for as long as it brakes
         const land = shot.name.startsWith('Land_') || shot.name === 'Jump_Land', d = c[shot.name].dur;
-        const gone = land ? !suit.onGround || gSpd > 0.5 : shot.name === 'Launch' ? suit.mode !== 'hover' : suit.mode !== shot.mode;
+        const gone = land ? !suit.onGround || gSpd > 0.5 : suit.autoLand && shot.t > 1.15 ? true /* the flare; then it hangs from its feet, palms down */ : shot.name === 'Launch' ? suit.mode !== 'hover' : suit.mode !== shot.mode;
         shotW += ((gone || shot.t > d - 0.2 ? 0 : 1) - shotW) * Math.min(1, real * 10);
         if (shot.t > 0.1 && shotW < 0.01) shot = null;
         else { const w = shotW * rem; add(shot.name, shot.t / d, w, true); rem -= w; }
@@ -1509,8 +1514,8 @@ function frame(now: number) {
       } else if (rem > 0.001 && suit.mode === 'hover') {
         const df = suit.heading - suit.look, fw = -sy * Math.cos(df) + sx * Math.sin(df), lf = sx * Math.cos(df) + sy * Math.sin(df); // the stick's way, seen from the body
         const hs = Math.hypot(suit.vel.x, suit.vel.z), still = 1 - Math.min(1, Math.abs(sx) + Math.abs(sy) + Math.abs(yaw) + Math.abs(thr));
-        blend('Hover_Idle', [['Hover_Fwd', fw], ['Hover_Back', -fw], ['Hover_Left', lf], ['Hover_Right', -lf], ['Hover_Up', thr], ['Hover_Down', -thr],
-          ['Hover_Yaw_R', -yaw], ['Hover_Yaw_L', yaw], ['Hover_Stop', still * THREE.MathUtils.smoothstep(hs, 2, 8)]], rem);
+        blend('Hover_Idle', [['Hover_Fwd', fw], ['Hover_Back', -fw], ['Hover_Left', lf], ['Hover_Right', -lf], ['Hover_Up', thr], ['Hover_Down', suit.autoLand ? 0.7 : -thr],
+          ['Hover_Yaw_R', -yaw], ['Hover_Yaw_L', yaw], ['Hover_Stop', suit.autoLand ? 0 : still * THREE.MathUtils.smoothstep(hs, 2, 8)]], rem);
       } else if (rem > 0.001 && suit.mode === 'cruise') {
         if (suit.vClimb) add('VClimb', loop('VClimb'), rem);
         else if (suit.rollArmed) add(inp.ly - inp.ry > 0 ? 'Barrel_Roll_R' : 'Barrel_Roll_L', loop('Barrel_Roll_R'), rem); // left up + right down = roll right
@@ -1562,7 +1567,7 @@ function frame(now: number) {
   const pointK = Math.min(1, Math.abs(aimTw) / AIM_TWIST);
   // The body's own answer to the flight, over the clips (src/body.ts): trunk 45% in the waist, 55% in the chest, the pelvis a little behind.
   const scripted = suit.mode === 'flip' || suit.slam || hardPose > 0 || suit.stun > 0 || !!suit.rollArmed;
-  if (!paused) body.step(real * ts, { mode: suit.mode, q: suit.q, vel: suit.vel, onGround: suit.onGround, bank: suit.bank, throttle: suit.throttle, pullG: suit.pullG, free: scripted ? 0 : chestPose > 0 || pointing[0] || pointing[1] ? 0.45 : 1 });
+  if (!paused) body.step(real * ts, { mode: suit.autoLand ? 'approach' : suit.stopping ? 'stopping' : suit.mode, q: suit.q, vel: suit.vel, onGround: suit.onGround, bank: suit.bank, throttle: suit.throttle, pullG: suit.pullG, free: scripted ? 0 : chestPose > 0 || pointing[0] || pointing[1] ? 0.45 : 1 });
   const bo = body.out;
   rig.root.quaternion.premultiply(tmpQ.setFromAxisAngle(Y, bo.py));
   rig.waist.quaternion.multiply(tmpQ.setFromEuler(new THREE.Euler(0.45 * bo.tx, 0.45 * bo.ty, 0.45 * bo.tz)));

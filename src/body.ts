@@ -29,6 +29,8 @@ const POSE: Record<string, Partial<Record<Key, number>> & { knee?: [number, numb
   hover: { tx: 0.05, kn: 0.05, ao: 0.05, el: 0.08, knee: [0.04, 0.2] },
   cruise: { tx: -0.13, hx: -0.12, lp: 0.05, ao: 0.03, knee: [0.03, 0.13] },
   fall: { tx: -0.14, hx: -0.1, knee: [0.1, 0] },
+  approach: { tx: 0.1, hx: 0.16, kn: 0.1, ao: 0.2, el: 0.15, lp: -0.1, knee: [0.02, 0.32] }, // about to land: eyes on the ground, one leg ahead, arms out for balance
+  stopping: { tx: 0.12, hx: 0.12, kn: 0.28, lp: -0.16, ao: 0.12, sh: 0.8, knee: [0.05, 0.2] }, // emergency stop under way: braced against the push
 };
 /** Wind-up, burst, settle: keys [s, value] per part, eased between. */
 type Beat = Partial<Record<Key, [number, number][]>>;
@@ -142,7 +144,8 @@ export function shoulderGive(d: THREE.Vector3, side: number, shrug: number, out:
 export class FootLock {
   private at = [new THREE.Vector3(), new THREE.Vector3()]; private last = [new THREE.Vector3(), new THREE.Vector3()];
   private on = [false, false]; private seen = false; readonly w = [0, 0];
-  reset() { this.on = [false, false]; this.w[0] = this.w[1] = 0; this.seen = false; }
+  private still = [0, 0]; private s = [1, 1]; private from = [new THREE.Vector3(), new THREE.Vector3()]; // stood still for (s), closing step (0..1, 1 = none), where it starts
+  reset() { this.on = [false, false]; this.w[0] = this.w[1] = 0; this.seen = false; this.still = [0, 0]; this.s = [1, 1]; }
   /** p = where the clip puts the sole, floor = its height, allow = may feet stick at all. Returns the target, blended (same object p). */
   step(i: number, dt: number, p: THREE.Vector3, floor: number, allow: boolean) {
     const v = this.seen && dt > 0 ? tmp.copy(p).sub(this.last[i]).setY(0).length() / dt : 9;
@@ -150,6 +153,11 @@ export class FootLock {
     const h = p.y - floor, off = tmp.copy(this.at[i]).sub(p).setY(0).length();
     if (!this.on[i] && allow && h < 0.035 && v < 1.9) { this.on[i] = true; if (this.w[i] < 0.05) this.at[i].copy(p); else this.at[i].lerp(p, 1 - this.w[i]); }
     else if (this.on[i] && (!allow || h > 0.06 || off > 0.3)) this.on[i] = false;
+    // Left standing in mid-stride: one foot after the other is lifted under the hips.
+    this.still[i] = this.on[i] && v < 0.25 ? this.still[i] + dt : 0;
+    if (this.s[i] < 1) { this.s[i] = this.on[i] ? Math.min(1, this.s[i] + dt / 0.38) : 1; this.at[i].copy(this.from[i]).lerp(p, ease(this.s[i])); }
+    else if (this.still[i] > 0.25 && off > 0.07 && this.s[1 - i] >= 1) { this.s[i] = 0; this.from[i].copy(this.at[i]); }
+    if (this.s[i] < 1) p.y += 0.055 * Math.sin(Math.PI * this.s[i]);
     this.w[i] += ((this.on[i] ? 1 : 0) - this.w[i]) * Math.min(1, dt * (this.on[i] ? 30 : 12));
     p.x += (this.at[i].x - p.x) * this.w[i]; p.z += (this.at[i].z - p.z) * this.w[i];
     return this.w[i];

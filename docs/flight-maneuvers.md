@@ -82,7 +82,8 @@ Body moves opposite to the input.
   - Arms in = slow brake. Arms out = accelerate.
 
 ### Safety
-- **Emergency stop**: both hands snapped from neutral to ≥ 0.95 within 0.1 s. The suit goes to hover.
+- **Emergency stop**: both hands snapped from neutral to ≥ 0.95 within 0.1 s. The suit goes to hover. It needs a distance: the push builds up over `stopOnset` (0.35 s) and is felt as at most `stopMaxG` (9 g) from `stopFast` (80 m/s) up, gentler from slower speeds. About 15 m from 110 km/h, 60 m from 315 km/h, 270 m from 740 km/h, 510 m from 1,000 km/h. Height is kept. A wall ahead is still the wall brake's business.
+- **Landing by itself**: slow down below 30 m (`landHeight`, over the ground or a roof, not over water) through 70 km/h (`landBelow`), and keep slowing for 1 s more (`landAfter`). The suit flares, glides down (at most about 6 m/s, 1 m/s at the end), touches down at about 3 m/s and walks to a stop in about 3 s and 4 m. Arms spread, or a fresh push of the sticks after they were let go, calls it off. Pushing a stick or the take-off button ends the walk.
 - **Ground avoidance (`gcas`)**: at 0.6 s to impact, the pull-out g is computed.
   - Under `gcasMaxG` 4 g: auto pull-out to level, then the pitch is held level until the sticks are neutral.
   - At or over it: the dive ends in a hard landing. Under 30 m it becomes the superhero landing.

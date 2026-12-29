@@ -90,9 +90,15 @@ export const cfg = {
   brakeStick: 0.95, // emergency stop: both hands up past this...
   brakeFrom: 0, // ...coming from neutral or below...
   brakeWindow: 0.1, // ...within this many seconds
+  // It takes a distance: the push builds up over stopOnset, is felt as at most stopMaxG (from stopFast m/s on; gentler when slower),
+  // and eases off over about stopEase s at the end.
+  stopMaxG: 9, stopMinG: 4, stopFast: 80, stopOnset: 0.35, stopEase: 0.75,
 
   // Landing
   hardLandSpeed: 3, // m/s vertical
+  // Lands by itself: slowing down without a break through landBelow, still slowing landAfter s later, less than landHeight above the
+  // ground or a roof. It touches down at landRun m/s and walks to a stop. Arms spread, or a fresh push on the sticks, calls it off.
+  landBelow: 70 / 3.6, landAfter: 1, landHeight: 30, landRun: 2.4, landWalk: 1.25,
   crashSpeed: 8, // m/s into a building wall: slower scrapes along it, faster gets the wall brake
   wallLook: 0.8, // s: a wall this close ahead at more than crashSpeed brakes the suit to a stop in front of it
   wallBrakeG: 15, // max wall-brake deceleration in g; whatever is left at contact is a crash (stop, stun)
