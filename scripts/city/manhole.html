@@ -1,0 +1,13 @@
+<!doctype html><!-- Poly Haven's water manhole cover (CC0) seen from straight above: colour, normal, roughness. window.shot(mode) then read the canvas. -->
+<body style="margin:0"></body><script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/":"./node_modules/three/"}}</script>
+<script type="module">
+import * as THREE from 'three'; import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+const R = new THREE.WebGLRenderer({ preserveDrawingBuffer: true, antialias: true, alpha: true }); R.setSize(1024, 1024); R.setClearColor(0, 0); document.body.append(R.domElement);
+const g = await new GLTFLoader().loadAsync('./mh/water_manhole_cover_1k.gltf'), s = new THREE.Scene(); s.add(g.scene); const bb = new THREE.Box3().setFromObject(g.scene), z = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3()), r = Math.max(z.x, z.z) / 2;
+const cam = new THREE.OrthographicCamera(-r, r, r, -r, 0.01, 10); cam.position.set(c.x, bb.max.y + 1, c.z); cam.up.set(0, 0, -1); cam.lookAt(c); window.size = [z.x, z.y, z.z];
+window.shot = (mode) => { g.scene.traverse((o) => { if (!o.isMesh) return; const m = o.userData.m ??= o.material; for (const t of [m.normalMap, m.roughnessMap]) t.colorSpace = THREE.NoColorSpace;
+  if (mode === 'c') { R.outputColorSpace = THREE.SRGBColorSpace; o.material = new THREE.MeshBasicMaterial({ map: m.map }); }
+  else if (mode === 'n') { R.outputColorSpace = THREE.LinearSRGBColorSpace; o.material = new THREE.MeshNormalMaterial({ normalMap: m.normalMap }); }
+  else { R.outputColorSpace = THREE.LinearSRGBColorSpace; o.material = new THREE.ShaderMaterial({ uniforms: { t: { value: m.roughnessMap } }, vertexShader: 'varying vec2 u; void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform sampler2D t; varying vec2 u; void main(){gl_FragColor=vec4(vec3(texture2D(t,u).g),1.);}' }); } }); R.render(s, cam); };
+document.title = 'ok';
+</script>

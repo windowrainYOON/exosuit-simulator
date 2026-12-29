@@ -91,7 +91,7 @@ async function run(data: InitMsg | TileMsg | ShadeMsg) {
       type: 'tile', tx, tz, mapped: !!t, buildings: buildingMesh([...(t ? t.pieces : []), ...(bare.get(k) ?? []).map(asPiece)], covered, data.rich), roads: t ? mappedStreets(t, cx, cz) : roadMesh(st),
       trees: Float32Array.from([...streetTrees(st, near, (x, z) => water(x, z) || (t ? t.roads.some((r) => inside(x, z, r)) : false)), ...(green ? parkTrees(tx, tz, park, near, onRoad) : [])]),
       cars: Float32Array.from(data.cars ? cars(st) : []), lamps: Float32Array.from(lamps(st)),
-      walls: t ? t.pieces.map(prism) : [],
+      walls: t ? t.pieces.map(prism) : [], ways: data.cars ? st.map((s) => ({ half: s.half, cutA: s.cutA, cutB: s.cutB, p: Float32Array.from(s.p) })) : [],
     });
   } else {
     post({ type: 'shade', cx: data.cx, cz: data.cz, cell: data.cell, data: shadeMap(around(data.cx, data.cz, (data.n * data.cell) / 2 + 200), data.cx, data.cz, data.cell, data.n, data.sun), sun: data.sun });

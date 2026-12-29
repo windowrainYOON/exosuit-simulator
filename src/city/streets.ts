@@ -5,6 +5,7 @@ import { STREET, TILE } from './constants';
 import earcut from 'three/src/extras/lib/earcut.js';
 import type { Line, TileData } from './data';
 import { hash3 } from './source';
+import { lanesOf } from './traffic';
 
 export interface Graph { x: ArrayLike<number>; z: ArrayLike<number>; edges: Uint32Array }
 export interface Near { /** Is (x, z) inside a building, grown by m? */ inside(x: number, z: number, m: number): boolean }
@@ -183,18 +184,18 @@ function noise(x: number, y: number) {
   const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g), h = (a: number, b: number) => hash3(a, b, 77);
   return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
 }
-/** Cars: x, z, heading (rad), type * 16 + colour, + 0.3 when under way. Parked along the kerbs, and some on the lanes. */
+/** Parked cars along the kerbs: x, z, heading (rad), type * 16 + colour. Those under way: traffic.ts. */
 export function cars(streets: Street[]): number[] {
   const out: number[] = [];
   for (const s of streets) {
     if (s.half < 3.6 || s.len < 30) continue;
+    const both = lanesOf(s.half).length > 1; // two-way: those on the left face the other way
     along(s, 6.4, s.cutA + 9, (x, z, dx, dz, at) => {
       if (at > s.len - s.cutB - 9) return;
       const turn = Math.atan2(dx, dz);
       for (const side of [1, -1]) {
         const r = hash3(Math.round(x * 4), Math.round(z * 4), side + 11), q = hash3(Math.round(z * 4), Math.round(x * 4), side + 17), o = (s.half - 1.15) * side;
-        if (r < 0.6) out.push(x - dz * o, z + dx * o, turn + (q < 0.5 && s.half < 5 ? Math.PI : 0) + (q - 0.5) * 0.04, car(q, r));
-        else if (r > 0.9 && s.half > 4.4) { const l = side * 1.75; out.push(x - dz * l, z + dx * l, turn, car(1 - q, (r * 7) % 1) + 0.3); }
+        if (r < 0.6) out.push(x - dz * o, z + dx * o, turn + (both && side < 0 ? Math.PI : 0) + (q - 0.5) * 0.04, car(q, r));
       }
     });
   }

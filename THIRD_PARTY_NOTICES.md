@@ -7,10 +7,14 @@ What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scrip
 - **OpenStreetMap**: © OpenStreetMap contributors, Open Database License 1.0 (https://www.openstreetmap.org/copyright). `public/city/nyc.bin`, `public/city/t/` and `public/maps/` are databases derived from it and stay under the ODbL.
 - **NYC Open Data**: Building Footprints, Planimetric Database roadbed and sidewalk (https://opendata.cityofnewyork.us), City of New York. Provided for informational purposes, without warranty.
 
+## Ground close by (all CC0 1.0, no credit needed)
+
+`public/city/ground-*.webp` (`scripts/city/ground.py`): ambientCG Asphalt026B, Asphalt025C, Concrete042A, Grass004 (https://ambientcg.com); Poly Haven forest_leaves_02, water_manhole_cover, bark_brown_02 (https://polyhaven.com). Taken from the mirrors of github.com/zuujis-cc0.
+
 ## Code
 
 - **Procedural New York** (aiaal03), after **Procedural Tokyo** (Yong Su). Taken and changed: the building mesher (`src/city/mesh.ts`), window / wall / paving / grass / water shaders (`shaders.ts`), palettes (`source.ts`), car shapes (`city.ts`), the data reader (`scripts/nyc/read.mjs`). The brand names, advertising and film parts are not used.
-- **ez-tree** (MIT): its tree models, baked to `public/city/tree-*.webp` with `scripts/city/trees.html`. Copyright (c) 2024 Daniel Greenheck
+- **ez-tree** (MIT): its tree models, baked to `public/city/tree-*.webp` with `scripts/city/trees.html`, and as meshes with its leaf pictures to `public/city/trees.bin` and `tree-near.webp` (`scripts/city/trees-near.mjs`, `ground.py`). Copyright (c) 2024 Daniel Greenheck
 
 Copyright (c) 2026 Yong Su (Procedural Tokyo)
 Copyright (c) 2026 aiaal03 (Procedural New York)

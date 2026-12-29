@@ -1,0 +1,12 @@
+<!doctype html><!-- Opened by trees-near.mjs' caller (see there): makes the ez-tree models of trees.html again and hands their geometry over. -->
+<body></body><script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/":"./node_modules/three/"}}</script>
+<script type="module">
+import { Tree } from './node_modules/@dgreenheck/ez-tree/build/ez-tree.es.js';
+const DEF = [['Oak Medium', 5, 0x9fb87f, 1.35], ['Oak Large', 42, 0x8fae78, 1.4], ['Oak Medium', 17, 0xaebf86, 1.5], ['Ash Medium', 11, 0xb5c890, 2.0]]; // as in trees.html
+window.out = DEF.map(([p, seed, tint, ls]) => {
+  const t = new Tree(); t.loadPreset(p); t.options.seed = seed; t.options.leaves.size *= ls; t.generate();
+  const g = (m) => ({ p: [...m.geometry.attributes.position.array], n: [...m.geometry.attributes.normal.array], u: [...m.geometry.attributes.uv.array], i: [...m.geometry.index.array] });
+  return { tint, leaf: t.options.leaves.type, b: g(t.branchesMesh), l: g(t.leavesMesh) };
+});
+document.title = 'ok';
+</script>
