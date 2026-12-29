@@ -64,7 +64,6 @@ describe('the missions can be flown', () => {
   for (const id of ['rings', 'sky', 'sprint', 'relay']) it(id, () => {
     const m = mission(id), s = new Suit(), k = new Track(s), at = m.start.at!; stage(s, m.start, at[0], at[1], at[2]); k.begin(m); let t = 0, log = '', since = 0, was = s.mode;
     for (; t < 240 && k.l.gate < m.course!.length; t += DT) { const g0 = k.l.gate; since = s.mode === was ? since + DT : 0; was = s.mode; s.step({ ...ZERO_INPUT, ...(s.mode === 'cruise' && since < 0.3 && t > 1 ? {} : pilot(s, m, k)) }); k.tick(); if (k.l.gate !== g0) log += ` ${k.l.gate}@${t.toFixed(0)}(${s.pos.toArray().map(Math.round)} v${s.vel.length().toFixed(0)})`; if (k.lost()) { log += ` lost ${s.mode} ${s.pos.toArray().map(Math.round)}`; break; } }
-    if (process.env.LOG) console.log(id, log, k.l.missed, s.pos.toArray().map(Math.round), s.mode);
     expect([k.l.gate, k.l.missed <= 1, `${log} missed ${k.l.missed} at ${s.pos.toArray().map(Math.round)} ${s.mode}`]).toEqual([m.course!.length, true, expect.anything()]);
   });
   it('after a mishap a mission goes on from the last ring or spot, facing the next', () => {
