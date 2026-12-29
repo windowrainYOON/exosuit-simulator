@@ -6,8 +6,13 @@ import { hash3 } from './source';
 export interface Way { half: number; cutA: number; cutB: number; p: ArrayLike<number> }
 interface Node { x: number; z: number; ways: number; out: Lane[] }
 interface Lane { tile: number; way: number; x: Float32Array; z: Float32Array; at: Float32Array; off: number; a: Node; b: Node; s0: number; s1: number; stop: boolean; axis: 0 | 1; gone?: boolean }
-export interface Car { id: number; lane: Lane; s: number; v: number; top: number; kind: number; paint: number; x: number; z: number; h: number; next: Lane | null; bend: Float32Array | null; bendLen: number; brake: boolean; t: number }
+export interface Car { id: number; lane: Lane; s: number; v: number; top: number; kind: number; paint: number; x: number; z: number; h: number; next: Lane | null; bend: Float32Array | null; bendLen: number; brake: boolean; t: number; /** m driven, turn of the front wheels (rad), nose down (rad). */ run: number; steer: number; dip: number }
 
+/** Which car: model * 16 + colour. 0 sedan, 1 SUV, 2 hatchback, 3 minivan, 4 pickup; colours 0-9, 10 = yellow cab (sedans). q, r: 0..1. */
+export const MODELS = 5;
+export function carCode(q: number, r: number): number {
+  const kind = q < 0.42 ? 0 : q < 0.64 ? 1 : q < 0.8 ? 2 : q < 0.91 ? 3 : 4; return kind * 16 + (kind === 0 && (q * 53) % 1 < 0.42 ? 10 : Math.floor(((r * 91) % 1) * 10));
+}
 export const LANE = { edge: 2.2, wide: 3.1 }; // as painted (ROAD_FRAG)
 /** Middles of the lanes, m right of the centre line; negative ones run the other way. One lane: a one-way street. */
 export function lanesOf(half: number): number[] {
@@ -44,7 +49,7 @@ export class Traffic {
     });
   }
   private put(lane: Lane, s: number) {
-    const q = this.rnd(), r = this.rnd(), c: Car = { id: this.ids++, lane, s, v: 6, top: 8.5 + this.rnd() * 3.5, kind: q < 0.5 ? 0 : q < 0.8 ? 1 : 2, paint: r < 0.3 && q < 0.8 ? 10 : Math.floor(this.rnd() * 10), x: 0, z: 0, h: 0, next: null, bend: null, bendLen: 0, brake: false, t: 0 };
+    const code = carCode(this.rnd(), this.rnd()), c: Car = { id: this.ids++, lane, s, v: 6, top: 8.5 + this.rnd() * 3.5, kind: code >> 4, paint: code % 16, x: 0, z: 0, h: 0, next: null, bend: null, bendLen: 0, brake: false, t: 0, run: this.rnd() * 9, steer: 0, dip: 0 };
     this.place(c, true); this.cars.push(c);
   }
   remove(tile: number) {
@@ -66,7 +71,8 @@ export class Traffic {
       const u = Math.max(0, Math.min(0.9999, 1 - (c.lane.s0 - c.s) / c.bendLen)) * 12, i = Math.floor(u), f = u - i, b = c.bend;
       p[0] = b[i * 2] + (b[i * 2 + 2] - b[i * 2]) * f; p[1] = b[i * 2 + 1] + (b[i * 2 + 3] - b[i * 2 + 1]) * f; h = Math.atan2(b[i * 2 + 2] - b[i * 2], b[i * 2 + 3] - b[i * 2 + 1]);
     } else { c.bend = null; h = this.on(c.lane, c.s, p)[2]; }
-    c.x = p[0]; c.z = p[1]; c.h = snap ? h : c.h + wrap(h - c.h) * Math.min(1, dt * 7);
+    const was = c.h; c.x = p[0]; c.z = p[1]; c.h = snap ? h : c.h + wrap(h - c.h) * Math.min(1, dt * 7);
+    if (dt > 0) { const go = c.v * dt, to = go > 0.004 ? Math.max(-0.6, Math.min(0.6, Math.atan((wrap(c.h - was) / go) * 2.7))) : c.steer; c.run += go; c.steer += (to - c.steer) * Math.min(1, dt * 6); }
   }
   private choose(c: Car): Lane | null {
     const l = c.lane, h0 = this.on(l, l.at[l.at.length - 1], this.tmp2)[2]; let sum = 0, pick: Lane | null = null, home: Lane | null = null;
@@ -103,7 +109,7 @@ export class Traffic {
       }
       if (c.bend) want = Math.min(want, Math.abs(wrap(this.on(l, l.s0, this.tmp2)[2] - c.h)) > 0.3 ? 4.8 : c.top);
       want = Math.min(want, Math.sqrt(2 * SLOW * Math.max(0, gap - 1.4)));
-      const dv = want - c.v; c.v = Math.max(0, c.v + (dv > 0 ? Math.min(dv, ACC * dt) : Math.max(dv, -HARD * dt))); c.brake = dv < -0.25 || (c.v < 0.3 && want < 0.5);
+      const dv = want - c.v; c.v = Math.max(0, c.v + (dv > 0 ? Math.min(dv, ACC * dt) : Math.max(dv, -HARD * dt))); const pull = dv < -0.02 ? Math.max(dv / dt, -HARD) : dv > 0.02 ? ACC : 0; c.dip += (pull * -0.0042 - c.dip) * Math.min(1, dt * 5); c.brake = dv < -0.25 || (c.v < 0.3 && want < 0.5);
       c.s += c.v * dt;
       if (c.s >= l.s1) {
         const n = c.next; if (!n) { this.again(c, x, z, R, true); continue; }

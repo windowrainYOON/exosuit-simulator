@@ -43,6 +43,13 @@ SOFTWARE.
 - `public/city/surfaces.webp`: made from ambientCG textures (https://ambientcg.com) as packaged by OSM2World-default-style, both CC0 1.0.
 - `public/city/facade*.webp`: made from ambientCG's Facade materials 018A, 019A, 020A, 022A, 024A, 025A (https://ambientcg.com), CC0 1.0.
 
+- `public/city/paving-*.webp` (`scripts/city/ground.py`): ambientCG PavingStones112 and PavingStones109 (https://ambientcg.com), CC0 1.0.
+
+## Cars and street furniture
+
+- **"Generic passenger car pack"** by Comrade1280 (https://skfb.ly/6sUFy), licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/): five of its cars in `public/city/things.bin` and `cars*.webp`. Changed (`scripts/city/street-things.*`): scaled, simplified, repainted in colours of our own, pictures made smaller, a cab's roof light added.
+- `public/city/things.bin`, `things-*.webp`: Poly Haven fire hydrant, metal trash can, trash bags, utility box, concrete road barrier and street_lamp_01 (https://polyhaven.com), CC0 1.0, simplified.
+
 ## Drone models
 
 - **aircraft-models** (https://github.com/amvlab/aircraft-models), © 2026 amvlab, Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/): the logo-free `drone` and `EVTOL` models (`scripts/drones/lib/`), used as the delivery drone and the air taxi. Changed: scaled up, simplified, texture turned into vertex colours, rotors split off to turn, lamps and own paint added, a light version made.

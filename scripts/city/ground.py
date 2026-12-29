@@ -28,3 +28,11 @@ for i, n in enumerate(('oak', 'ash')):
     x = np.asarray(Image.open(f'{T}leaves/{n}_color.png').convert('RGBA').resize((256, 256), Image.LANCZOS)).copy(); k = nd.distance_transform_edt(x[..., 3] < 128, return_distances=False, return_indices=True); x[..., :3] = x[..., :3][k[0], k[1]]; o[:256, i * 256:(i + 1) * 256] = x
 for i, n in enumerate(('color', 'normal')): o[256:, i * 256:(i + 1) * 256] = np.asarray(Image.open(f'{T}bark/oak_{n}_1k.jpg').convert('RGBA').resize((256, 256), Image.LANCZOS))
 Image.fromarray(o).save(f'{OUT}/tree-near.webp', quality=84, method=6, exact=True)
+# The pavement, in more detail: ambientCG PavingStones112 (slabs of 0.6 m, 3 m a side) and PavingStones109 (bricks, 2 m), CC0. a: colour (mean .25 linear); b: normal x, y, roughness * ambient light in the joints
+R = f'{D}/ambientcg-materials-paving-stones-5/'
+for tail, S, q in (('', 2048, 74), ('-low', 1024, 76)):
+    A, B = [], []
+    for n in (112, 109):
+        g = lambda k: np.asarray(Image.open(f'{R}PavingStones{n}/2K-JPG/PavingStones{n}_2K-JPG_{k}.jpg').convert('RGB').resize((S, S), Image.LANCZOS), float) / 255
+        x = lin(g('Color')) * (0.35 + 0.65 * g('AmbientOcclusion')[..., :1]); x = x / x.reshape(-1, 3).mean(0).mean() * .25; N = g('NormalGL'); A.append(srgb(np.clip(x, 0, 1))); B.append(np.dstack([N[..., 0], N[..., 1], g('Roughness')[..., 0]])); print(n, 'mean', x.reshape(-1, 3).mean(0).round(3), 'rough', g('Roughness')[..., 0].mean().round(2))
+    for nm, X, Q in (('a', A, q), ('b', B, q + 4)): Image.fromarray((np.clip(np.vstack(X), 0, 1) * 255 + .5).astype('uint8')).save(f'{OUT}/paving-{nm}{tail}.webp', quality=Q, method=6)

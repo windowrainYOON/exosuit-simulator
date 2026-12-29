@@ -7,14 +7,15 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Solid } from '../camwall';
-import { TILE, TILE_SPAN, tileSlot } from './constants';
-import { tileKey, tileOf, type BuildingMesh } from './mesh';
+import { TILE, TILE_SPAN, tileSlot, WALK_H } from './constants';
+import { inside, tileKey, tileOf, type BuildingMesh } from './mesh';
 import * as S from './shaders';
 import { HOURS, type Hour } from './times';
 import { finishOf, jitter, type Source } from './source';
 import type { RoadMesh } from './streets';
 import { CLOSEUP, Guard, nearTrees, radii, wanted } from './closeup';
-import { Traffic, type Way } from './traffic';
+import { Copies, loadModels } from './things';
+import { MODELS, Traffic, type Way } from './traffic';
 
 export type Quality = 'low' | 'high';
 interface Level { near: number; park: number; far: number; detail: 1 | 2; shade: number; cell: number; sky: number; env: number; surf: number; cars: number; trees: number; workers: number; lod: number[] }
@@ -45,7 +46,7 @@ export interface CityInput {
   /** The same as classes, for the workers: bit 0 park, bit 1 water. */
   mask: Uint8Array; mw: number; mh: number;
 }
-interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; lamps: Float32Array; tris: number; walls: Solid[] }
+interface NearTile { group: THREE.Mesh[]; fade: number; trees: Float32Array; cars: Float32Array; lamps: Float32Array; things: Float32Array; walks: { r: Float32Array[]; b: number[] }[]; tris: number; walls: Solid[] }
 const MOVING = 48; // places for cars under way in front of the parked ones, per model
 interface FarTile { m: THREE.Mesh<THREE.InstancedBufferGeometry>; x: number; z: number; counts: number[] }
 
@@ -61,7 +62,7 @@ export async function createCity(renderer: THREE.WebGLRenderer, scene: THREE.Sce
 async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Group, undo: (() => void)[], input: CityInput, quality: Quality, hour: Hour) {
   const L = { ...LEVEL[quality] }, base = `${import.meta.env.BASE_URL}city/`, sunDir = new THREE.Vector3(); let T = HOURS[hour];
   const img = async (n: string) => { const r = await fetch(base + n); if (!r.ok) throw new Error(`${n}: ${r.status}`); return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none' }); };
-  const tail = quality === 'low' ? '-low.webp' : '.webp', [surfImg, treeImg, treeNImg, facImg, facNImg, gaImg, gbImg, treeTexImg] = await Promise.all([`surfaces${tail}`, 'tree-color.webp', 'tree-normal.webp', `facade${tail}`, `facade-n${tail}`, `ground-a${tail}`, `ground-b${tail}`, 'tree-near.webp'].map(img));
+  const tail = quality === 'low' ? '-low.webp' : '.webp', [surfImg, treeImg, treeNImg, facImg, facNImg, gaImg, gbImg, treeTexImg, paImg, pbImg] = await Promise.all([`surfaces${tail}`, 'tree-color.webp', 'tree-normal.webp', `facade${tail}`, `facade-n${tail}`, `ground-a${tail}`, `ground-b${tail}`, 'tree-near.webp', `paving-a${tail}`, `paving-b${tail}`].map(img));
 
   // ---------------------------------------------------------------- textures
   const tilesData = new Uint8Array(TILE_SPAN * TILE_SPAN), tilesTex = new THREE.DataTexture(tilesData, TILE_SPAN, TILE_SPAN, THREE.RedFormat);
@@ -96,11 +97,12 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     return { a: tex(A, THREE.RGBAFormat), b: tex(B, THREE.RGFormat) };
   })();
   // The ground from close by (scripts/city/ground.py): colour; normal x, normal y, roughness.
-  const [groundA, groundB] = [gaImg, gbImg].map((p) => {
-    const N = quality === 'low' ? 512 : 1024, layers = 6, c = new OffscreenCanvas(N, N * layers), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(p, 0, 0, N, N * layers);
+  const stack = (p: ImageBitmap, layers: number) => {
+    const N = p.width, c = new OffscreenCanvas(N, N * layers), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(p, 0, 0, N, N * layers);
     const t = new THREE.DataArrayTexture(new Uint8Array(g.getImageData(0, 0, N, N * layers).data.buffer), N, N, layers); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true;
     t.anisotropy = Math.min(quality === 'high' ? 8 : 4, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; t.onUpdate = () => { t.image.data = null as unknown as Uint8Array<ArrayBuffer>; }; return t;
-  });
+  };
+  const groundA = stack(gaImg, 6), groundB = stack(gbImg, 6), paveA = stack(paImg, 2), paveB = stack(pbImg, 2);
   const pic = (b: ImageBitmap) => { const t = new THREE.Texture(b); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; };
   const treeTex = pic(treeImg), treeNTex = pic(treeNImg), treeNearTex = pic(treeTexImg); treeNearTex.anisotropy = 4;
   // Map picture -> classes (park, water, road), so that they can be blended and mipmapped.
@@ -154,14 +156,15 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     uHaze: { value: 0 }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uCells: { value: quality === 'low' ? 3 : 6 },
     uSuitMap: { value: suitRT ? suitRT.texture : blob }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
     uMask: { value: maskRT.texture }, uMaskRect: { value: new THREE.Vector4(...input.rect) },
-    uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars }, uTreeNear: { value: new THREE.Vector2() }, uClose: { value: 0 }, uGA: { value: groundA }, uGB: { value: groundB }, uTreeTex: { value: treeNearTex },
+    uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars }, uCarNear: { value: 0 }, uThings: { value: 0 }, uCarTex: { value: null as THREE.Texture | null }, uThingA: { value: null as THREE.Texture | null }, uThingB: { value: null as THREE.Texture | null }, uTreeNear: { value: new THREE.Vector2() }, uClose: { value: 0 }, uGA: { value: groundA }, uGB: { value: groundB }, uPA: { value: paveA }, uPB: { value: paveB }, uTreeTex: { value: treeNearTex },
     uPaint: { value: PAINT.map((c) => new THREE.Color(c)) },
   };
   const mat = (name: string, vertexShader: string, fragmentShader: string, extra: THREE.ShaderMaterialParameters = {}) =>
     new THREE.ShaderMaterial({ name, uniforms: { ...U, uFade: { value: 1 } }, vertexShader, fragmentShader, ...extra });
   const farMat = mat('city-far', S.FAR_VERT, S.facadeFrag(0), { side: THREE.DoubleSide }), nearMat = mat('city-near', S.NEAR_VERT, S.facadeFrag(L.detail));
   const groundMat = mat('city-ground', S.GROUND_VERT, S.groundFrag(quality === 'high'));
-  const roadMat = mat('city-road', S.ROAD_VERT, S.ROAD_FRAG), mappedMat = mat('city-streets', S.ROAD_VERT, S.ROAD_FRAG, { defines: { MAPPED: 1 } }), treeMat = mat('city-trees', S.TREE_VERT, S.TREE_FRAG, { side: THREE.DoubleSide }), carMat = mat('city-cars', S.CAR_VERT, S.CAR_FRAG);
+  const roadMat = mat('city-road', S.ROAD_VERT, S.ROAD_FRAG), mappedMat = mat('city-streets', S.ROAD_VERT, S.ROAD_FRAG, { defines: { MAPPED: 1 } }), treeMat = mat('city-trees', S.TREE_VERT, S.TREE_FRAG, { side: THREE.DoubleSide });
+  const carMat = (axle: [number, number, number], close: boolean) => { const m = mat('city-cars', S.CAR_VERT, S.CAR_FRAG, { side: THREE.DoubleSide, ...(close ? { defines: { NEAR: 1 } } : {}) }); Object.assign(m.uniforms, { uAxle: { value: new THREE.Vector3(...axle) } }); return m; };
 
   // ---------------------------------------------------------------- ground and far buildings
   const ground = new THREE.Mesh(fan(), groundMat);
@@ -256,11 +259,31 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   };
   const trees = pool(new THREE.PlaneGeometry(2, 2), treeMat, 'iTree', [{ m: castMat(true), order: 5 }]);
   const lit = () => T.lights > 0.3, glow = (d: string) => mat('city-glow', S.GLOW_VERT, S.GLOW_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.AdditiveBlending, defines: { [d]: 1 } });
-  const carCast = { m: castMat(false), order: 5 }, headlamps = { m: glow('HEADLAMP'), order: 6, when: lit }, carPools = CARS.map((c) => pool(vehicle(c), carMat, 'iCar', [carCast, headlamps], MOVING));
+  // Cars: one mesh per model, and one for the shadows and the light in front of all of them. They come when their models are there.
+  const carFlat = pool(new THREE.PlaneGeometry(2, 2), castMat(false), 'iCar', [{ m: glow('HEADLAMP'), order: 6, when: lit }], MOVING * 2); carFlat.mesh.renderOrder = 5;
+  const carPools: ReturnType<typeof pool>[] = [], carNear: Copies[] = [], stands: Copies[] = []; let standFlat: Copies | null = null;
+  const img2 = async (n: string) => createImageBitmap(await (await fetch(base + n)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  Promise.all([loadModels(`${base}things.bin`), img2(`cars${tail}`), img2('things-a.webp'), img2('things-b.webp')]).then(([models, c, a, b]) => {
+    U.uCarTex.value = stack(c, 7); U.uThingA.value = stack(a, 6); U.uThingB.value = stack(b, 6); undo.push(() => [U.uCarTex, U.uThingA, U.uThingB].forEach((u) => u.value?.dispose()));
+    for (const m of models) {
+      if (m.level === 1) carPools.push(pool(m.geo, carMat(m.axle, false), 'iCar', [], MOVING));
+      else if (m.level === 0) { const k = new Copies(m.geo, carMat(m.axle, true), ['iCar', 'iMove'], 40); carNear.push(k); root.add(k.mesh); }
+      else { const k = new Copies(m.geo, mat('city-things', S.THING_VERT, S.THING_FRAG, { side: THREE.DoubleSide }), ['iThing'], 64); stands.push(k); root.add(k.mesh); }
+    }
+    standFlat = new Copies(new THREE.PlaneGeometry(2, 2), mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, defines: { THING: 1 } }), ['iThing'], 200, 5); root.add(standFlat.mesh);
+    carX = 1e9;
+  }).catch((e) => console.error('cars:', e));
+  // How far the pavement lifts what stands at (x, z); eased, as one steps up a kerb.
+  let lift = 0;
+  function step(x: number, z: number, dt: number) {
+    let up = 0; const t = near.get(tileKey(tileOf(x), tileOf(z)));
+    if (t) for (const w of t.walks) if (x > w.b[0] && x < w.b[1] && z > w.b[2] && z < w.b[3] && inside(x, z, w.r)) { up = WALK_H; break; }
+    lift += (up - lift) * Math.min(1, dt * 12); return lift;
+  }
   const lamps = pool(lampPost(), mat('city-lamps', S.LAMP_VERT, S.LAMP_FRAG), 'iLamp', [{ m: glow('POOL'), order: 6, when: lit }, { m: glow('GLARE'), order: 7, when: lit }]);
 
   // ---------------------------------------------------------------- near tiles
-  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array; lamps: Float32Array; walls: Solid[]; ways: Way[] }[] = [];
+  const near = new Map<number, NearTile>(), asked = new Set<number>(), ready: { tx: number; tz: number; mapped: boolean; buildings: BuildingMesh; roads: RoadMesh; trees: Float32Array; cars: Float32Array; lamps: Float32Array; things: Float32Array; walks: Float32Array[][]; walls: Solid[]; ways: Way[] }[] = [];
   const workers: { w: Worker; jobs: number; ready: boolean }[] = []; undo.push(() => workers.forEach((s) => s.w.terminate()));
   workers.push(...Array.from({ length: Math.min(L.workers, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) }, () => ({ w: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }), jobs: 0, ready: false })));
   let carX = 1e9, carZ = 1e9, shadeBusy = false, shadeAt: [number, number] | null = null, shadeData: Uint16Array | null = null, poolsStale = false, err = '';
@@ -301,7 +324,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     g.setAttribute(n, b);
   };
   function install(d: (typeof ready)[number]) {
-    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, lamps: d.lamps, tris: 0, walls: d.walls }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
+    const k = tileKey(d.tx, d.tz), t: NearTile = { group: [], fade: 0, trees: d.trees, cars: d.cars, lamps: d.lamps, things: d.things, walks: d.walks.map((r) => { const o = r[0], b = [Infinity, -Infinity, Infinity, -Infinity]; for (let i = 0; i < o.length; i += 2) { b[0] = Math.min(b[0], o[i]); b[1] = Math.max(b[1], o[i]); b[2] = Math.min(b[2], o[i + 1]); b[3] = Math.max(b[3], o[i + 1]); } return { r, b }; }), tris: 0, walls: d.walls }, c = new THREE.Vector3((d.tx + 0.5) * TILE, 0, (d.tz + 0.5) * TILE);
     asked.delete(k);
     const add = (g: THREE.BufferGeometry, m: THREE.ShaderMaterial, index: Uint32Array, order: number) => {
       const small = g.attributes.position.count < 65536, ib = new THREE.BufferAttribute(small ? Uint16Array.from(index) : index, 1);
@@ -341,19 +364,42 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   }
 
   // ---------------------------------------------------------------- cars under way, and the detail close to the suit
-  const traffic = new Traffic(), under = CARS.map(() => new Float32Array(MOVING * 4)), guard = new Guard(); let on = false, gate = 0, forest: Awaited<ReturnType<typeof nearTrees>> | null = null, last = 0, lookT = 0, share = 1;
+  const traffic = new Traffic(), under = Array.from({ length: MODELS }, () => new Float32Array(MOVING * 4)), underAll = new Float32Array(MOVING * 8), parked: { d: number; c: Float32Array }[] = [], guard = new Guard(); let on = false, gate = 0, forest: Awaited<ReturnType<typeof nearTrees>> | null = null, last = 0, lookT = 0, share = 1;
   nearTrees(base, (level, tint, leaf) => { const m = mat('city-tree-near', S.NEARTREE_VERT, S.NEARTREE_FRAG, { side: THREE.DoubleSide }); Object.assign(m.uniforms, { uLevel: { value: level }, uLeafTint: { value: tint }, uLeafKind: { value: leaf } }); return m; })
     .then((f) => { forest = f; root.add(f.root); }).catch((e) => console.error('trees:', e)); // the pictures stay
   const goal = [0, 0], N0 = quality === 'low' ? CLOSEUP.low : CLOSEUP.high_, close: { d: number; t: Float32Array }[] = [];
   function drive(dt: number, x: number, z: number, walker: { x: number; z: number } | null) {
     const R = L.cars + 55; if (dt > 0) for (let left = Math.min(dt, 0.1); left > 1e-4; left -= 1 / 30) traffic.step(Math.min(left, 1 / 30), x, z, R, walker);
-    const n = CARS.map(() => 0);
-    for (const c of traffic.cars) { if (n[c.kind] >= MOVING || (c.x - x) ** 2 + (c.z - z) ** 2 > (L.cars + 12) ** 2) continue; under[c.kind].set([c.x, c.z, c.h, c.paint + (c.brake ? 0.5 : 0.3)], n[c.kind]++ * 4); }
-    carPools.forEach((p, i) => p.move(under[i], n[i]));
+    const n = under.map(() => 0), near2 = (U.uCarNear.value + 1) ** 2; let all = 0; if (!carPools.length) return; for (const k of carNear) k.begin();
+    for (const c of traffic.cars) { if (n[c.kind] >= MOVING || (c.x - x) ** 2 + (c.z - z) ** 2 > (L.cars + 12) ** 2) continue;
+      const w = c.paint + (c.brake ? 0.5 : 0.3), v = under[c.kind], o = n[c.kind]++ * 4; v[o] = c.x; v[o + 1] = c.z; v[o + 2] = c.h; v[o + 3] = w; if (all < MOVING * 2) underAll.set(v.subarray(o, o + 4), all++ * 4);
+      if ((c.x - x) ** 2 + (c.z - z) ** 2 < near2) carNear[c.kind].add(c.x, c.z, c.h, w, c.run, c.steer, c.dip);
+    }
+    if (near2 > 1) for (const { c } of parked) if ((c[0] - x) ** 2 + (c[1] - z) ** 2 < near2) { const k = c[3] >> 4; carNear[k].add(c[0], c[1], c[2], c[3] % 16, 0, Math.sin(c[0] * 7) * 0.25); }
+    for (const k of carNear) k.end(); carPools.forEach((p, i) => p.move(under[i], n[i])); carFlat.move(underAll, all);
+  }
+  let aroundT = 0; const carGoal = [0], stand: Float32Array[] = [];
+  /** Detailed cars and the things on the pavement around the camera. */
+  function around(real: number, camera: THREE.Camera) {
+    const cx = camera.position.x, cz = camera.position.z, go = (v: number, to: number) => (Math.abs(to - v) < 0.05 ? to : v + THREE.MathUtils.clamp(to - v, -45 * real, 28 * real));
+    if ((aroundT -= real) <= 0 && standFlat && (on || U.uThings.value > 0)) {
+      aroundT = 0.2; parked.length = stand.length = 0; const R = N0.carReach + 6, S2 = (N0.things + 5) ** 2, d: number[] = [];
+      for (const t of near.values()) {
+        for (let i = 0; i < t.cars.length; i += 4) { const q = Math.hypot(t.cars[i] - cx, t.cars[i + 1] - cz); if (q < R) { parked.push({ d: q, c: t.cars.subarray(i, i + 4) }); d.push(q); } }
+        for (let i = 0; i < t.things.length; i += 4) if ((t.things[i] - cx) ** 2 + (t.things[i + 1] - cz) ** 2 < S2) stand.push(t.things.subarray(i, i + 4));
+        for (let i = 0; i < t.lamps.length; i += 4) if ((t.lamps[i] - cx) ** 2 + (t.lamps[i + 1] - cz) ** 2 < S2) stand.push(Float32Array.of(t.lamps[i], t.lamps[i + 1], t.lamps[i + 2], 5 + t.lamps[i + 3] * 0.98));
+      }
+      for (const c of traffic.cars) { const q = Math.hypot(c.x - cx, c.z - cz); if (q < R) d.push(q); }
+      d.sort((a, b) => a - b); carGoal[0] = radii(d, 0, Math.round(N0.cars * share), N0.carReach)[1];
+      for (const k of [...stands, standFlat]) k.begin(); for (const s of stand) { stands[Math.floor(s[3]) % 8].add(s[0], s[1], s[2], s[3]); standFlat.add(s[0], s[1], s[2], s[3]); } for (const k of [...stands, standFlat]) k.end();
+    }
+    U.uCarNear.value = go(U.uCarNear.value, on ? carGoal[0] : 0); U.uThings.value = go(U.uThings.value, on ? N0.things : 0);
+    if (!on && U.uThings.value === 0 && standFlat && standFlat.count) for (const k of [...stands, standFlat]) { k.begin(); k.end(); }
   }
   function closeup(dt: number, real: number, camera: THREE.Camera, speed: number, height: number) {
     on = share > 0 && wanted(on, speed, height); gate = THREE.MathUtils.clamp(gate + (on ? real : -real) * 1.4, 0, 1); U.uClose.value = gate * gate * (3 - 2 * gate);
     if (on && gate === 1) { guard.add(real * 1000); share = Math.min(share, guard.share); } else guard.rest();
+    around(real, camera);
     if (!forest) return; const near2 = U.uTreeNear.value, cx = camera.position.x, cz = camera.position.z;
     if ((lookT -= real) <= 0 && (on || near2.y > 0)) {
       lookT = 0.2; close.length = 0; const reach = Math.max(N0.reach, near2.y) + 8;
@@ -389,6 +435,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       carX = lead.x; carZ = lead.z;
       const R = (L.cars + 80) ** 2; let m = 0;
       for (const t of near.values()) for (let i = 0; i < t.cars.length; i += 4) if ((t.cars[i] - carX) ** 2 + (t.cars[i + 1] - carZ) ** 2 < R) m++;
+      carFlat.fill(carsOf(), m, (v, o) => { v[o + 3] %= 16; return (v[o] - carX) ** 2 + (v[o + 1] - carZ) ** 2 < R; });
       carPools.forEach((p, i) => p.fill(carsOf(), m, (v, o) => { const code = v[o + 3]; v[o + 3] = code % 16; return Math.floor(code / 16) === i && (v[o] - carX) ** 2 + (v[o + 1] - carZ) ** 2 < R; }));
     }
     if ((scanT -= dt) <= 0) {
@@ -442,7 +489,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   function* treesOf() { for (const t of near.values()) yield t.trees; }
   function* lampsOf() { for (const t of near.values()) yield t.lamps; }
   function* carsOf() { for (const t of near.values()) yield t.cars; }
-  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, treeNearTex, groundA, groundB, blob, maskRT, skyRT, envRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); pmRT?.dispose(); });
+  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, treeNearTex, groundA, groundB, paveA, paveB, blob, maskRT, skyRT, envRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); pmRT?.dispose(); });
   /** Last resort before the old look: a short reach, few trees and cars. */
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
@@ -451,9 +498,10 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   return {
     lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, sunDir,
     get environment() { return pmRT!.texture; }, get suit() { return T.suit; },
-    setHour(h: Hour) { setHour(h); trees.lights(); lamps.lights(); carPools.forEach((p) => p.lights()); },
+    step,
+    setHour(h: Hour) { setHour(h); trees.lights(); lamps.lights(); carFlat.lights(); },
     /** For tests and the tuning panel. */
-    stats: () => ({ cars: carPools.map((p) => p.mesh.geometry.instanceCount), far: far.reduce((a, t) => a + (t.m.visible ? t.m.geometry.instanceCount * 6 : 0), 0), farMeshes: far.filter((t) => t.m.visible).length, near: near.size, moving: traffic.cars.length, close: gate, share, closeTris: forest?.tris() ?? 0, treeR: U.uTreeNear.value.toArray(), asked: asked.size, queued: ready.length, tris: [...near.values()].reduce((a, t) => a + t.tris, 0), trees: trees.mesh.geometry.instanceCount, error: err }),
+    stats: () => ({ cars: carPools.map((p) => p.mesh.geometry.instanceCount), far: far.reduce((a, t) => a + (t.m.visible ? t.m.geometry.instanceCount * 6 : 0), 0), farMeshes: far.filter((t) => t.m.visible).length, near: near.size, moving: traffic.cars.length, close: gate, share, closeTris: forest?.tris() ?? 0, treeR: U.uTreeNear.value.toArray(), carNear: carNear.map((k) => k.count), carR: U.uCarNear.value, things: stands.map((k) => k.count), asked: asked.size, queued: ready.length, tris: [...near.values()].reduce((a, t) => a + t.tris, 0), trees: trees.mesh.geometry.instanceCount, error: err }),
     /** Is the tile at (x, z) drawn in detail? (tests) */
     has: (x: number, z: number) => near.has(tileKey(tileOf(x), tileOf(z))),
     uniforms: U,
@@ -498,43 +546,10 @@ function blobTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-// ---------------------------------------------------------------- cars: the engine's vehicle(), with fewer parts
+// ---------------------------------------------------------------- colours of the cars
 const PAINT = [0xc9c9c5, 0xc9c9c5, 0x141518, 0x141518, 0x9a9da1, 0x9a9da1, 0x63686e, 0x1f3a6e, 0x7c1a1a, 0xb0a27c, 0xe0a010];
-// Cars are drawn through stations along their length (m from the middle, front positive): height of the shoulder, height and half width of the top.
-const CARS: { w: number; wheels: number; at: [number, number, number, number][] }[] = [
-  { w: 0.92, wheels: 1.42, at: [[-2.36, 0.62, 0.66, 0.6], [-2.28, 0.86, 0.94, 0.72], [-1.62, 0.94, 1.02, 0.74], [-0.9, 0.95, 1.4, 0.6], [-0.2, 0.93, 1.46, 0.6], [0.35, 0.92, 1.4, 0.6], [1.15, 0.9, 0.98, 0.74], [2.0, 0.78, 0.84, 0.72], [2.32, 0.6, 0.66, 0.6]] },
-  { w: 0.95, wheels: 1.4, at: [[-2.26, 0.7, 0.8, 0.66], [-2.2, 1.0, 1.1, 0.72], [-1.85, 1.04, 1.6, 0.62], [-0.8, 1.04, 1.7, 0.63], [0.1, 1.02, 1.67, 0.63], [0.45, 1.02, 1.58, 0.63], [1.12, 1.0, 1.1, 0.76], [2.0, 0.9, 0.98, 0.74], [2.24, 0.66, 0.74, 0.62]] },
-  { w: 1.0, wheels: 1.75, at: [[-2.75, 1.1, 2.0, 0.8], [-2.7, 1.12, 2.26, 0.82], [-1.5, 1.14, 2.36, 0.82], [0, 1.14, 2.36, 0.82], [0.95, 1.13, 2.3, 0.8], [1.25, 1.12, 2.15, 0.78], [1.95, 1.1, 1.24, 0.8], [2.55, 0.96, 1.05, 0.76], [2.74, 0.66, 0.74, 0.66]] },
-];
-/** A lamp post: a mast, an arm over the road (+z), the head at its end. */
+/** A lamp post from further off, at the size of the model (3.87 m): foot, post, crossbar, lantern, cap. */
 function lampPost() {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-  return mergeGeometries([box(0.3, 0.9, 0.3, 0, 0.45, 0), box(0.14, 8.4, 0.14, 0, 4.2, 0), box(0.08, 0.08, 1.7, 0, 8.36, 0.8), box(0.26, 0.12, 0.7, 0, 8.3, 1.8)].map((g) => { g.deleteAttribute('uv'); return g; }));
-}
-function vehicle({ w, wheels, at }: (typeof CARS)[number]) {
-  const body = [1, 1, 1], glass = [0.03, 0.04, 0.05], black = [0.03, 0.03, 0.032], lamp = [0.7, 0.7, 0.66], M = 10;
-  const pos: number[] = [], idx: number[] = [], tint: number[][] = [];
-  for (const [z, sh, top, tw] of at) {
-    const end = z === at[0][0] || z === at[at.length - 1][0] ? 0.93 : 1, cabin = top - sh > 0.25, half = [[0.86 * w, 0.24], [w, 0.5], [w * 0.985, sh], [cabin ? tw * 1.08 : tw * 1.12, cabin ? top - 0.1 : (sh + top) / 2 + 0.02], [tw * 0.8, top]];
-    for (const [x, y] of half) pos.push(x * end, y, z);
-    for (const [x, y] of half.slice().reverse()) pos.push(-x * end, y, z);
-  }
-  const high = (i: number) => at[i][2] - at[i][1] > 0.25;
-  for (let i = 0; i + 1 < at.length; i++) for (let j = 0; j < M; j++) { // j: 0 sill, 1 door, 2 side window, 3 roof edge, 4 top, then mirrored; 9 floor
-    const a = i * M + j, b = i * M + ((j + 1) % M), c = a + M, d = b + M, s = j < 5 ? j : 8 - j, both = high(i) && high(i + 1), one = high(i) !== high(i + 1);
-    if (j === M - 1) continue;
-    idx.push(a, b, c, b, d, c);
-    const col = s === 0 ? black : s === 2 && (both || one) ? glass : s > 2 && one ? glass : body; tint.push(col, col);
-  }
-  for (const [i, f] of [[0, 1], [at.length - 1, -1]]) for (let k = 1; k < M - 1; k++) { idx.push(i * M, i * M + (f > 0 ? k + 1 : k), i * M + (f > 0 ? k : k + 1)); tint.push(k === 1 || k === 8 ? black : body); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const o = g.toNonIndexed(), rgb = new Float32Array(o.attributes.position.count * 3); tint.forEach((c, t) => { for (let k = 0; k < 3; k++) rgb.set(c, (t * 3 + k) * 3); });
-  o.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-  const add = (p: THREE.BufferGeometry, c: number[]) => { const q = p.index ? p.toNonIndexed() : p, n = q.attributes.position.count, v = new Float32Array(n * 3); for (let i = 0; i < n; i++) v.set(c, i * 3); q.setAttribute('color', new THREE.BufferAttribute(v, 3)); q.deleteAttribute('uv'); return q; };
-  const parts = [o], front = at[at.length - 1], back = at[0];
-  for (const sx of [-1, 1]) {
-    for (const z of [wheels, -wheels]) parts.push(add(new THREE.CircleGeometry(0.36, 10).rotateY((sx * Math.PI) / 2).translate(sx * (w + 0.012), 0.36, z), [0.012, 0.012, 0.012]), add(new THREE.CircleGeometry(0.2, 8).rotateY((sx * Math.PI) / 2).translate(sx * (w + 0.02), 0.36, z), [0.3, 0.3, 0.31]));
-    parts.push(add(new THREE.PlaneGeometry(0.36, 0.13).rotateX(-0.25).translate(sx * w * 0.66, front[1] + 0.01, front[0] + 0.03), lamp), add(new THREE.PlaneGeometry(0.32, 0.13).rotateY(Math.PI).translate(sx * w * 0.68, back[1] - 0.02, back[0] - 0.03), [0.35, 0.02, 0.02]));
-  }
-  return mergeGeometries(parts);
+  const rod = (r0: number, r1: number, y0: number, y1: number, n = 6) => new THREE.CylinderGeometry(r1, r0, y1 - y0, n, 1, true).translate(0, (y0 + y1) / 2, 0);
+  return mergeGeometries([rod(0.13, 0.09, 0, 0.75), rod(0.05, 0.04, 0.75, 3.12), new THREE.BoxGeometry(0.68, 0.03, 0.03).translate(0, 2.72, 0), rod(0.09, 0.19, 3.13, 3.5, 4), rod(0.23, 0.05, 3.52, 3.68, 4), rod(0.05, 0.02, 3.68, 3.87, 5)].map((g) => { g.deleteAttribute('uv'); return g; }));
 }

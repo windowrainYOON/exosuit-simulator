@@ -5,7 +5,7 @@ import { readTile, type Piece, type TileData } from './data';
 import { asPiece, buildingMesh, edgeDistance, inside, tileKey, tileOf } from './mesh';
 import { shadeMap } from './shade';
 import type { Source } from './source';
-import { buildStreets, cars, lamps, junctions, lineStreet, mappedStreets, measure, parkTrees, roadMesh, streetTrees, type Near, type Street } from './streets';
+import { buildStreets, cars, lamps, junctions, lineStreet, mappedStreets, measure, parkTrees, roadMesh, streetTrees, things, type Near, type Street } from './streets';
 
 export interface InitMsg {
   type: 'init';
@@ -87,10 +87,12 @@ async function run(data: InitMsg | TileMsg | ShadeMsg) {
     });
     const water = (x: number, z: number) => (maskAt(x, z) & 2) > 0, park = (x: number, z: number) => (maskAt(x, z) & 3) === 1;
     const green = [0, 1, 2, 3, 4].some((i) => [0, 1, 2, 3, 4].some((j) => park(cx + (i - 2) * TILE * 0.24, cz + (j - 2) * TILE * 0.24)));
+    const wood = Float32Array.from([...streetTrees(st, near, (x, z) => water(x, z) || (t ? t.roads.some((r) => inside(x, z, r)) : false)), ...(green ? parkTrees(tx, tz, park, near, onRoad) : [])]), posts = Float32Array.from(lamps(st));
+    const clear = (l: Float32Array, x: number, z: number, r: number) => { for (let i = 0; i < l.length; i += 4) if (Math.abs(l[i] - x) < r && Math.abs(l[i + 1] - z) < r) return false; return true; };
+    const stuff = data.cars ? things(st, (x, z) => clear(wood, x, z, 0.8) && clear(posts, x, z, 0.8) && !near.inside(x, z, 0.4) && !water(x, z) && !(t && t.roads.some((r) => inside(x, z, r)))) : [];
     post({
       type: 'tile', tx, tz, mapped: !!t, buildings: buildingMesh([...(t ? t.pieces : []), ...(bare.get(k) ?? []).map(asPiece)], covered, data.rich), roads: t ? mappedStreets(t, cx, cz) : roadMesh(st),
-      trees: Float32Array.from([...streetTrees(st, near, (x, z) => water(x, z) || (t ? t.roads.some((r) => inside(x, z, r)) : false)), ...(green ? parkTrees(tx, tz, park, near, onRoad) : [])]),
-      cars: Float32Array.from(data.cars ? cars(st) : []), lamps: Float32Array.from(lamps(st)),
+      trees: wood, cars: Float32Array.from(data.cars ? cars(st, stuff) : []), lamps: posts, things: Float32Array.from(stuff, (v, i) => (i % 4 === 3 && !t ? v + 8 : v)), walks: t ? t.walks.map((w) => w.map((r) => r.slice())) : [],
       walls: t ? t.pieces.map(prism) : [], ways: data.cars ? st.map((s) => ({ half: s.half, cutA: s.cutA, cutB: s.cutB, p: Float32Array.from(s.p) })) : [],
     });
   } else {

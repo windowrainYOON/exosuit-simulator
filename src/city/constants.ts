@@ -19,4 +19,8 @@ export const TILE_SPAN = 128;
 /** Where a tile is in that texture. */
 export const tileSlot = (tx: number, tz: number) => (tz + TILE_SPAN / 2) * TILE_SPAN + tx + TILE_SPAN / 2;
 /** What a street triangle is (RoadMesh.way.x); above 0: paint, and half the width of the carriageway. */
-export const STREET = { ASPHALT: -1, WALK: -2, KERB: -3 };
+export const STREET = { ASPHALT: -1, WALK: -2, KERB: -3, /** Upright side of a kerb; v = the way it faces (rad). */ FACE: -4 };
+/** How far the pavement stands above the road (m). */
+export const WALK_H = 0.16;
+/** Street lamps: the model is 3.87 m high. */
+export const LAMP_SCALE = 1.25;

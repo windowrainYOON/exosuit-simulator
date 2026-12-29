@@ -1,11 +1,11 @@
 // Streets. Manhattan: the city's own outlines of carriageways and sidewalks, with kerbs along their edges, and markings along
 // measured centre lines (scripts/nyc). Other boroughs: only the map's road graph, so carriageways as wide as the houses leave
 // room for. Then street and park trees, parked and driving cars, the same way for both.
-import { STREET, TILE } from './constants';
+import { STREET, TILE, WALK_H } from './constants';
 import earcut from 'three/src/extras/lib/earcut.js';
 import type { Line, TileData } from './data';
 import { hash3 } from './source';
-import { lanesOf } from './traffic';
+import { carCode, lanesOf } from './traffic';
 
 export interface Graph { x: ArrayLike<number>; z: ArrayLike<number>; edges: Uint32Array }
 export interface Near { /** Is (x, z) inside a building, grown by m? */ inside(x: number, z: number, m: number): boolean }
@@ -116,7 +116,7 @@ export function lineStreet(l: Line): Street {
   let len = 0; for (let i = 2; i < l.p.length; i += 2) len += Math.hypot(l.p[i] - l.p[i - 2], l.p[i + 1] - l.p[i - 1]);
   return { p: l.p, len, a: -1, b: -1, half: l.half, cutA: l.cutA, cutB: l.cutB };
 }
-/** Mapped streets of a tile around (cx, cz): asphalt and sidewalks as flat shapes, kerbs, and the paint on top. */
+/** Mapped streets of a tile around (cx, cz): asphalt, the pavement a step higher, kerb stones, and the paint on top. */
 export function mappedStreets(t: TileData, cx: number, cz: number): RoadMesh {
   const paint = roadMesh(t.lines.map(lineStreet)), pos: number[] = [], uv: number[] = [], way: number[] = [], idx: number[] = [], H = TILE / 2 - 0.05;
   const v = (x: number, y: number, z: number, u: number, k: number) => { pos.push(x, y, z); uv.push(u, 0); way.push(k, 0); return way.length / 2 - 1; };
@@ -130,16 +130,30 @@ export function mappedStreets(t: TileData, cx: number, cz: number): RoadMesh {
       idx.push(base + a, base + (up ? b : c), base + (up ? c : b));
     }
   };
-  for (const w of t.walks) shape(w, 0.01, STREET.WALK);
+  const border = (ax: number, az: number, bx: number, bz: number) => [cx - H, cx + H].some((e) => Math.sign(e - cx) * (ax - e) > 0 && Math.sign(e - cx) * (bx - e) > 0) || [cz - H, cz + H].some((e) => Math.sign(e - cz) * (az - e) > 0 && Math.sign(e - cz) * (bz - e) > 0); // the cut at the tile's border
+  /** An upright strip from a to b, y0 to y1, seen from the side of (nx, nz). */
+  const face = (ax: number, az: number, bx: number, bz: number, y0: number, y1: number, nx: number, nz: number) => {
+    const n = way.length / 2, f = Math.atan2(nx, nz); for (const [x, y, z] of [[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]]) { pos.push(x, y, z); uv.push(0.3, f); way.push(STREET.FACE, 0); }
+    if ((bz - az) * nx - (bx - ax) * nz < 0) idx.push(n, n + 1, n + 2, n, n + 2, n + 3); else idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
+  };
+  for (const w of t.walks) {
+    shape(w, WALK_H, STREET.WALK);
+    for (const [k, q] of w.entries()) { // its rim, down to the ground
+      let area = 0; for (let i = 0, n = q.length; i < n; i += 2) { const j = (i + 2) % n; area += q[i] * q[j + 1] - q[j] * q[i + 1]; }
+      const out = (area > 0 ? 1 : -1) * (k ? -1 : 1);
+      for (let i = 0, n = q.length; i < n; i += 2) { const j = (i + 2) % n, ax = q[i], az = q[i + 1], bx = q[j], bz = q[j + 1], l = Math.hypot(bx - ax, bz - az); if (l > 0.02 && !border(ax, az, bx, bz)) face(ax, az, bx, bz, 0, WALK_H, (out * (bz - az)) / l, (-out * (bx - ax)) / l); }
+    }
+  }
   for (const r of t.roads) {
     shape(r, 0.018, STREET.ASPHALT);
     // kerb and gutter: a strip on both sides of every edge that is not the cut at the tile's border
     for (const q of r) for (let i = 0, n = q.length; i < n; i += 2) {
       const j = (i + 2) % n, ax = q[i], az = q[i + 1], bx = q[j], bz = q[j + 1], l = Math.hypot(bx - ax, bz - az);
-      if (l < 0.05 || [cx - H, cx + H].some((e) => Math.sign(e - cx) * (ax - e) > 0 && Math.sign(e - cx) * (bx - e) > 0) || [cz - H, cz + H].some((e) => Math.sign(e - cz) * (az - e) > 0 && Math.sign(e - cz) * (bz - e) > 0)) continue;
+      if (l < 0.05 || border(ax, az, bx, bz)) continue;
       const nx = (bz - az) / l, nz = -(bx - ax) / l, O = 0.22, I = -0.7, e = 0.08 / l, ex = (bx - ax) * e, ez = (bz - az) * e; // (nx, nz) away from the road
-      const a = v(ax - ex + nx * I, 0.024, az - ez + nz * I, I, STREET.KERB), b = v(bx + ex + nx * I, 0.024, bz + ez + nz * I, I, STREET.KERB), c = v(bx + ex + nx * O, 0.024, bz + ez + nz * O, O, STREET.KERB), d = v(ax - ex + nx * O, 0.024, az - ez + nz * O, O, STREET.KERB);
-      idx.push(a, b, c, a, c, d);
+      const strip = (o: number, y0: number, i2: number, y1: number) => idx.push(...((a, b, c, d) => [a, b, c, a, c, d])(v(ax - ex + nx * o, y0, az - ez + nz * o, o, STREET.KERB), v(bx + ex + nx * o, y0, bz + ez + nz * o, o, STREET.KERB), v(bx + ex + nx * i2, y1, bz + ez + nz * i2, i2, STREET.KERB), v(ax - ex + nx * i2, y1, az - ez + nz * i2, i2, STREET.KERB)));
+      strip(I, 0.024, -0.005, 0.024); strip(0.005, WALK_H + 0.006, O, WALK_H + 0.006); // gutter; top of the stone
+      face(ax - ex, az - ez, bx + ex, bz + ez, 0, WALK_H + 0.006, -nx, -nz); face(ax - ex + nx * O, az - ez + nz * O, bx + ex + nx * O, bz + ez + nz * O, 0, WALK_H + 0.006, nx, nz);
     }
   }
   const n = way.length / 2, join = (a: number[], b: Float32Array) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
@@ -185,8 +199,8 @@ function noise(x: number, y: number) {
   return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
 }
 /** Parked cars along the kerbs: x, z, heading (rad), type * 16 + colour. Those under way: traffic.ts. */
-export function cars(streets: Street[]): number[] {
-  const out: number[] = [];
+export function cars(streets: Street[], hydrants: number[] = []): number[] {
+  const out: number[] = [], free = (x: number, z: number) => { for (let i = 0; i < hydrants.length; i += 4) if (hydrants[i + 3] < 1 && Math.hypot(hydrants[i] - x, hydrants[i + 1] - z) < 4.6) return false; return true; };
   for (const s of streets) {
     if (s.half < 3.6 || s.len < 30) continue;
     const both = lanesOf(s.half).length > 1; // two-way: those on the left face the other way
@@ -195,7 +209,7 @@ export function cars(streets: Street[]): number[] {
       const turn = Math.atan2(dx, dz);
       for (const side of [1, -1]) {
         const r = hash3(Math.round(x * 4), Math.round(z * 4), side + 11), q = hash3(Math.round(z * 4), Math.round(x * 4), side + 17), o = (s.half - 1.15) * side;
-        if (r < 0.6) out.push(x - dz * o, z + dx * o, turn + (both && side < 0 ? Math.PI : 0) + (q - 0.5) * 0.04, car(q, r));
+        if (r < 0.6 && free(x - dz * o, z + dx * o)) out.push(x - dz * o, z + dx * o, turn + (both && side < 0 ? Math.PI : 0) + (q - 0.5) * 0.04, carCode(q, r));
       }
     });
   }
@@ -214,5 +228,24 @@ export function lamps(streets: Street[]): number[] {
   }
   return out;
 }
-// 0 sedan, 1 small, 2 van; colours 0-9, 10 = yellow cab
-const car = (q: number, r: number) => (q < 0.5 ? 0 : q < 0.8 ? 1 : 2) * 16 + ((q * 53) % 1 < 0.17 ? 10 : Math.floor(((r * 91) % 1) * 10));
+/** Things on the pavement: x, z, heading, kind + a number of its own 0..0.99. 0 hydrant, 1 dustbin, 2 rubbish bag, 3 switch cabinet, 4 concrete barrier.
+ *  `free`: may something stand there (not in a tree, a lamp post, a wall)? No car parks at a hydrant (cars). */
+export function things(streets: Street[], free: (x: number, z: number) => boolean): number[] {
+  const out: number[] = [];
+  for (const s of streets) {
+    if (s.half < 3.4 || s.len < 34) continue;
+    along(s, 7.5, s.cutA + 5.5, (x, z, dx, dz, at) => {
+      if (at > s.len - s.cutB - 5) return;
+      for (const side of [1, -1]) {
+        const a = hash3(Math.round(x * 4), Math.round(z * 4), side + 57), b = hash3(Math.round(z * 4), Math.round(x * 4), side + 63), road = Math.atan2(dz * side, -dx * side);
+        const put = (kind: number, o: number, l: number, turn: number, k = b) => { const px = x - dz * (s.half + o) * side + dx * l, pz = z + dx * (s.half + o) * side + dz * l; if (free(px, pz)) out.push(px, pz, turn, kind + Math.min(0.989, k)); };
+        if (a < 0.1) put(0, 0.55, 0, road);
+        else if (a < 0.2) { put(1, 0.75, 0, road + b * 6); if (b > 0.4) put(1, 0.8, 0.95, road + b * 19, (b * 7) % 1); if (b > 0.6) put(2, 0.8, -0.75, b * 23); }
+        else if (a < 0.3) for (let k = 0, n = 2 + Math.floor(b * 3.9); k < n; k++) put(2, 0.65 + ((b * 13 * (k + 1)) % 1) * 0.45, k * 0.52, b * 17 * (k + 1), (b * 5 * (k + 1)) % 1);
+        else if (a < 0.325) put(3, 0.8, 0, road);
+        else if (a < 0.335) for (let k = 0; k < 3; k++) put(4, 0.5, k * 1.75 - 1.7, road + Math.sin(k * 5 + b * 9) * 0.05, (b * 3 * (k + 1)) % 1);
+      }
+    });
+  }
+  return out;
+}
