@@ -15,7 +15,7 @@ import { type Kind, stage } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
-import { nextStep, slower, OLD, PHONE, remembered, SlowWatch, STEPS } from './city/auto';
+import { nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import { PadUI } from './padui';
@@ -31,18 +31,20 @@ const params = new URLSearchParams(location.search);
 const mapName = params.get('map') === 'blocks' ? 'blocks' : 'manhattan';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['low', 'high', 'old'].includes(gfxAsked);
-let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep2'), Date.now()) ?? (mobile ? PHONE : 0);
+let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep3'), Date.now()) ?? (mobile ? PHONE : 0);
 // If the browser itself died within seconds of the last two starts (out of memory on a small phone), start a step lower.
 if (gfxAuto && STEPS[gfxStep].look !== 'old') {
   const died = +(store.get('gfxBoot') || 0); // starts in a row that ended within seconds; one alone can be a quick reload or a closed app
-  if (died >= 2) { gfxStep = nextStep(gfxStep, devicePixelRatio); store.set('gfxStep2', `${gfxStep}:${Date.now()}`); }
+  if (died >= 2) { gfxStep = nextStep(gfxStep); store.set('gfxStep3', `${gfxStep}:${Date.now()}`); }
   store.set('gfxBoot', String(died >= 2 ? 1 : died + 1));
   addEventListener('pagehide', () => store.set('gfxBoot', ''));
   addEventListener('visibilitychange', () => { if (document.hidden) store.set('gfxBoot', ''); });
 }
 /** The old look, chosen or fallen back to. */
 let old = STEPS[gfxStep].look === 'old';
-const pixels = () => Math.min(devicePixelRatio, mapName === 'blocks' || gfxAsked === 'old' ? 2 : STEPS[gfxStep].px);
+const fixedPx = mapName === 'blocks' || gfxAsked === 'old';
+const tuner = new PixelTuner(STEPS[gfxStep].px, STEPS[gfxStep].min, Math.min(devicePixelRatio, STEPS[gfxStep].max));
+const pixels = () => Math.min(devicePixelRatio, fixedPx ? 2 : tuner.px);
 
 // --- Scene ---
 // Log depth: with a 0.1 m near plane the plain depth buffer could not separate the map from the base ground 0.3 m below
@@ -833,7 +835,7 @@ function toggleGui() {
   gui = new GUI({ title: 'Tuning (G)' });
   // Kept for the next visit; changing it loads the page again. Auto forgets the steps it had taken.
   if (mapName === 'manhattan') gui.add({ gfx: gfxAuto ? 'auto' : gfxAsked }, 'gfx', { [`자동 (지금 ${{ high: '높음', low: '낮음', lite: '최소', old: '이전 그래픽' }[old ? 'old' : STEPS[gfxStep].look]})`]: 'auto', 낮음: 'low', 높음: 'high', '이전 그래픽': 'old' }).name('그래픽 품질').onChange((v: string) => {
-    store.set('gfx', v); store.set('gfxStep2', '');
+    store.set('gfx', v); store.set('gfxStep3', '');
     const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
   });
   gui.add({ go: () => { toggleGui(); training.show(true); } }, 'go').name('비행 훈련 목록');
@@ -1259,22 +1261,22 @@ async function takeStep(i: number) {
   if (changing || old) return;
   changing = true;
   const was = STEPS[gfxStep].look, { look } = STEPS[i];
-  gfxStep = i; if (gfxAuto) store.set('gfxStep2', `${i}:${Date.now()}`);
-  renderer.setPixelRatio(pixels());
+  gfxStep = i; if (gfxAuto) store.set('gfxStep3', `${i}:${Date.now()}`);
+  tuner.set(STEPS[i].px, STEPS[i].min, Math.min(devicePixelRatio, STEPS[i].max)); renderer.setPixelRatio(pixels());
   try {
     if (look === 'old') { city?.dispose(); city = null; oldLook(); }
     else if (look === 'lite') city?.lite();
     else if (look !== was) await buildCity();
   } catch (e) { console.error('city:', e); city?.dispose(); city = null; oldLook(); }
-  changing = false; watch.reset();
+  changing = false; watch.reset(); tuner.reset(4000);
 }
 renderer.domElement.addEventListener('webglcontextrestored', async () => { // everything on the graphics card is gone; three brings back only what it still has
   if (old || changing) return;
   changing = true;
   try { await buildCity(); } catch (e) { console.error('city:', e); city?.dispose(); city = null; oldLook(); }
-  changing = false; watch.reset();
+  changing = false; watch.reset(); tuner.reset(4000);
 });
-document.addEventListener('visibilitychange', () => watch.reset(2000));
+document.addEventListener('visibilitychange', () => { watch.reset(2000); tuner.reset(2000); });
 
 let aimFree = false; // the aiming stick has been let back to the middle since the aim began (until then it still holds the flight)
 /** Pad, aim mode: the stick of the hand that fires aims (chest beam: the right one), the other flies; the D-pad trims. */
@@ -1285,7 +1287,10 @@ function padAim(i: Input, side: number) {
   return { x: x * k + d.x * 0.35, y: y * k + d.y * 0.35 };
 }
 function frame(now: number) {
-  if (gfxAuto && !old && !changing) { const n = slower(gfxStep, devicePixelRatio); if (n !== null && watch.add(now - last)) void takeStep(n); }
+  if (gfxAuto && !old && !changing) { // sharpness first, a simpler city only when even the smallest picture is slow
+    if (tuner.add(now - last) !== null) { renderer.setPixelRatio(pixels()); watch.reset(1500); }
+    const n = slower(gfxStep); if (watch.add(now - last) && tuner.floor && n !== null) void takeStep(n);
+  }
   requestAnimationFrame(frame);
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;

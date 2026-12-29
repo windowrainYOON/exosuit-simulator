@@ -72,6 +72,7 @@ def grow(a,m,n=10):
     return a.round().astype(np.uint8)
 bc=np.array(Image.open('bk_col.png').convert('RGBA')); br=np.array(Image.open('bk_rm.png').convert('RGBA')); cov=bc[...,3]>127; old=np.array(Image.open('n_orm.png').convert('RGB').resize(bc.shape[:2],Image.LANCZOS))
 C2=grow(bc[...,:3],cov); R2=grow(br[...,:3],cov); R2[...,0]=old[...,0]; lum=C2.astype(float).mean(-1); gl=np.clip((lum-70)/60,0,1)*(R2[...,2]<90); R2[...,1]=np.clip(R2[...,1]*(1-.24*gl),12,255).astype(np.uint8)  # the clear coat of the paint, as gloss
+w=np.clip((lum-85)/40,0,1)[...,None]; ref=np.median(lum[(lum>120)&cov]); k=1+.55*w*(lum[...,None]<ref); C2=np.clip(ref+(C2-ref)*k,0,255).round().astype(np.uint8) if True else C2; print('white',ref)  # the marks on the white plates stand out from a distance
 Image.fromarray(C2).save('v_col.png'); Image.fromarray(R2).save('v_orm.png'); Image.open('n_nor.png').save('v_nor.png')
 size={'col':2048,'nor':2048,'orm':2048}; qual={'col':86,'nor':86,'orm':82}
 for im in j['images']:

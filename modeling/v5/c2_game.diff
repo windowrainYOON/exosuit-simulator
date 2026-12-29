@@ -1,22 +1,30 @@
---- c2.py
-+++ c2g.py
+--- c2.py	2026-12-29 14:16:45
++++ c2g.py	2026-12-29 16:55:35
 @@ -4 +4 @@
 -D=os.path.expanduser("~/Developer/suit-blender/"); bpy.ops.wm.open_mainfile(filepath=D+"suit_cinematic.blend")
 +D=os.path.expanduser("~/Developer/suit-blender/"); bpy.ops.wm.open_mainfile(filepath=D+"work/game_src.blend")
-@@ -39,3 +39,3 @@
+@@ -38,4 +38,4 @@
+-    ao=b.n("ShaderNodeAmbientOcclusion",samples=12); ao.inputs["Distance"].default_value=.028; cav=b.m("SUBTRACT",1.,ao.outputs["AO"])
 -    bv=b.n("ShaderNodeBevel",samples=6); bv.inputs["Radius"].default_value=.0032; dp=b.n("ShaderNodeVectorMath",operation="DOT_PRODUCT"); b.put(dp.inputs[0],bv.outputs[0]); b.put(dp.inputs[1],geo.outputs["Normal"]); cv=b.m("MULTIPLY",b.m("SUBTRACT",1.,dp.outputs["Value"]),b.ss(ao.outputs["AO"],.55,.85))
 -    edge=b.ss(b.m("ADD",cv,b.m("MULTIPLY",b.m("SUBTRACT",mid,.5),.16)),.035,.075); pt=None
 -    edge=b.m("MULTIPLY",edge,b.ss(big,.34,.52)); chips=b.m("MULTIPLY",b.ss(b.noise(pos,95.,3.,.5,.4),.735,.755),b.ss(big,.52,.66))
-+    bv=b.n("ShaderNodeBevel",samples=6); bv.inputs["Radius"].default_value=.0045; dp=b.n("ShaderNodeVectorMath",operation="DOT_PRODUCT"); b.put(dp.inputs[0],bv.outputs[0]); b.put(dp.inputs[1],geo.outputs["Normal"]); cv=b.m("MULTIPLY",b.m("SUBTRACT",1.,dp.outputs["Value"]),b.ss(ao.outputs["AO"],.55,.85))
-+    edge=b.ss(b.m("ADD",cv,b.m("MULTIPLY",b.m("SUBTRACT",mid,.5),.16)),.024,.058); pt=None
-+    edge=b.m("MULTIPLY",edge,b.ss(big,.28,.46)); chips=b.m("MULTIPLY",b.ss(b.noise(pos,95.,3.,.5,.4),.70,.72),b.ss(big,.47,.61))
++    ao=b.n("ShaderNodeAmbientOcclusion",samples=12); ao.inputs["Distance"].default_value=.045; cav=b.m("SUBTRACT",1.,ao.outputs["AO"])
++    bv=b.n("ShaderNodeBevel",samples=6); bv.inputs["Radius"].default_value=.0075; dp=b.n("ShaderNodeVectorMath",operation="DOT_PRODUCT"); b.put(dp.inputs[0],bv.outputs[0]); b.put(dp.inputs[1],geo.outputs["Normal"]); cv=b.m("MULTIPLY",b.m("SUBTRACT",1.,dp.outputs["Value"]),b.ss(ao.outputs["AO"],.55,.85))
++    edge=b.ss(b.m("ADD",cv,b.m("MULTIPLY",b.m("SUBTRACT",mid,.5),.16)),.018,.050); pt=None
++    edge=b.m("MULTIPLY",edge,b.ss(big,.22,.42)); chips=b.m("MULTIPLY",b.ss(b.noise(pos,42.,4.,.6,.5),.645,.67),b.ss(big,.45,.60))
 @@ -46 +46 @@
 -        q=b.ss(b.noise(b.mapv(pos,sc,rot),26.+7*k,2.,.4),.735,.75); q=b.m("MULTIPLY",q,b.ss(b.noise(pos,9.+k,2.),.54,.66)); scr=q if scr is None else b.m("MAXIMUM",scr,q)
-+        q=b.ss(b.noise(b.mapv(pos,sc,rot),26.+7*k,2.,.4),.695,.712); q=b.m("MULTIPLY",q,b.ss(b.noise(pos,9.+k,2.),.54,.66)); scr=q if scr is None else b.m("MAXIMUM",scr,q)
-@@ -52 +52 @@
++        q=b.ss(b.noise(b.mapv(pos,sc,rot),13.+4*k,2.,.4),.665,.69); q=b.m("MULTIPLY",q,b.ss(b.noise(pos,9.+k,2.),.54,.66)); scr=q if scr is None else b.m("MAXIMUM",scr,q)
+@@ -48 +48 @@
+-    streak=b.noise(b.mapv(pos,(1.,1.,.10)),55.,3.); gr=b.m("MULTIPLY",b.m("MULTIPLY",b.ss(cav,.30,.85),b.m("ADD",.45,b.m("MULTIPLY",streak,.9))),gi["Grime"],cl=True)
++    streak=b.noise(b.mapv(pos,(1.,1.,.10)),55.,3.); gr=b.m("MULTIPLY",b.m("MULTIPLY",b.ss(cav,.12,.62),b.m("ADD",.45,b.m("MULTIPLY",streak,.9))),gi["Grime"],cl=True)
+@@ -51,2 +51,3 @@
+-    c=b.mix(b.m("MULTIPLY",b.ss(big,.42,.72),.30),gi["Base"],(.42,.40,.37,1),"MULTIPLY")
 -    c=b.mix(b.m("MULTIPLY",scr,.35),c,(.62,.62,.62,1)); c=b.mix(wear,c,gi["Bare Metal"]); c=b.mix(gr,c,(.030,.026,.021,1)); c=b.mix(du,c,(.30,.265,.215,1)); b.put(go["Base"],c)
-+    c=b.mix(b.m("MULTIPLY",scr,.6),c,(.62,.62,.62,1)); c=b.mix(wear,c,gi["Bare Metal"]); c=b.mix(gr,c,(.030,.026,.021,1)); c=b.mix(du,c,(.30,.265,.215,1)); b.put(go["Base"],c)
-@@ -107,2 +107,2 @@
++    tone=b.n("ShaderNodeVectorMath",operation="SCALE"); b.put(tone.inputs[0],gi["Base"]); tn=b.n("ShaderNodeMapRange"); b.put(tn.inputs[0],geo.outputs["Random Per Island"]); tn.inputs[3].default_value=.72; tn.inputs[4].default_value=1.12; b.put(tone.inputs["Scale"],tn.outputs[0])
++    c=b.mix(b.m("MULTIPLY",b.ss(b.m("ADD",b.m("MULTIPLY",big,.6),b.m("MULTIPLY",streak,.4)),.44,.62),.62),tone.outputs[0],(.34,.31,.27,1),"MULTIPLY")
++    c=b.mix(b.m("MULTIPLY",scr,.75),c,(.62,.62,.62,1)); c=b.mix(wear,c,gi["Bare Metal"]); c=b.mix(gr,c,(.030,.026,.021,1)); c=b.mix(du,c,(.30,.265,.215,1)); b.put(go["Base"],c)
+@@ -107,2 +108,2 @@
 -os.chdir(D+"work"); exec(open("c3.py").read())
 -bpy.ops.wm.save_as_mainfile(filepath=D+"suit_cinematic.blend"); print("OK2",[m.name for m in bpy.data.materials])
 +os.chdir(D+"work"); pass
