@@ -3,36 +3,39 @@
 // places the suit and the practice targets.
 import { cfg } from './config';
 import { type Input, type Suit, ZERO_INPUT } from './physics';
-import { type Art, CHAPTERS, type Chapter, demoLength, handOk, HUNT, keysFor, type Kind, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, sentence, Track, PAD_NAMES, type Pad, tipFor } from './missions';
+import { type Art, CHAPTERS, type Chapter, CORE, demoLength, type Drill, handOk, keysFor, type Kind, type Mission, MISSIONS, mission, resume, type Start, phaseOf, poseAt, type Pose, sentence, Track, PAD_NAMES, type Pad, tipFor } from './missions';
 
 export type Device = 'touch' | 'key' | 'pad';
 export type Hooks = {
   suit: Suit; input: () => Input; device: () => Device; pad: () => Pad; floor: () => number; lock: () => number; locks: () => number; sniped: () => boolean;
   near: () => { d: number; right: number; up: number } | null; // closest target: metres, angle right of the view (rad), metres above
-  fits: (m: Mission) => boolean; stage: (m: Mission) => void; // is the suit already where the mission can begin / put it there
-  drill: (k: Kind | 'hunt' | null) => void; // practice targets for one attack, easier free targets, or the normal ones again
+  fits: (m: Mission) => boolean; stage: (m: Mission, st: Start) => void; // is the suit already where the mission can begin / put it there
+  drill: (k: Drill | null) => void; // practice targets, or the normal ones again
+  leaks: () => number; // defence: drones that got through
+  say: (t: string) => void; // a word on the screen
   pause: (v: boolean) => void;
   store: { get(k: string): string | null; set(k: string, v: string): void }; calm: boolean;
 };
 
 const GREEN = '#7fff9f', DIM = 'rgba(200,255,215,.45)', WHITE = '#eafff0', AMBER = '#ffd24a';
 const fmtTime = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}분 ${Math.floor(s % 60)}초` : `${Math.floor(s)}초`);
-export type Saved = { v: 2; ok: string[]; at: string; ch: string; kills: number; hunt: number; done: boolean };
+export type Saved = { v: 3; ok: string[]; at: string; ch: string; best: Record<string, number>; done: boolean }; // best: s per mission
 const NAMES: Record<Kind, string> = { beam: '손 빔', missile: '미사일', chest: '가슴 빔', rocket: '로켓' };
 
-/** Progress from the store: this version's, or the check marks of the first training (12 steps in a row). */
+/** Progress from the store: this version's; from the older trainings the check marks of lessons that still exist. old: a player who had finished. */
 export function load(raw: string | null, onboarded: boolean): { saved: Saved; fresh: boolean; old: boolean } {
-  const saved: Saved = { v: 2, ok: [], at: 'fwd', ch: 'basic', kills: 0, hunt: 0, done: false };
+  const saved: Saved = { v: 3, ok: [], at: CORE[0].ids[0], ch: CORE[0].id, best: {}, done: false };
   let d: Record<string, unknown> | null = null;
   try { d = JSON.parse(raw ?? 'null'); } catch { /* start over */ }
   if (!d || typeof d !== 'object') { saved.done = onboarded; return { saved, fresh: !onboarded, old: onboarded }; }
-  if (d.v === 2) {
-    const ok = (Array.isArray(d.ok) ? d.ok : []).filter((k) => mission(k)), ch = CHAPTERS.find((c) => c.id === d!.ch), at = ch?.ids.includes(d.at as string) ? (d.at as string) : 'fwd';
-    return { saved: { v: 2, ok: [...new Set(ok)] as string[], at, ch: at === 'fwd' && ch?.id !== 'hover' ? 'basic' : ch!.id, kills: Math.max(0, Math.min(HUNT - 1, Number(d.kills) || 0)), hunt: Number(d.hunt) || 0, done: !!d.done }, fresh: false, old: false };
+  const had = d.v === 3 || d.v === 2 ? (Array.isArray(d.ok) ? (d.ok as string[]) : []) : ['fwd', 'yaw', 'up', 'land', 'walk', 'takeoff', 'cruise', 'speed', 'turn', 'beam'].slice(0, d.done ? 10 : Math.max(0, Number(d.i) || 0));
+  saved.ok = [...new Set(had)].filter((k) => mission(k) && (d!.v === 3 || !mission(k).task)); saved.done = !!d.done;
+  if (d.v === 3) {
+    for (const [k, t] of Object.entries((d.best ?? {}) as object)) if (mission(k)?.task && Number(t) > 0) saved.best[k] = Number(t);
+    const c = CHAPTERS.find((q) => q.id === d!.ch); if (c?.ids.includes(d.at as string)) { saved.ch = c.id; saved.at = d.at as string; }
+    return { saved, fresh: false, old: false };
   }
-  const was = ['fwd', 'yaw', 'up', 'land', 'walk', 'takeoff', 'cruise', 'speed', 'turn', 'beam', 'beam', 'hunt'], all = d.done && Number(d.kills) >= HUNT;
-  saved.ok = [...new Set(all ? was : was.slice(0, Math.max(0, Math.min(11, Number(d.i) || 0))))];
-  if (!d.done) { const c = CHAPTERS[0].ids.find((k) => !saved.ok.includes(k)); if (c) saved.at = c; else saved.done = true; } else saved.done = true;
+  const c = CORE.find((q) => q.ids.some((k) => !saved.ok.includes(k)))!; saved.ch = c.id; saved.at = c.ids.find((k) => !saved.ok.includes(k))!;
   return { saved, fresh: false, old: saved.done };
 }
 
@@ -42,7 +45,7 @@ export class Training {
   private ch: Chapter = CHAPTERS[0]; private again = false; private track: Track;
   private saved: Saved; private state: 'fly' | 'done' | 'lost' | 'sum' = 'fly'; private stateT = 0; private wait = 0; private off = 0; private wrong = 0;
   private best = 0; private idle = 0; private u = 0; private odd = false; private saveT = 0; private seen = ''; private strong = false; private part = 0; private charge = 0; private sumSeen = false;
-  private el!: HTMLElement; private list!: HTMLElement; private menu!: HTMLElement; private veil!: HTMLElement; private chip: HTMLElement | null = null; private wasPaused = false; private kept = false;
+  private el!: HTMLElement; private list!: HTMLElement; private veil!: HTMLElement; private chip: HTMLElement | null = null; private wasPaused = false; private kept = false;
   private n!: HTMLElement; private t!: HTMLElement; private v!: HTMLElement; private bar!: HTMLElement;
   private cv!: HTMLCanvasElement; private ghosts: { side: 'l' | 'r'; cv: HTMLCanvasElement; on: number }[] = [];
   private pose: Input = { ...ZERO_INPUT }; private tone: AudioContext | null = null; private shown = new Map<HTMLElement, string>();
@@ -52,28 +55,26 @@ export class Training {
     const { saved, fresh, old } = load(h.store.get('training'), !!h.store.get('onboarded'));
     this.saved = saved; this.build();
     const q = new URLSearchParams(location.search).get('onboarding');
-    if (q !== null) { const c = CHAPTERS.find((k) => k.id === q), m = mission(q); if (m) this.start(CHAPTERS.find((k) => k.id !== 'basic' && k.ids.includes(q))!, q); else this.start(c ?? CHAPTERS[0]); }
+    if (q !== null) { const c = CHAPTERS.find((k) => k.id === q), m = mission(q); if (m) this.start(CHAPTERS.find((k) => k.ids.includes(q))!, q); else this.start(c ?? CHAPTERS[0]); }
     else if (fresh || !saved.done) this.start(CHAPTERS.find((c) => c.id === saved.ch)!, saved.at, !fresh);
-    else if (old) { this.save(); this.offer('새 비행 훈련: 곡예, 공격', true); }
+    else if (old) { this.save(); this.offer('새 튜토리얼: 과정마다 미션', true); }
   }
 
   private build() {
     const div = <T extends HTMLElement>(id: string, tag = 'div') => { const e = document.createElement(tag) as T; e.id = id; return e; };
     const el = (this.el = div('ob', 'section')); el.hidden = true; el.setAttribute('aria-label', '비행 훈련');
     el.innerHTML = '<canvas aria-hidden="true"></canvas><div class="m"><div class="h"><span class="n"></span><span class="v"></span></div><div class="t" role="status"></div><div class="p" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>'
-      + '<button type="button" class="r" aria-label="이 미션 다시 하기">다시</button><button type="button" class="s" aria-label="다음 미션으로">다음</button><button type="button" class="l" aria-label="미션 목록과 훈련 끝내기">목록</button>';
+      + '<div class="b"><button type="button" class="r" aria-label="처음부터 다시 하기">다시</button><button type="button" class="s" aria-label="이것만 건너뛰고 다음으로">다음</button><button type="button" class="c" aria-label="이 과정을 건너뛰고 다음 과정으로">과정<br>스킵</button><button type="button" class="a" aria-label="튜토리얼 전체를 건너뛰고 자유 비행">전체<br>스킵</button></div>';
     const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
     this.n = q('.n'); this.t = q('.t'); this.v = q('.v'); this.bar = q('.p'); this.cv = q<HTMLCanvasElement>('canvas');
     q('.r').addEventListener('click', () => this.redo());
     q('.s').addEventListener('click', () => this.next());
-    q('.l').addEventListener('click', () => this.show(true));
-    // Phones: the card takes the place of the tool bar; this button swaps them.
-    this.menu = div('obm', 'button'); this.menu.hidden = true; this.menu.textContent = '≡'; this.menu.setAttribute('aria-label', '도구 버튼 보이기 / 숨기기');
-    this.menu.addEventListener('click', () => document.body.classList.toggle('obbar'));
+    q('.c').addEventListener('click', () => this.skipCourse());
+    q('.a').addEventListener('click', () => this.skipAll());
     this.list = div('obl'); this.list.hidden = true; this.list.setAttribute('role', 'dialog'); this.list.setAttribute('aria-label', '비행 훈련 목록');
     addEventListener('keydown', (e) => { if (this.open && e.code === 'Escape') this.show(false); });
     this.veil = div('obv'); this.veil.setAttribute('aria-hidden', 'true');
-    document.body.append(this.veil, el, this.menu, this.list);
+    document.body.append(this.veil, el, this.list);
     for (const side of ['l', 'r'] as const) { // ghost thumbs, on the player's own sticks
       const base = document.querySelector(`.zone.${side} .base`);
       if (!base) continue;
@@ -92,16 +93,16 @@ export class Training {
     const add = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
     const btn = (to: HTMLElement, cls: string, text: string, f: () => void) => { const b = add(to, 'button', cls, text); b.type = 'button'; b.addEventListener('click', f); return b; };
     const leave = (f: () => void) => () => { this.wasPaused = false; this.show(false); f(); };
-    const top = add(L, 'div', 'top'); add(top, 'b', '', '비행 훈련'); add(top, 'span', 'c', `${ok.size}/${MISSIONS.length} 완료`);
-    if (this.now || this.state === 'sum') btn(top, 'free', '훈련 끝내기', leave(() => this.end()));
+    const top = add(L, 'div', 'top'); add(top, 'b', '', '튜토리얼'); add(top, 'span', 'c', `${ok.size}/${MISSIONS.length} 완료`);
+    if (this.now || this.state === 'sum') btn(top, 'free', '전체 스킵', leave(() => this.skipAll()));
     btn(top, 'x', '닫기', () => this.show(false));
     const grid = add(L, 'div', 'grid');
     for (const c of CHAPTERS) {
       const box = add(grid, 'section', 'ch'), n = c.ids.filter((k) => ok.has(k)).length, h = add(box, 'div', 'hd'); box.classList.toggle('all', n === c.ids.length);
-      add(h, 'b', '', c.name); add(h, 'span', 'c', `${n}/${c.ids.length}`); add(h, 'span', 'a', c.about);
+      add(h, 'b', '', `${c.extra ? '' : `${CORE.indexOf(c) + 1}. `}${c.name}`); add(h, 'span', 'c', `${n}/${c.ids.length}`); add(h, 'span', 'a', c.about);
       btn(h, 'go', n === 0 ? '시작' : n < c.ids.length ? '이어서' : '다시', leave(() => this.start(c, n < c.ids.length ? c.ids.find((k) => !ok.has(k)) : undefined, n > 0 && n < c.ids.length)));
       const row = add(box, 'div', 'row');
-      for (const k of c.ids) { const b = btn(row, ok.has(k) ? 'q ok' : 'q', `${ok.has(k) ? '✓ ' : ''}${mission(k).title}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
+      for (const k of c.ids) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${mission(k).title}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
     }
     L.scrollTop = 0; L.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
   }
@@ -109,38 +110,45 @@ export class Training {
   /** Begins a chapter, at a mission. resume: skip what is checked already. */
   start(c: Chapter, id = c.ids[0], resume = false) { this.ch = c; this.again = !resume && c.ids.every((k) => this.saved.ok.includes(k)); this.go(id); }
 
-  go(id: string, retry = false) {
-    const m = mission(id), first = !this.now;
-    this.unoffer(); this.now = m; this.state = 'fly'; this.best = this.idle = this.u = this.off = this.wrong = 0; this.strong = false; this.seen = '';
-    this.track.l.kills = m.id === 'hunt' ? this.saved.kills : 0;
-    this.h.drill(m.shoot ?? (m.id === 'hunt' ? 'hunt' : null));
-    if (retry || !this.h.fits(m)) { this.h.stage(m); this.wait = 1.2; if (!first || retry) this.blink(); }
-    this.track.l.floor = this.h.floor(); this.track.begin(m);
-    this.el.hidden = this.menu.hidden = false; document.body.classList.add('training'); this.el.classList.remove('ok', 'warn', 'sum');
+  /** gate: how much of a mission's way is behind already (after a mishap). */
+  go(id: string, retry = false, gate = 0, time = 0) {
+    const m = mission(id), first = !this.now, from = resume(m, gate);
+    this.unoffer(); this.now = m; this.state = 'fly'; this.best = this.idle = this.u = this.off = this.wrong = 0; this.strong = false; this.seen = ''; this.time = time;
+    this.track.l.kills = 0;
+    const arms = !!(m.drill ?? m.shoot); this.h.drill(m.drill ?? m.shoot ?? 'calm'); document.body.classList.toggle('quiet', !arms); // a lesson in flying: no targets, no weapon buttons
+    if (retry || !this.h.fits(m)) { this.h.stage(m, from.start); this.wait = 1.2; if (!first || retry) this.blink(); }
+    this.track.l.floor = this.h.floor(); this.track.begin(m); this.track.l.gate = from.gate;
+    this.el.hidden = false; document.body.classList.add('training'); this.el.classList.remove('ok', 'warn', 'sum'); this.el.classList.toggle('task', !!m.task);
     this.saved.at = id; this.saved.ch = this.ch.id; this.saved.done = false; this.save();
+    if (m.task && !retry) this.h.say(`미션: ${m.title}`);
   }
+  private time = 0; // s this mission has been flown
   /** Forgets all progress and starts at the first mission, as on a first visit. */
-  restart() { if (this.open) { this.wasPaused = false; this.show(false); } this.now = null; this.saved = load(null, false).saved; this.start(CHAPTERS[0]); }
+  restart() { if (this.open) { this.wasPaused = false; this.show(false); } this.now = null; this.saved = load(null, false).saved; this.start(CORE[0]); }
   redo() { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); }
   private blink() { this.veil.classList.remove('on'); void this.veil.offsetWidth; this.veil.classList.add('on'); }
-  /** The next mission of the chapter (without a check mark, unless the chapter is flown again), or its summary. */
+  /** The next lesson of the course (without a check mark, unless the course is flown again), or its summary. */
   next() {
-    if (this.state === 'sum') { const c = this.nextChapter(); if (c) this.start(c, c.ids.find((k) => !this.saved.ok.includes(k)), true); else this.end(); return; }
+    if (this.state === 'sum') { this.skipCourse(); return; }
     const i = this.ch.ids.indexOf(this.now?.id ?? ''), n = this.ch.ids.find((k, j) => j > i && (this.again || !this.saved.ok.includes(k)));
     if (n) this.go(n); else this.summary();
   }
-  private nextChapter() { const i = CHAPTERS.indexOf(this.ch), left = (c: Chapter) => c.ids.some((k) => !this.saved.ok.includes(k)); return CHAPTERS.slice(i + 1).find(left) ?? CHAPTERS.find((c) => c !== this.ch && left(c)); }
+  /** On to the next course, whatever is left of this one. */
+  skipCourse() { const c = this.nextChapter(); if (c) { this.h.say(`${CORE.indexOf(c) + 1}. ${c.name}`); this.start(c, c.ids.find((k) => !this.saved.ok.includes(k)), true); } else this.end(); }
+  /** Out of the tutorial, into free flight. It stays in the settings. */
+  skipAll() { this.end(); this.h.say('자유 비행. 튜토리얼은 설정에 있습니다'); }
+  private nextChapter() { const left = (c: Chapter) => c.ids.some((k) => !this.saved.ok.includes(k)), i = CORE.indexOf(this.ch); return i < 0 ? undefined : CORE.slice(i + 1).find(left); }
   private summary() {
     const n = this.ch.ids.filter((k) => this.saved.ok.includes(k)).length, c = this.nextChapter(), all = n === this.ch.ids.length;
-    this.now = null; this.state = 'sum'; this.stateT = 15; this.h.drill(null); this.hints(null); this.seen = '';
-    this.el.classList.toggle('ok', all); this.el.classList.remove('warn'); this.el.classList.add('sum');
+    this.now = null; this.state = 'sum'; this.stateT = c ? 7 : 15; this.h.drill(null); this.hints(null); this.seen = '';
+    this.el.classList.toggle('ok', all); this.el.classList.remove('warn', 'task'); this.el.classList.add('sum');
     this.put(this.n, `${this.ch.name} 과정 ${all ? '완료' : '끝'}`); this.put(this.v, `${n}/${this.ch.ids.length}`);
-    this.put(this.t, `${this.ch.id === 'attack' && this.saved.hunt ? `표적 ${HUNT}개에 ${fmtTime(this.saved.hunt)}. ` : ''}${c ? `다음은 ${c.name}: ${c.about}.` : '모든 훈련을 마쳤습니다. 자유롭게 비행하세요.'}`);
+    this.put(this.t, c ? `다음은 ${CORE.indexOf(c) + 1}번째 과정, ${c.name}입니다. 곧 시작합니다.` : CORE.every((q) => q.ids.every((k) => this.saved.ok.includes(k))) ? '튜토리얼을 모두 마쳤습니다. 자유롭게 비행하세요.' : '여기까지입니다. 남은 과정은 설정의 튜토리얼 목록에 있습니다.');
     this.fill(n / this.ch.ids.length); this.saved.done = true; this.save();
   }
   end() {
     this.now = null; this.state = 'fly'; this.wait = 0; this.saved.done = true; this.save(); this.h.drill(null);
-    this.el.hidden = this.menu.hidden = true; document.body.classList.remove('training', 'obbar'); this.hints(null);
+    this.el.hidden = true; document.body.classList.remove('training', 'quiet'); this.hints(null);
   }
 
   private offer(text: string, once: boolean) {
@@ -186,53 +194,57 @@ export class Training {
   }
   /** After every physics step. */
   tick() { if (this.now && this.state === 'fly') this.track.tick(); }
+  /** The stage of a mission's way that is next, for the picture in the world and the HUD. */
+  get way() { return this.now?.course && this.state === 'fly' ? { gates: this.now.course, at: this.track.l.gate } : null; }
+  /** The place to defend. */
+  get base() { return this.now?.defend && this.state === 'fly' ? this.now.defend : null; }
   /** A target was hit with this attack. */
   hit(by: Kind) {
     const m = this.now; if (!m || this.state !== 'fly') return;
-    if (m.id === 'hunt' || m.shoot === by) this.track.l.kills++; else if (m.shoot) { this.wrong = 3; this.wrongBy = by; }
+    if (m.task) this.track.l.kills++; else if (m.shoot === by) { if (!m.moving || this.h.suit.vel.length() > 5) this.track.l.kills++; else { this.wrong = 3; this.wrongBy = null; } } else if (m.shoot) { this.wrong = 3; this.wrongBy = by; }
   }
-  private wrongBy: Kind = 'beam';
+  private wrongBy: Kind | null = 'beam'; // null: right weapon, but standing still
 
   /** Once per drawn frame. */
   update(dt: number, paused: boolean) {
     if (!this.open) this.kept = paused;
     if (!this.now && this.state !== 'sum') { // off: a way back in while paused
-      if (paused && !this.chip && !this.open) this.offer('비행 훈련', false);
+      if (paused && !this.chip && !this.open) this.offer('튜토리얼', false);
       else if (!paused && this.chip && !this.chip.dataset.once) this.unoffer();
       return;
     }
     if (paused) return;
     const inp = this.h.input();
     if (this.state === 'sum') { if ((this.stateT -= dt) <= 0) this.end(); else this.draw(dt, inp); return; }
-    const m = this.now!, l = this.track.l, hunt = m.id === 'hunt';
+    const m = this.now!, l = this.track.l, task = !!m.task;
     if (this.state === 'done') { if ((this.stateT -= dt) <= 0) this.next(); else this.draw(dt, inp); return; }
-    if (this.state === 'lost') { if ((this.stateT -= dt) <= 0) { const k = l.kills; this.go(m.id, true); l.kills = k; } return; }
+    if (this.state === 'lost') { if ((this.stateT -= dt) <= 0) { const k = l.kills, over = l.missed > (m.miss ?? Infinity) || (m.defend && l.leaks >= m.defend.leaks); this.go(m.id, true, over ? 0 : l.gate, over ? 0 : this.time); if (!over) l.kills = k; } return; }
+    this.time += dt; if (m.defend) l.leaks = this.h.leaks();
     l.floor = this.h.floor(); l.lock = this.h.lock(); l.locks = this.h.locks(); l.sniped = this.h.sniped();
     const [value, goal, label] = m.now(l), f = value / goal;
-    if (hunt) { this.saved.hunt += dt; if (l.kills !== this.saved.kills) { this.saved.kills = l.kills; this.save(); } if ((this.saveT += dt) > 5) { this.saveT = 0; this.save(); } }
     if (value >= goal) {
       this.state = 'done'; this.stateT = 1.2; this.el.classList.add('ok'); this.el.classList.remove('warn'); this.hints(null);
       if (!this.saved.ok.includes(m.id)) this.saved.ok.push(m.id);
-      if (hunt) this.saved.kills = 0;
+      let note = ''; if (task) { const b = this.saved.best[m.id]; note = ` ${fmtTime(this.time)}${l.missed ? `, 놓친 고리 ${l.missed}개` : ''}${b && this.time < b ? '. 새 기록!' : ''}`; if (!b || this.time < b) this.saved.best[m.id] = this.time; }
       this.save();
-      this.put(this.t, '✓ 완료'); this.put(this.v, /^[\d.]+\/[\d.]+/.test(label) ? label.replace(/^[\d.]+(?=\/([\d.]+))/, '$1') : ''); this.fill(1);
+      this.stateT = task ? 3 : 1.2; this.put(this.t, `✓ ${task ? '미션 ' : ''}완료${note}`); this.put(this.v, /^[\d.]+\/[\d.]+/.test(label) ? label.replace(/^[\d.]+(?=\/([\d.]+))/, '$1') : ''); this.fill(1);
       this.ding(); navigator.vibrate?.(40);
       return;
     }
     // Wrong mode, crash or a figure gone wrong: a word, then from the start again.
     this.off = this.track.lost() ? this.off + dt : 0;
-    if (this.off > 0.8) { this.state = 'lost'; this.stateT = 1; this.el.classList.add('warn'); this.hints(null); this.put(this.t, '괜찮아요. 처음 자리에서 다시 해 볼게요.'); return; }
+    if (this.off > 0.8) { this.state = 'lost'; this.stateT = 1; this.el.classList.add('warn'); this.hints(null); this.put(this.t, m.defend && l.leaks >= m.defend.leaks ? '기지가 뚫렸습니다. 처음부터 다시 막아 볼게요.' : l.missed > (m.miss ?? Infinity) ? '고리를 많이 놓쳤습니다. 처음부터 다시 가 볼게요.' : l.gate ? '괜찮아요. 마지막 지점에서 이어 갈게요.' : '괜찮아요. 처음 자리에서 다시 해 볼게요.'); return; }
     // Stuck: nothing gained for 8 s (14 s with targets) = the longer hint, and the card asks for attention.
     if (f > this.best + 0.01) { this.best = f; this.idle = 0; this.strong = false; } else this.idle += dt;
-    if (this.idle > (m.shoot || hunt ? 14 : 8)) this.strong = true;
+    if (this.idle > (m.shoot || task ? 14 : 8)) this.strong = true;
     this.wrong = Math.max(0, this.wrong - dt);
     const part = phaseOf(m, l, inp), dev = this.h.device(), key = `${m.id}${part}${this.strong}${dev}${dev === 'pad' ? this.h.pad() : ''}${this.wrong > 0}`;
     if (key !== this.seen) {
       if (part !== this.part) this.idle = 0;
       this.seen = key; this.part = part; this.hints(m.demo[part][1]);
-      this.put(this.n, `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length} · ${m.title}`);
+      this.put(this.n, `${this.ch.extra ? '' : `${CORE.indexOf(this.ch) + 1}. `}${task ? '미션' : `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length}`} · ${m.title}`); // short, for small phones
       // A stuck keyboard player keeps the keys in view: the tips talk about thumbs.
-      this.put(this.t, this.wrong > 0 ? `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || hunt) ? tipFor(m, dev, this.h.pad()) : sentence(m, part, dev, this.h.pad()));
+      this.put(this.t, this.wrong > 0 ? this.wrongBy === null ? '멈춰서 맞혔습니다. 날면서 맞혀야 셉니다.' : `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || task) ? tipFor(m, dev, this.h.pad()) : sentence(m, part, dev, this.h.pad()));
       this.el.classList.toggle('warn', this.strong || this.wrong > 0);
     }
     this.put(this.v, label); this.fill(f);
@@ -250,12 +262,13 @@ export class Training {
     c.setTransform(d * k, 0, 0, d * k, 0, 0); c.clearRect(0, 0, W / k, 60); c.lineCap = c.lineJoin = 'round';
     if (!m) { c.strokeStyle = GREEN; c.lineWidth = 5; c.beginPath(); c.moveTo(66, 30); c.lineTo(80, 43); c.lineTo(104, 15); c.stroke(); return; } // check mark
     // The film: all parts in their order and length. Reduced motion: a still of the part to do now.
-    const D = m.demo, L = demoLength(D), want = D[this.part]?.[1] ?? {}, dev = this.h.device(), u = this.u % L;
+    const want = m.demo[this.part]?.[1] ?? {}, plain = !Object.keys(want).length, D = m.course ? ([[3, want]] as typeof m.demo) : m.demo, L = demoLength(D), dev = this.h.device(), u = this.u % L;
     let at = 0, t0 = 0; while (at < D.length - 1 && u >= t0 + D[at][0]) t0 += D[at++][0];
     const p = poseAt(D, this.u, this.pose, m.snap); if (this.h.calm) { Object.assign(p, ZERO_INPUT, want); at = this.part; }
     this.charge = (u - t0) / cfg.takeoffHold;
     const art = m.art, still = !D.some(([, q]) => Object.keys(q).length), any = (f: (q: Pose) => boolean) => D.some(([, q]) => f(q));
-    if (art === 'hunt' || (m.shoot && m.shoot !== 'rocket' && this.part === 0)) { this.aim(c, this.u); this.arrow(c, 136, 30); }
+    if (m.course && plain) { this.gate(c, m.course[Math.min(this.track.l.gate, m.course.length - 1)].kind === 'ring'); this.arrow(c, 136, 30); }
+    else if ((art === 'hunt' && plain) || (m.shoot && m.shoot !== 'rocket' && this.part === 0)) { this.aim(c, this.u); this.arrow(c, 136, 30); }
     else {
       if (any((q) => !!(q.lt || q.rt || q.rk || q.ms)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt || q.rk || q.ms)![1]);
       else if (dev === 'key') this.keys(c, p, inp);
@@ -264,7 +277,7 @@ export class Training {
       drawArt(c, art, 141, 29, this.h.calm ? 0.6 : (this.u % 1.2) / 1.2, p, this.h.calm ? 0.7 : u / L, at);
     }
     // Timing of the parts: one bar per part, as long as it takes; the cursor runs with the film, the part to do now is bright.
-    if (D.filter(([, q]) => Object.keys(q).length).length > 1 || m.phase) {
+    if (!m.course && D.filter(([, q]) => Object.keys(q).length).length > 1 || (!m.course && m.phase)) {
       let x = 6; const w = 104 / L;
       D.forEach(([t, q], i) => { const n = t * w, on = Object.keys(q).length > 0; c.fillStyle = i === this.part ? GREEN : on ? 'rgba(127,255,159,.35)' : 'rgba(255,255,255,.16)'; c.fillRect(x, 56, Math.max(1, n - 1.5), 3); x += n; });
       c.fillStyle = '#fff'; c.fillRect(6 + (this.h.calm ? t0 : u) * w - 0.75, 54.5, 1.5, 5.5);
@@ -336,6 +349,13 @@ export class Training {
     if (f > 0) { c.lineWidth = 2; c.strokeStyle = red ? '#ff5050' : GREEN; c.strokeRect(x - 10, y - 10, 20, 20); }
     c.lineWidth = 3; c.strokeStyle = 'rgba(127,255,159,.2)'; c.beginPath(); c.arc(60, 30, 23, 0, 7); c.stroke();
     if (f > 0) { c.strokeStyle = red ? '#ff5050' : GREEN; c.beginPath(); c.arc(60, 30, 23, -Math.PI / 2, -Math.PI / 2 + f * Math.PI * 2); c.stroke(); }
+  }
+  /** The next stage of the way: a ring that comes closer, or a column of light. */
+  private gate(c: CanvasRenderingContext2D, ring: boolean) {
+    const k = this.h.calm ? 0.6 : (this.u % 1.6) / 1.6; c.strokeStyle = c.fillStyle = GREEN;
+    if (ring) for (const f of [k, (k + 0.5) % 1]) { c.globalAlpha = Math.sin(f * Math.PI); c.lineWidth = 1.5 + 2.5 * f; c.beginPath(); c.ellipse(56, 30, 6 + 22 * f, 6 + 22 * f, 0, 0, 7); c.stroke(); }
+    else { c.globalAlpha = 0.25 + 0.2 * Math.sin(k * 6.28); c.fillRect(44, 4, 24, 42); c.globalAlpha = 1; c.lineWidth = 2.5; c.beginPath(); c.ellipse(56, 46, 20, 6, 0, 0, 7); c.stroke(); }
+    c.globalAlpha = 1;
   }
   /** Way to the closest target: arrow (up = ahead) and distance. */
   private arrow(c: CanvasRenderingContext2D, x: number, y: number) {

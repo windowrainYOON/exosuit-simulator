@@ -1,4 +1,5 @@
-// Flight school: every maneuver and attack as a short mission, in chapters. Data and pure tracking only (no page), so
+// Flight school: every maneuver and attack as a short lesson, in courses that end with a mission (rings to fly through, places to
+// reach, a place to defend, moving targets). Data and pure tracking only (no page), so
 // missions.test.ts can fly each picture through the physics, with steady and with shaky thumbs.
 import { Quaternion, Vector3 } from 'three';
 import { cfg, DT } from './config';
@@ -11,7 +12,11 @@ export type Art = 'fwd' | 'back' | 'side' | 'yaw' | 'up' | 'down' | 'kick' | 'wa
   | 'wheel' | 'rollpull' | 'barrel' | 'loop' | 'immel' | 'push' | 'vclimb' | 'over' | 'rocket' | 'drop' | 'dive' | 'relight' | 'gcas' | 'soft' | 'roof' | 'hero' | 'aim' | 'missile' | 'chest' | 'snipe' | 'hunt';
 type Mode = Suit['mode'];
 /** Where a mission begins. spot: over the park (open), low over it, or above a roof. y: feet above that floor. */
-export type Start = { mode: 'hover' | 'ground' | 'cruise' | 'fall'; y: number; v?: number; up?: boolean; spot?: 'park' | 'roof' };
+export type Start = { mode: 'hover' | 'ground' | 'cruise' | 'fall'; y: number; v?: number; up?: boolean; spot?: 'park' | 'roof'; at?: [x: number, z: number, heading: number] };
+/** One stage of a mission's way: a ring to fly through (flat: lying, for straight up and down), a spot to reach (mode: and to be in there), or something to do. */
+export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose };
+/** Practice targets: for one attack, moving ones for it, a wave on its way to a place, or free ones. */
+export type Drill = Kind | 'mbeam' | 'mmissile' | 'defend' | 'hunt' | 'calm'; // calm: none at all
 
 /** What the missions look at. Filled by Track; `kills` by the host. */
 export type Look = {
@@ -19,6 +24,7 @@ export type Look = {
   t: number; gone: number; turned: number; rise: number; fell: number; face: number; // s; m from the start; rad (best, either way); m up / down (best); rad between the heading now and at the start
   roll: number; loop: number; turnB: number; bank: number; // rad: rolled in a barrel roll (best, + = right), path pitched over, turned while banked right, deepest right bank
   held: number; held2: number; // s the mission's hold / hold2 was true
+  gate: number; missed: number; leaks: number; // stages of the way behind, rings flown past, drones that got through
   launched: boolean; jumped: boolean; braked: boolean; soft: boolean; hard: boolean; gcas: boolean; inverted: boolean; climbed: boolean; flew: boolean; // happened since the start
 };
 export type Mission = {
@@ -28,11 +34,12 @@ export type Mission = {
   key?: (string | undefined)[]; // key: a keyboard's own sentence per part (else made from the pose)
   phase?: (l: Look, i: Input) => number; say?: (string | undefined)[]; // which part of the demo is wanted now, with its own sentence
   hold?: (s: Suit) => boolean; hold2?: (s: Suit) => boolean;
+  task?: boolean; course?: Gate[]; miss?: number; defend?: { x: number; z: number; n: number; leaks: number }; drill?: Drill; moving?: boolean; // task: the mission at the end of a course; miss: rings that may be missed; moving: only hits made on the move count
   shoot?: Kind; lands?: boolean; // lands: touching down (even hard) is part of it
   now: (l: Look) => [value: number, goal: number, label: string];
 };
 
-export const HUNT = 15;
+export const HUNT = 8, WAVE = 12;
 const D = 180 / Math.PI, int = Math.floor, cap = (v: number, g: number) => Math.min(v, g);
 const out = (v: number): Pose => ({ lx: -v, rx: v }), both = (v: number): Pose => ({ ly: v, ry: v });
 const deg = (v: number, g: number): [number, number, string] => [v * D, g, `${int(cap(Math.max(v, 0) * D, g))}/${g}°`];
@@ -50,6 +57,19 @@ const barrel = (r: 1 | -1): Mission => ({
   key: [, r > 0 ? '① Shift + W + K를 누르세요.' : '① Shift + S + I를 누르세요.', '② 그대로 D + J도 누르세요. 계속 돕니다.'],
   phase: (_l, i) => (gap(i) * r >= 0.6 ? 2 : 1), now: (l) => deg(l.roll * r, 360),
 });
+
+/** Rings one after another, each turned from the one before it to the one after it. */
+function way(from: [number, number, number], pts: [x: number, y: number, z: number, flat?: 1][], r: number): Gate[] {
+  return pts.map(([x, y, z, flat], i) => { const a = i ? pts[i - 1] : from, b = pts[i + 1] ?? [2 * x - a[0], y, 2 * z - a[2]]; return { kind: 'ring', x, y, z, r, flat: !!flat, yaw: Math.atan2(b[0] - a[0], b[2] - a[2]) }; });
+}
+const spot = (x: number, z: number, r: number, mode: Mode, text?: string): Gate => ({ kind: 'spot', x, y: 0, z, r, yaw: 0, mode, text });
+const todo = (text: string, pose: Pose, when: Gate['when']): Gate => ({ kind: 'do', x: 0, y: 0, z: 0, r: 0, yaw: 0, text, pose, when });
+/** A mission flown along a way. */
+const run = (m: Omit<Mission, 'art' | 'demo' | 'now' | 'res' | 'need' | 'text' | 'task' | 'phase'> & { course: Gate[]; text: string }, unit: string): Mission => ({
+  ...m, art: 'hunt', res: '', need: 0.8, task: true, demo: m.course.map((g) => [3, g.pose ?? {}]), say: m.course.map((g) => g.text ?? m.text), phase: (l) => Math.min(l.gate, m.course.length - 1),
+  now: (l) => [l.gate, m.course.length, `${unit} ${Math.min(l.gate + (l.gate < m.course.length ? 1 : 0), m.course.length)}/${m.course.length}`],
+});
+const EVERY: Mode[] = ['hover', 'cruise', 'fall', 'flip', 'ground'];
 
 export const MISSIONS: Mission[] = [
   // Hover
@@ -157,21 +177,40 @@ export const MISSIONS: Mission[] = [
     text: '', res: '', tip: '고리가 다 차기 전에 떼면 취소됩니다. 쏜 뒤 4초는 다시 못 씁니다.', say: ['① 표적 무리에 원을 맞춰 락온하세요.', '② 양쪽 BEAM을 함께 누르고, 고리가 다 차면 떼세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `가슴 빔 ${cap(l.kills, 3)}/3`] },
   { id: 'snipe', title: '로켓 정밀 조준', art: 'snipe', start: { mode: 'hover', y: 95 }, modes: ['hover'], shoot: 'rocket', need: 1, demo: [[0.8, {}], [2, { rk: 1 }], [0.8, {}]],
     text: '', res: '', say: [, '① ROCKET을 누르고 계세요. 정밀 조준이 됩니다.', '② 두 겹 상자가 떴습니다. ROCKET을 떼세요.'], phase: (l) => (l.sniped ? 2 : 1), tip: '누른 채 끌면 조준이 움직입니다. 락온이 없으면 BEAM(손 빔, 가슴 빔)도 똑같이 조준합니다.', now: (l) => [l.kills, 2, `로켓 ${cap(l.kills, 2)}/2`] },
-  { id: 'hunt', title: '표적 제거', art: 'hunt', start: { mode: 'hover', y: 45 }, modes: ['hover', 'cruise', 'fall', 'flip', 'ground'], lands: true, need: 1, demo: [[3, {}]],
-    text: '화살표를 따라가 락온하고, 배운 공격으로 맞히세요.', res: '', tip: '300 m 안은 BEAM, 더 멀면 MISSILE이나 ROCKET. 건물 뒤는 락온되지 않습니다.', now: (l) => [l.kills, HUNT, `${cap(l.kills, HUNT)}/${HUNT}`] },
+  // Attacks on the move
+  { id: 'mbeam', title: '움직이며 손 빔', art: 'aim', start: { mode: 'hover', y: 45 }, modes: ['hover', 'cruise'], shoot: 'beam', drill: 'mbeam', moving: true, need: 1, demo: [[1.8, both(-0.5)], [0.8, { rt: 1 }], [0.6, {}]],
+    text: '', res: '', tip: '멈춰서 맞히면 세지 않습니다. 앞으로 날면서 드론을 원 안에 두고 쏘세요.', say: ['① 양손을 당겨 앞으로 날며 드론을 원에 넣으세요.', '② 멈추지 말고 BEAM을 눌렀다 떼세요.'], key: ['① S + K로 앞으로 날며 드론을 원에 넣으세요.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `이동 사격 ${cap(l.kills, 3)}/3`] },
+  { id: 'mmissile', title: '순항하며 미사일', art: 'missile', start: { mode: 'cruise', y: 260, v: 42 }, modes: ['cruise'], shoot: 'missile', drill: 'mmissile', need: 1, demo: [[1.8, {}], [0.25, { ms: 1 }], [0.7, {}]],
+    text: '', res: '', tip: '드론이 옆으로 달아납니다. 가는 쪽으로 몸을 틀어 원 안에 1초 두면 락온됩니다.', say: ['① 가로질러 나는 드론을 따라 틀어 1초 겨누세요.', '② MISSILE을 눌렀다 떼세요. 달아나도 쫓아갑니다.'], phase: (l) => (l.locks ? 1 : 0), now: (l) => [l.kills, 3, `미사일 ${cap(l.kills, 3)}/3`] },
+  // Missions, one at the end of each course
+  run({ id: 'rings', title: '고리 통과', start: { mode: 'hover', y: 11, at: [0, -62, 0] }, modes: ['hover', 'cruise'], text: '초록 고리를 차례로 통과하세요. 화살표가 다음 고리입니다.', tip: '고리 쪽으로 먼저 몸을 돌리고 앞으로 가세요. 높이는 양손을 벌리거나 모아 맞춥니다.',
+    key: [, , 'A + L로 곧게 오르세요. 위에 누운 고리입니다.', , , 'D + J로 내려가세요. 아래에 누운 고리입니다.'], course: way([0, 12, -62], [[0, 12, -30], [24, 13, 2], [24, 30, 3, 1], [0, 36, 36], [-32, 32, 14], [-34, 16, 13, 1], [-24, 12, -16]], 5.5).map((g, i) => (i === 2 ? { ...g, text: '위에 누운 고리입니다. 양손을 벌려 곧게 오르세요.' } : i === 5 ? { ...g, text: '아래에 누운 고리입니다. 양손을 천천히 모아 내려가세요.' } : g)) }, '고리'),
+  run({ id: 'sky', title: '하늘길', start: { mode: 'cruise', y: 180, v: 45, at: [0, 380, Math.PI] }, modes: ['cruise', 'hover'], miss: 3, text: '고리를 따라 나세요. 세 개까지는 놓쳐도 됩니다.', tip: '한 손만 당기면 그쪽으로 기울며 돌고, 양손을 함께 옆으로 밀면 평평하게 틉니다. 빠르면 에어브레이크를 쓰세요.',
+    course: way([0, 180, 380], [[0, 180, 90], [-80, 188, -190], [50, 212, -470], [110, 185, -760], [10, 155, -1040], [-100, 170, -1330], [-30, 205, -1620], [60, 185, -1910]], 24) }, '고리'),
+  run({ id: 'sprint', title: '지점 달리기', start: { mode: 'ground', y: 0, at: [0, -60, 0] }, modes: ['ground'], text: '빛기둥이 선 곳까지 달려가세요.', tip: '왼손을 빛기둥 쪽으로 끝까지 밀고 계세요. 빛기둥이 안 보이면 화살표 쪽입니다.',
+    key: ['W를 눌러 첫 빛기둥까지 걸어가세요.', '이번엔 Shift + W로 달리세요.'], course: [spot(0, -38, 4, 'ground', '첫 빛기둥까지 왼손을 밀어 걸어가세요.'), spot(34, -8, 5, 'ground', '이번엔 끝까지 밀어 달리세요.'), spot(-30, 30, 5, 'ground', '반대쪽입니다. 달리면서 방향을 돌리세요.'), spot(20, 62, 5, 'ground'), todo('도착했습니다. TAKE OFF를 짧게 톡 눌러 점프하세요.', { to: 1 }, (_s, l) => l.jumped)] }, '지점'),
+  run({ id: 'relay', title: '이륙부터 착지까지', start: { mode: 'ground', y: 0, at: [0, 40, Math.PI] }, modes: EVERY, lands: true, miss: 9, text: '순항으로 고리를 지나세요.', tip: '막히면 천천히: 이륙은 TAKE OFF를 꾹, 순항은 양손을 끝까지 당기기, 정지는 양손을 위로 튕기기입니다.',
+    key: [, 'Shift + S + K를 누르고 계세요. 순항으로 바뀝니다.', '키를 뗐다가 S + K로 올라, 고리를 지나세요.', , , , , 'Shift + W + I를 한 번에 눌러 멈추세요.'], course: [todo('TAKE OFF를 꾹 눌러 이륙하세요.', { to: 1 }, (s, l) => l.launched && s.mode !== 'ground'), todo('양손을 끝까지 당겨 순항으로 바꾸세요.', both(-1), (s) => s.mode === 'cruise'),
+      ...way([0, 40, -100], [[0, 70, -420], [95, 90, -640], [245, 90, -650], [300, 75, -430], [150, 60, -190]], 34).map((g, i) => (i ? g : { ...g, text: '양손을 뗐다가 다시 당겨 올라, 고리를 지나세요.' })), todo('양손을 한 번에 위로 튕겨 그 자리에 멈추세요.', both(1), (s) => s.mode === 'hover'), { ...spot(0, 0, 30, 'ground', '잔디밭의 빛기둥 안에 착지하세요.'), pose: undefined }] }, '단계'),
+  { id: 'defend', title: '방어전', art: 'hunt', task: true, start: { mode: 'hover', y: 45, at: [0, 0, Math.PI] }, modes: EVERY, lands: true, drill: 'defend', defend: { x: 0, z: -40, n: WAVE, leaks: 3 }, need: 1, demo: [[3, {}]],
+    text: '파란 기지로 오는 드론을 막으세요. 셋이 닿으면 다시 합니다.', res: '', tip: '멀리 있으면 MISSILE, 가까우면 BEAM, 뭉쳐 오면 두 BEAM을 함께. 화살표가 기지에 가장 가까운 드론입니다.', now: (l) => [l.kills, WAVE, `격추 ${cap(l.kills, WAVE)}/${WAVE} · 놓침 ${l.leaks}/3`] },
+  { id: 'hunt', title: '이동 표적 추격', art: 'hunt', task: true, start: { mode: 'hover', y: 45 }, modes: EVERY, lands: true, drill: 'hunt', need: 1, demo: [[3, {}]],
+    text: '레이더와 화살표로 움직이는 표적을 찾아 맞히세요.', res: '', tip: '300 m 안은 BEAM, 더 멀면 MISSILE이나 ROCKET. 건물 뒤는 락온되지 않으니 돌아 나가세요.', now: (l) => [l.kills, HUNT, `표적 ${cap(l.kills, HUNT)}/${HUNT}`] },
 ];
 export const mission = (id: string) => MISSIONS.find((q) => q.id === id)!;
 
-export type Chapter = { id: string; name: string; about: string; ids: string[] };
+export type Chapter = { id: string; name: string; about: string; ids: string[]; extra?: boolean };
+/** The training in its order: lessons, then the mission that uses them. extra: not part of it, for whoever wants more. */
 export const CHAPTERS: Chapter[] = [
-  { id: 'basic', name: '기본', about: '처음이라면 여기부터', ids: ['fwd', 'steer', 'yaw', 'up', 'land', 'takeoff', 'cruise', 'speed', 'turn', 'beam'] },
-  { id: 'hover', name: '호버', about: '앞뒤, 옆, 수직 이동과 도약', ids: ['fwd', 'steer', 'back', 'side', 'yaw', 'up', 'down', 'kick'] },
-  { id: 'ground', name: '지상', about: '착지, 달리기, 이륙', ids: ['land', 'walk', 'run', 'runback', 'jump', 'takeoff', 'runoff'] },
-  { id: 'cruise', name: '순항', about: '가속, 감속, 선회, 급정지', ids: ['cruise', 'speed', 'brake', 'turn', 'flat', 'tilt', 'stop'] },
-  { id: 'acro', name: '곡예', about: '롤, 피치업, 배럴 롤, 루프', ids: ['wheel', 'rollpull', 'barrelR', 'barrelL', 'loop', 'immel', 'push', 'vclimb', 'over', 'rocket'] },
-  { id: 'fall', name: '낙하와 착지', about: '자유 낙하, 옥상, 히어로 착지', ids: ['drop', 'dive', 'relight', 'gcas', 'soft', 'roof', 'hero'] },
-  { id: 'attack', name: '공격', about: '손 빔, 미사일, 가슴 빔, 로켓', ids: ['beam', 'missile', 'chest', 'snipe', 'hunt'] },
+  { id: 'hover', name: '호버링', about: '제자리 비행. 미션: 고리 통과', ids: ['fwd', 'back', 'side', 'yaw', 'steer', 'up', 'down', 'rings'] },
+  { id: 'cruise', name: '순항', about: '빠른 비행. 미션: 하늘길', ids: ['speed', 'turn', 'tilt', 'flat', 'brake', 'sky'] },
+  { id: 'ground', name: '지상 이동', about: '걷기와 달리기. 미션: 지점 달리기', ids: ['walk', 'run', 'runback', 'jump', 'sprint'] },
+  { id: 'switch', name: '기동 전환', about: '이륙, 순항, 정지, 착지. 미션: 이어서 하기', ids: ['takeoff', 'kick', 'cruise', 'stop', 'land', 'runoff', 'drop', 'relight', 'relay'] },
+  { id: 'attack', name: '공격', about: '네 가지 무기. 미션: 방어전', ids: ['beam', 'missile', 'chest', 'snipe', 'defend'] },
+  { id: 'strike', name: '기동 중 공격', about: '날면서 맞히기. 미션: 이동 표적 추격', ids: ['mbeam', 'mmissile', 'hunt'] },
+  { id: 'acro', name: '심화 (선택)', about: '곡예, 낙하, 히어로 착지', extra: true, ids: ['wheel', 'rollpull', 'barrelR', 'barrelL', 'loop', 'immel', 'push', 'vclimb', 'over', 'rocket', 'dive', 'gcas', 'soft', 'roof', 'hero'] },
 ];
+export const CORE = CHAPTERS.filter((c) => !c.extra);
 
 /** Puts the suit where a mission begins: at rest or flying along `heading`, floor = height of the ground or roof there. */
 export function stage(s: Suit, st: Start, x = 0, z = 0, heading = 0, floor = 0) {
@@ -186,17 +225,18 @@ export function stage(s: Suit, st: Start, x = 0, z = 0, heading = 0, floor = 0) 
   } else if (st.mode === 'fall') { s.q.multiply(new Quaternion().setFromAxisAngle(X, Math.PI / 2)); s.vel.set(0, st.v!, 0).addScaledVector(f, 8); }
 }
 
+const ZERO = { t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, gate: 0, missed: 0, leaks: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Watches a mission step by step (physics rate), so nothing between two pictures is missed. */
 export class Track {
   l: Look; m: Mission | null = null;
-  private p = new Vector3(); private v = new Vector3(); private h = 0; private h0 = 0; private turn = 0; private roll = 0;
+  private p = new Vector3(); private at = new Vector3(); private v = new Vector3(); private h = 0; private h0 = 0; private turn = 0; private roll = 0;
   constructor(suit: Suit) {
-    this.l = { suit, floor: 0, kills: 0, lock: 0, locks: 0, sniped: false, t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false };
+    this.l = { suit, floor: 0, kills: 0, lock: 0, locks: 0, sniped: false, ...ZERO };
   }
   begin(m: Mission) {
     const s = this.l.suit; this.m = m; this.p.copy(s.pos); this.v.copy(s.vel); this.h = this.h0 = s.heading; this.turn = this.roll = 0;
-    Object.assign(this.l, { t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false });
+    Object.assign(this.l, ZERO); this.at.copy(s.pos);
   }
   tick(dt = DT) {
     const l = this.l, s = l.suit, dh = wrap(s.heading - this.h); this.h = s.heading; l.t += dt;
@@ -214,9 +254,21 @@ export class Track {
     l.launched ||= s.launched; l.jumped ||= s.jumpLanded; l.braked ||= s.braked && !s.wallBraking; l.soft ||= s.softLanded; l.hard ||= s.hardLanded; l.gcas ||= s.gcas;
     if (this.m?.hold?.(s)) l.held += dt;
     if (this.m?.hold2?.(s)) l.held2 += dt;
+    const g = this.m?.course?.[l.gate]; if (g) this.pass(g);
+    this.at.copy(s.pos);
+  }
+  /** Has the next stage of the way been reached between the last step and this one? */
+  private pass(g: Gate) {
+    const l = this.l, s = l.suit, a = this.at, b = s.pos;
+    if (g.kind === 'do') { if (g.when!(s, l)) l.gate++; return; }
+    if (g.kind === 'spot') { if (Math.hypot(b.x - g.x, b.z - g.z) <= g.r && (!g.mode || s.mode === g.mode) && (g.mode === 'ground' || Math.abs(b.y - g.y) <= g.r)) l.gate++; return; }
+    const n = g.flat ? [0, 1, 0] : [Math.sin(g.yaw), 0, Math.cos(g.yaw)], side = (p: Vector3) => (p.x - g.x) * n[0] + (p.y - g.y) * n[1] + (p.z - g.z) * n[2], u = side(a), w = side(b);
+    if (u === w || Math.sign(u) === Math.sign(w)) return;
+    const k = u / (u - w), off = Math.hypot(a.x + (b.x - a.x) * k - g.x, a.y + (b.y - a.y) * k - g.y, a.z + (b.z - a.z) * k - g.z);
+    if (off <= g.r) l.gate++; else if (this.m!.miss !== undefined && u < 0 && off < g.r * 9) { l.gate++; l.missed++; } // flown past: on to the next one
   }
   /** The mission cannot be finished from here (wrong mode, crash, hard landing): start it again. */
-  lost(): boolean { const s = this.l.suit, m = this.m!; return !m.modes.includes(s.mode) || s.crashed || this.l.t > (m.limit ?? Infinity) || (this.l.hard && !m.lands); }
+  lost(): boolean { const s = this.l.suit, m = this.m!; return !m.modes.includes(s.mode) || s.crashed || this.l.t > (m.limit ?? Infinity) || (this.l.hard && !m.lands) || this.l.missed > (m.miss ?? Infinity) || (!!m.defend && this.l.leaks >= m.defend.leaks); }
 }
 
 /** What a keyboard player presses for a pose: letter keys give 0.4, with Shift the full stick (see input.ts). */
@@ -284,6 +336,13 @@ export function sentence(m: Mission, i: number, dev: 'touch' | 'key' | 'pad', pa
   if (dev !== 'key') return words(t, dev, pad);
   if (m.key?.[i]) return m.key[i]!;
   const p = m.demo[i]?.[1] ?? {}, { keys, shift } = keysFor(p);
-  if (!keys.length || p.to || p.lt || p.rt || p.rk || p.ms || m.shoot || m.id === 'hunt') return words(t, dev);
+  if (!keys.length || p.to || p.lt || p.rt || p.rk || p.ms || m.shoot || m.task) return words(t, dev);
   return `${shift ? 'Shift + ' : ''}${keys.join(' + ')}${keys[keys.length - 1] === 'L' ? '을' : '를'} 누르고 계세요.${m.res ? ` ${m.res}` : ''}`;
+}
+/** Where a mission goes on after a mishap: at the last ring or spot reached, looking at the next. */
+export function resume(m: Mission, gate: number): { start: Start; gate: number } {
+  const c = m.course ?? [], back = c.slice(0, gate).map((g, i) => (g.kind === 'do' ? -1 : i)).filter((i) => i >= 0).pop();
+  if (back === undefined) return { start: m.start, gate: 0 };
+  const a = c[back], b = c.slice(gate).find((g) => g.kind !== 'do'), mode = c[gate]?.kind === 'spot' && a.kind === 'ring' ? 'hover' : a.kind === 'spot' ? 'ground' : m.start.mode === 'ground' ? 'cruise' : m.start.mode;
+  return { start: { mode, y: a.kind === 'ring' ? a.y : 0, v: 45, at: [a.x, a.z, b && Math.hypot(b.x - a.x, b.z - a.z) > 1 ? Math.atan2(b.x - a.x, b.z - a.z) : a.yaw] }, gate };
 }

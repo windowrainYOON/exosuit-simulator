@@ -1,5 +1,7 @@
 // Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
 import { HOURS, isHour, ORDER, type Hour } from './city/times';
+import { CourseView } from './course';
+import { Settings } from './settings';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
@@ -12,7 +14,7 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './config';
 import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
-import { type Kind, stage } from './missions';
+import { type Drill, type Kind, stage } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
@@ -430,23 +432,48 @@ function respawnEnemy(i: number) {
 // Practice targets of the flight training: the first DRILL_N hostiles stand near the aim, at the range of the attack to learn, in
 // plain sight; the first ones still, later ones drifting. Out of sight or left behind, they come back in front. All others are
 // away while one attack is taught; in the free practice ('hunt') they are back, the first few still easy.
-const DRILL_N = 4, DRILL = { beam: [120, 190, 3], missile: [650, 950, 3], chest: [110, 130, 3], rocket: [800, 1200, 1], hunt: [130, 260, 4] } as const; // m from, to, how many
-const EASY_HUNT = 8; // of the 15 in the free practice
-let drill: Kind | 'hunt' | null = null, drillKills = 0, drillN = 0; // drillN: placed so far
-const lostT = [0, 0, 0, 0], easy = enemies.map(() => 1); // s out of reach; 1 = flies its rounds, less = practice target: share of 28 m/s
+const DRILL_N = 6, DRILL = { beam: [120, 190, 3], missile: [650, 950, 3], chest: [110, 130, 3], rocket: [800, 1200, 1], hunt: [130, 260, 4], mbeam: [120, 200, 3], mmissile: [650, 950, 3], defend: [330, 380, 6], calm: [0, 0, 0] } as const; // m from, to, how many
+const EASY_HUNT = 4; // of the 8 in the last mission
+let drill: Drill | null = null, drillKills = 0, drillN = 0; // drillN: placed so far
+const wave = { sent: 0, wait: 0, leaks: 0 }; // defence: drones sent so far, s to the next group, those that got through
+const lostT = [0, 0, 0, 0, 0, 0], easy = enemies.map(() => 1); // s out of reach; 1 = flies its rounds, less = practice target: share of 28 m/s
 /** Straight through the aim point, from the camera. */
 const aimRay = () => { camera.updateMatrixWorld(); return new THREE.Vector3(0, 0.1, 0.5).unproject(camera).sub(camera.position).normalize(); };
+/** A drone on its way to the place to defend: from the open side of the park, in no hurry. */
+function placeRaider(i: number) {
+  const b = training.base; if (!b) return false; const e = enemies[i], [d0, d1] = DRILL.defend, group = Math.floor((wave.sent - 1) / 2);
+  for (let t = 0; t < 30; t++) {
+    const a = Math.PI + Math.sin(group * 2.3) * 1.1 + (ernd() - 0.5) * (0.3 + t * 0.05), d = d0 + ernd() * (d1 - d0); e.set(b.x + Math.sin(a) * d, 42 + ernd() * 30, b.z + Math.cos(a) * d);
+    if (!inBuilding(e.x, e.z, e.y, 12) && clearLine(new THREE.Vector3(b.x, 45, b.z), e)) break;
+  }
+  easy[i] = 0.34 + 0.012 * wave.sent; drones.place(i, e, star, wave.sent % 4 === 3 ? 'lifter' : 'quad'); drones.list[i].easy = easy[i]; drones.list[i].face = drones.list[i].yaw = Math.atan2(b.x - e.x, b.z - e.z); return true;
+}
+/** The raid: groups of 2, 2, 3, 3 ... every 11 s or once the last are down; whoever reaches the place counts as through. */
+function tendRaid(dt: number) {
+  const b = training.base; if (!b || paused) return;
+  const flying = [0, 1, 2, 3, 4, 5].filter((i) => alive(i));
+  for (const i of flying) {
+    const e = enemies[i], d = drones.list[i], r = Math.hypot(e.x - b.x, e.z - b.z); d.face = Math.atan2(b.x - e.x, b.z - e.z);
+    if (r < 90) d.pos.y += (26 - d.pos.y) * Math.min(1, dt * 0.5);
+    if (r < 12) { wave.leaks++; wave.sent--; explode(e.clone(), 4); e.set(0, -1000, 0); respawnAt[i] = Infinity; locked.delete(i); detected.delete(i); audio?.play('land', { g: 0.8 }); navigator.vibrate?.(120); }
+  }
+  wave.wait -= dt; if (wave.sent < b.n && flying.length && wave.wait > 0) return;
+  if (wave.sent >= b.n || wave.wait > 9) return;
+  const free = [0, 1, 2, 3, 4, 5].filter((i) => !alive(i)), n = Math.min(b.n - wave.sent, wave.sent < 4 ? 2 : 3, free.length); if (!n) return;
+  for (let k = 0; k < n; k++) { wave.sent++; placeRaider(free[k]); respawnAt[free[k]] = 0; } wave.wait = 11;
+}
 function placeTarget(i: number) {
+  if (drill === 'defend') return false;
   if (!drill || i >= DRILL[drill][2] || (drill === 'hunt' && drillKills >= EASY_HUNT)) return false;
   const [d0, d1] = DRILL[drill], ray = aimRay(), e = enemies[i], n = drillN++, mate = drill === 'chest' ? enemies.findIndex((_, k) => k < 3 && k !== i && alive(k)) : -1;
-  easy[i] = drill === 'hunt' ? 0.25 : drill === 'beam' && drillKills > 0 ? 0.1 : 0;
+  easy[i] = drill === 'hunt' ? 0.25 : drill === 'mbeam' ? 0.3 : drill === 'mmissile' ? 0.75 : drill === 'beam' && drillKills > 0 ? 0.1 : 0;
   const show = () => { // a rotor craft: they can hang still
     drones.place(i, e, star, drill === 'rocket' || (drill !== 'chest' && n % 3 === 1) ? 'lifter' : 'quad');
     const d = drones.list[i]; d.easy = easy[i]; d.face = Math.atan2(ray.x, ray.z) + (n % 2 ? 1 : -1) * Math.PI / 2; d.yaw = d.face + (easy[i] ? 0 : 0.6); // drifts across the view
     return true;
   };
   if (mate >= 0) { e.copy(enemies[mate]).add(new THREE.Vector3(-ray.z, 0, ray.x).setLength(i > mate ? 7.5 : -7.5)).setY(enemies[mate].y + (i % 2 ? 2 : -1.5)); return show(); } // the chest beam takes a group
-  const el = THREE.MathUtils.clamp(Math.asin(ray.y), -0.12, 0.2), yaw = Math.atan2(ray.x, ray.z), side = n % 2 ? 1 : -1, step = drill === 'missile' ? 0.07 : drill === 'rocket' ? 0.022 : drill === 'hunt' ? 0.3 : 0.17;
+  const el = THREE.MathUtils.clamp(Math.asin(ray.y), -0.12, 0.2), yaw = Math.atan2(ray.x, ray.z), side = n % 2 ? 1 : -1, step = drill === 'missile' || drill === 'mmissile' ? 0.07 : drill === 'rocket' ? 0.022 : drill === 'hunt' ? 0.3 : 0.17;
   for (let t = 0; t < 40; t++) { // the first one right at the aim, the next ones beside it; further aside or higher while something is in the way
     const a = yaw + (n === 0 && t === 0 ? 0 : side * (t % 2 ? -1 : 1) * step * (0.6 + 0.5 * (n % 3) + t * 0.12)), d = d0 + (d1 - d0) * ernd();
     e.set(camera.position.x + Math.sin(a) * d, Math.max(10, camera.position.y + Math.tan(el) * d + (t > 12 ? (t - 12) * 6 : 0)), camera.position.z + Math.cos(a) * d);
@@ -454,14 +481,15 @@ function placeTarget(i: number) {
   }
   return show();
 }
-function setDrill(k: Kind | 'hunt' | null) {
-  const was = drill, now = performance.now(); drill = k; drillKills = drillN = 0; lostT.fill(0);
+function setDrill(k: Drill | null) {
+  const was = drill, now = performance.now(); drill = k; drillKills = drillN = 0; lostT.fill(0); wave.sent = wave.leaks = 0; wave.wait = 2.5;
   if (!k && !was) return;
   for (const q of [locked, detected, hidden]) q.clear();
   missiles.length = rockets.length = 0;
   enemies.forEach((e, i) => {
     easy[i] = 1;
-    if (k && i < DRILL[k][2]) { e.set(0, -1000, 0); respawnAt[i] = now + 700 + i * 60; } // once the camera has settled
+    if (k === 'defend') { e.set(0, -1000, 0); respawnAt[i] = Infinity; }
+    else if (k && i < DRILL[k][2]) { e.set(0, -1000, 0); respawnAt[i] = now + 700 + i * 60; } // once the camera has settled
     else if (k && k !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = Infinity; }
     else if (drones.isFilm(i)) { if (!alive(i) || !k) { e.set(0, -1000, 0); respawnAt[i] = now + 3000 + (AIR_N - 1 - i) * (k ? 7000 : 20000); } }
     else if (!alive(i)) { respawnAt[i] = 0; respawnEnemy(i); }
@@ -469,6 +497,7 @@ function setDrill(k: Kind | 'hunt' | null) {
 }
 /** Lost targets come back in front: behind the view, out of range or hidden for 3 s. A press for the sniper shot brings its target to the zoomed view. */
 function tendDrill(dt: number) {
+  if (drill === 'defend') { tendRaid(dt); return; }
   if (!drill || drill === 'hunt') return;
   const f = camera.getWorldDirection(new THREE.Vector3()), [d0, d1, n] = DRILL[drill], aim = aimRay();
   for (let i = 0; i < n; i++) {
@@ -490,7 +519,7 @@ function moveEnemies(dt: number) {
     if (drones.isFilm(i) && training.now && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
     drones.step(i, e, star, dt, easy[i] < 1);
     const d = Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z);
-    if (d > (drones.isFilm(i) ? 900 : 5000) && (!drones.isFilm(i) || suit.vel.length() < 40)) respawnEnemy(i); // a film drone left behind catches up once he is slower
+    if (drill !== 'defend' && d > (drones.isFilm(i) ? 900 : 5000) && (!drones.isFilm(i) || suit.vel.length() < 40)) respawnEnemy(i); // a film drone left behind catches up once he is slower
   });
 }
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
@@ -637,7 +666,7 @@ function kill(i: number, by: Kind) {
   if (by !== 'missile' && by !== 'rocket' && wreck) audio?.turn('boom', { ...heard(at), g: 0.6, r: 1.35 }); // burnt through: a smaller, sharper burst
   if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
   if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
-  respawnAt[i] = performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
+  respawnAt[i] = drill === 'defend' ? Infinity : performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
 /** The lock closest to the aim within `range` m, `not` left out. */
@@ -663,7 +692,7 @@ function pressRocket() {
   navigator.vibrate?.(30);
 }
 /** What the missile button would hit: a lock at any distance that no missile is chasing yet. */
-const missileLock = () => (snipe || (drill && drill !== 'missile' && drill !== 'hunt') ? undefined : lockIn(Infinity, chased)); // not while another attack is taught
+const missileLock = () => (snipe || (drill && ['beam', 'mbeam', 'chest', 'rocket'].includes(drill)) ? undefined : lockIn(Infinity, chased)); // not while another attack is taught
 let mslSide: 1 | -1 = -1;
 /** Missile button let go: one missile per press, the shoulders in turn. A hand already charging for that target stands down. */
 function pressMissile() {
@@ -865,14 +894,6 @@ resetAll();
 function toggleGui() {
   if (gui) { gui.destroy(); gui = null; return; }
   gui = new GUI({ title: 'Tuning (G)' });
-  // Kept for the next visit; changing it loads the page again. Auto forgets the steps it had taken.
-  if (mapName === 'manhattan') gui.add({ gfx: gfxAuto ? 'auto' : gfxAsked }, 'gfx', { [`자동 (지금 ${{ high: '높음', low: '낮음', lite: '최소', old: '이전 그래픽' }[old ? 'old' : STEPS[gfxStep].look]})`]: 'auto', 낮음: 'low', 높음: 'high', '이전 그래픽': 'old' }).name('그래픽 품질').onChange((v: string) => {
-    store.set('gfx', v); store.set('gfxStep3', '');
-    const u = new URL(location.href); u.searchParams.delete('gfx'); location.href = u.href;
-  });
-  if (city) gui.add({ hour }, 'hour', Object.fromEntries(ORDER.map((h) => [HOURS[h].name, h]))).name('시간대').onChange((h: Hour) => setHour(h));
-  gui.add({ go: () => { toggleGui(); training.show(true); } }, 'go').name('비행 훈련 목록');
-  gui.add(sound, 'on').name('소리').onChange((v: boolean) => { store.set('sound', v ? 'on' : 'off'); audio?.mute(!v); });
   for (const k of Object.keys(cfg) as (keyof typeof cfg)[]) {
     const v = cfg[k];
     gui.add(cfg, k, 0, Math.max(1, v * 3));
@@ -1149,6 +1170,15 @@ function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
   for (const k of buildingsAlong(a, b)) if (throughBox(a, d, k)) return false;
   return true;
 }
+/** The next ring or place in the view: a diamond with its distance; off the screen an arrow at the edge points to it. */
+function drawGoal(c: CanvasRenderingContext2D, W: number, H: number) {
+  const way = training.way, g = way && way.gates[way.at]?.kind !== 'do' ? way.gates[way.at] : null, b = training.base; if (!g && !b) return;
+  const p = g ? new THREE.Vector3(g.x, g.kind === 'spot' ? 6 : g.y, g.z) : new THREE.Vector3(b!.x, 14, b!.z), d = p.distanceTo(suit.pos), v = p.clone().applyMatrix4(camera.matrixWorldInverse), q = p.clone().project(camera), col = g ? '#8dffb0' : '#7cc9ff';
+  const on = v.z < 0 && Math.abs(q.x) < 0.94 && Math.abs(q.y) < 0.86, t = `${Math.round(d)} m`; c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.5; c.textAlign = 'center';
+  if (on) { const x = ((q.x + 1) / 2) * W, y = ((1 - q.y) / 2) * H; c.beginPath(); c.moveTo(x, y - 9); c.lineTo(x + 8, y); c.lineTo(x, y + 9); c.lineTo(x - 8, y); c.closePath(); c.stroke(); c.fillText(g ? t : `기지 ${t}`, x, y + 23); return; }
+  const a = Math.atan2(-v.y, v.x), rx = W * 0.3, ry = H * 0.27, x = W / 2 + Math.cos(a) * rx, y = H * 0.48 + Math.sin(a) * ry; c.save(); c.translate(x, y); c.rotate(a);
+  c.beginPath(); c.moveTo(16, 0); c.lineTo(-9, 11); c.lineTo(-3, 0); c.lineTo(-9, -11); c.closePath(); c.fill(); c.restore(); c.fillText(t, x - Math.cos(a) * 26, y - Math.sin(a) * 20 + 4);
+}
 function drawTargets() {
   const c = hctx, W = innerWidth, H = innerHeight, ax = W / 2, ay = H * 0.45;
   camera.updateMatrixWorld();
@@ -1245,6 +1275,7 @@ function drawTargets() {
     c.strokeStyle = c.fillStyle = on; c.lineWidth = 3; c.beginPath(); c.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + f * 2 * Math.PI); c.stroke(); c.beginPath(); c.arc(ax, ay, 1.8, 0, 7); c.fill();
     if (d < AIM_MODE[snipe.kind].range * 0.99) c.fillText(d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`, ax, ay + r + 14);
   }
+  drawGoal(c, W, H);
   // Radar: heading-up (camera), CONTACT range, top right.
   const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
   const R = Math.max(24, Math.min(56, H * 0.13, (boxTop - 78) / 2)), cx = W - R - 16, cy = 70 + R, range = CONTACT; // stays above the box
@@ -1253,6 +1284,13 @@ function drawTargets() {
   c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
   c.setLineDash([3, 4]); c.beginPath(); c.arc(cx, cy, R / 2, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
   c.beginPath(); c.moveTo(cx, cy - 5); c.lineTo(cx - 4, cy + 4); c.lineTo(cx + 4, cy + 4); c.closePath(); c.stroke();
+  { // the next ring or place, or the place to defend: a diamond, on the rim when further away
+    const way = training.way, g = way?.gates.slice(way.at).find((q) => q.kind !== 'do') ?? training.base;
+    if (g) {
+      const dx = g.x - suit.pos.x, dz = g.z - suit.pos.z, fw = dx * Math.sin(ang) + dz * Math.cos(ang), rt = -dx * Math.cos(ang) + dz * Math.sin(ang), r = Math.min(1, Math.hypot(fw, rt) / range), a = Math.atan2(rt, fw), x = cx + Math.sin(a) * r * R, y = cy - Math.cos(a) * r * R;
+      c.fillStyle = training.base ? '#6fc4ff' : '#eafff0'; c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 5, y); c.lineTo(x, y + 6); c.lineTo(x - 5, y); c.closePath(); c.fill();
+    }
+  }
   enemies.forEach((e, i) => {
     const dx = e.x - suit.pos.x, dz = e.z - suit.pos.z;
     const fw = dx * Math.sin(ang) + dz * Math.cos(ang), rt = -dx * Math.cos(ang) + dz * Math.sin(ang);
@@ -1268,37 +1306,44 @@ function drawTargets() {
 const roofs = () => buildings.filter((b) => b.hx >= 14 && b.hz >= 14 && b.h >= 22 && b.h <= 80 && Math.hypot(b.x, b.z) < 1800)
   .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).find((b) => nearBuildings(b.x, b.z, 60).every((q) => q === b || q.h < b.h + 6 || Math.abs(q.x - b.x) > q.hx + b.hx + 25 || Math.abs(q.z - b.z) > q.hz + b.hz + 25));
 let roof: Building | undefined;
-const training = new Training({
+/** Way to a point: metres, metres above, rad right of the view (same axes as the radar). */
+function bearing(p: THREE.Vector3, shoot = false) { // shoot: from the aim point, which sits beside the suit, not from where the body points
+  const f = shoot ? aimRay() : camera.getWorldDirection(new THREE.Vector3()), o = shoot ? camera.position : suit.pos, dx = p.x - o.x, dz = p.z - o.z;
+  return { d: p.distanceTo(suit.pos), up: p.y - suit.pos.y, right: Math.atan2(-dx * f.z + dz * f.x, dx * f.x + dz * f.z) };
+}
+const training: Training = new Training({
   suit, input: () => simInput, store, calm: calmMotion,
   device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
   floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), suit.water ? WATER_FLOOR : 0),
   lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
   locks: () => locked.size, sniped: () => snipeLock !== null && snipe?.kind === 'rocket',
+  leaks: () => wave.leaks, say: (t) => say(t),
   near: () => {
-    let k = -1, best = Infinity;
+    const way = training.way, goal = way && way.gates.slice(way.at).find((g) => g.kind !== 'do');
+    if (way) return goal && way.gates[way.at].kind !== 'do' ? bearing(new THREE.Vector3(goal.x, goal.kind === 'spot' ? suit.pos.y : goal.y, goal.z)) : null;
+    const base = training.base; let k = -1, best = Infinity;
     const f = camera.getWorldDirection(new THREE.Vector3());
     enemies.forEach((e, i) => { // closest; while an attack is taught, the one that takes the smallest turn
       if (!alive(i)) return;
-      const q = drill && drill !== 'hunt' ? e.clone().sub(camera.position).angleTo(f) : e.distanceTo(suit.pos); if (q < best) best = q, k = i;
+      const q = base ? Math.hypot(e.x - base.x, e.z - base.z) : drill && drill !== 'hunt' ? e.clone().sub(camera.position).angleTo(f) : e.distanceTo(suit.pos); if (q < best) best = q, k = i;
     });
     if (k < 0) return null;
-    const d = enemies[k].distanceTo(suit.pos), dx = enemies[k].x - suit.pos.x, dz = enemies[k].z - suit.pos.z;
-    return { d, up: enemies[k].y - suit.pos.y, right: Math.atan2(-dx * f.z + dz * f.x, dx * f.x + dz * f.z) }; // same axes as the radar
+    return bearing(enemies[k], true);
   },
   fits: (m) => {
     const st = m.start, y = suit.pos.y - cfg.comHeight, v = suit.vel.length();
-    if (m.shoot || st.up || st.spot === 'roof' || st.mode === 'fall' || suit.mode !== st.mode || suit.stun > 0 || waterAt(suit.pos.x, suit.pos.z)) return false;
+    if (m.shoot || m.task || st.up || st.spot === 'roof' || st.mode === 'fall' || suit.mode !== st.mode || suit.stun > 0 || waterAt(suit.pos.x, suit.pos.z)) return false;
     if (st.mode === 'ground') return suit.pos.y < 3 && !nearBuildings(suit.pos.x, suit.pos.z, 15).some((b) => Math.abs(b.x - suit.pos.x) < b.hx + 15 && Math.abs(b.z - suit.pos.z) < b.hz + 15);
     if (y < st.y * 0.6 || y > st.y * (st.mode === 'hover' ? 2.5 : 1.8) || inBuilding(suit.pos.x, suit.pos.z, 0, st.mode === 'hover' ? 12 : 0)) return false;
     if (st.mode === 'hover') return clearLine(suit.pos, suit.pos.clone().add(new THREE.Vector3(Math.sin(suit.heading), 0, Math.cos(suit.heading)).multiplyScalar(60)));
     return v > st.v! * 0.75 && v < st.v! * 1.5 && Math.abs(suit.vel.y) < 0.2 * v && Math.abs(suit.bank) < 0.3 && !suit.looping && !suit.vClimb && !suit.gcas
       && [-60, 0, 60].every((a) => clearLine(suit.pos, suit.pos.clone().add(suit.vel.clone().setLength(900).applyAxisAngle(Y, a / 400))));
   },
-  stage: (m) => { // over Sheep Meadow, the park's 3 km ahead of a cruise and of far targets; or above the closest good roof
+  stage: (m, st) => { // over Sheep Meadow, the park's 3 km ahead of a cruise and of far targets; or above the closest good roof
     resetAll();
     roof ??= roofs();
-    const top = m.start.spot === 'roof' ? roof : undefined, far = m.start.mode === 'cruise' || m.start.mode === 'fall' || !!m.shoot || m.start.y > 60, hd = far && mapName === 'manhattan' ? Math.PI : 0;
-    stage(suit, m.start, top?.x ?? 0, top?.z ?? 0, hd, top?.h ?? 0);
+    const top = st.spot === 'roof' ? roof : undefined, far = st.mode === 'cruise' || st.mode === 'fall' || !!m.shoot || st.y > 60, hd = st.at ? st.at[2] : far && mapName === 'manhattan' ? Math.PI : 0;
+    stage(suit, st, st.at?.[0] ?? top?.x ?? 0, st.at?.[1] ?? top?.z ?? 0, hd, top?.h ?? 0);
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); suit.water = waterAt(suit.pos.x, suit.pos.z);
     camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
     aims.length = 0; chestT = 0; chestFired = false; reload.rocket = reload.chest = 0; recenterTouch();
@@ -1309,7 +1354,29 @@ const training = new Training({
 
 /** The reset button: back to the start, and the training from its first mission, nothing checked. */
 function startOver() { paused = false; resetAll(); shot = look = null; training.restart(); }
-const padUI = new PadUI({ paused: () => paused, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open, list: (v) => training.show(v), mission: () => (training.now ? { again: () => training.redo(), next: () => training.next() } : null) });
+const course = new CourseView(scene);
+// The settings panel (the gear at the top left). Letter keys do the same.
+const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
+const settings = new Settings(() => [
+  { name: '비행', rows: [
+    { kind: 'do', name: '튜토리얼 목록', act: () => training.show(true) }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
+    { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
+    { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audio?.mute(!v); } },
+  ] },
+  { name: '화면', rows: [
+    ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
+    ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep3', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
+    { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
+    { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
+  ] },
+  { name: '실험', rows: [
+    { kind: 'pick', name: '맵', key: 'M', get: () => mapName, set: (v) => { if (v !== mapName) actions.KeyM(); }, of: [['manhattan', '뉴욕'], ['blocks', '연습장']] },
+    { kind: 'flag', name: '힘 화살표', key: 'V', get: () => dbgGroup.visible, set: (v) => (dbgGroup.visible = v) }, { kind: 'do', name: '세부 값 조정 (튜닝)', key: 'G', act: () => { if (!gui) toggleGui(); } },
+  ] },
+], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
+document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
+hud.hidden = !store.get('stats');
+const padUI = new PadUI({ paused: () => paused, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open, list: (v) => training.show(v), settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -2192,6 +2259,7 @@ function frame(now: number) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
+  course.update(paused ? 0 : real, training.way, training.base, calmMotion);
   drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   renderer.render(scene, camera);
 

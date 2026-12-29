@@ -16,22 +16,22 @@ export function glyph(kind: Pad, id: Id): string {
   const t = { ls: '왼쪽 스틱', rs: '오른쪽 스틱', dpad: '십자키', touch: '터치패드', sel: kind === 'ps' ? 'CREATE' : 'VIEW', start: kind === 'ps' ? 'OPTIONS' : 'MENU', lt: '', rt: '', lb: '', rb: '' }[id] || PAD_NAMES[kind][id as 'lt'];
   return `<b class="pg pk">${t}</b>`;
 }
-const FACES: [string, Id, string][] = [['.trig.lt', 'lt', 'BEAM'], ['.trig.rt', 'rt', 'BEAM'], ['.trig.rk', 'rb', 'ROCKET'], ['.msl', 'lb', 'MISSILE'], ['.takeoff', 'a', 'TAKE OFF'],
-  ['#bar [data-k="KeyR"]', 'sel', ''], ['#bar [data-k="KeyP"]', 'start', ''], ['#bar [data-k="KeyC"]', 'y', ''], ['#bar [data-k="KeyH"]', 'touch', '']];
+const FACES: [string, Id, string][] = [['.trig.lt', 'lt', 'BEAM'], ['.trig.rt', 'rt', 'BEAM'], ['.trig.rk', 'rb', 'ROCKET'], ['.msl', 'lb', 'MISSILE'], ['.takeoff', 'a', 'TAKE OFF']];
 const MAP: [Id[], string][][] = [
-  [[['ls'], '비행 (지상: 이동)'], [['lt'], '왼손 빔'], [['lb'], '미사일 (락온 필요)'], [['dpad'], '조준 미세 조정, 메뉴 이동'], [['sel'], '1초: 처음부터 (훈련도 초기화)'], [['touch'], '화면 표시 숨기기']],
+  [[['ls'], '비행 (지상: 이동)'], [['lt'], '왼손 빔'], [['lb'], '미사일 (락온 필요)'], [['dpad'], '조준 미세 조정, 메뉴 이동'], [['sel'], '1초: 처음부터 (튜토리얼도 초기화)'], [['touch'], '화면 표시 숨기기']],
   [[['rs'], '비행 (지상: 시점)'], [['rt'], '오른손 빔'], [['rb'], '로켓'], [['lt', 'rt'], '가슴 빔'], [['start'], '일시정지']],
   [[['a'], '점프, 길게: 이륙'], [['b'], '비상 정지, 낙하 중: 추력 켜기, 조준 중: 취소'], [['x'], '추력 끄기 (자유 낙하)'], [['y'], '1인칭 / 3인칭']],
 ];
 
-type Hooks = { paused: () => boolean; pause: (v: boolean) => void; reset: () => void; listOpen: () => boolean; list: (v: boolean) => void; mission: () => { again: () => void; next: () => void } | null };
+type Hooks = { paused: () => boolean; pause: (v: boolean) => void; reset: () => void; listOpen: () => boolean; list: (v: boolean) => void; mission: () => { again: () => void; next: () => void; course: () => void; all: () => void } | null;
+  settings: { open: boolean; show: (v: boolean, resume?: boolean) => void; box: HTMLElement } };
 export class PadUI {
   kind: Pad | null = null;
   private was = new Map<Element, string>(); private el = document.createElement('div'); private hold = document.createElement('div');
   private open = false; private dir = ''; private rep = 0;
   constructor(private h: Hooks) {
     this.el.id = 'padm'; this.el.hidden = true; this.el.setAttribute('role', 'dialog'); this.el.setAttribute('aria-label', '일시정지, 패드 조작표');
-    this.hold.id = 'padh'; this.hold.hidden = true; this.hold.innerHTML = '<span>처음부터 (훈련도 초기화)</span><i></i>'; document.body.append(this.el, this.hold);
+    this.hold.id = 'padh'; this.hold.hidden = true; this.hold.innerHTML = '<span>처음부터 (튜토리얼도 초기화)</span><i></i>'; document.body.append(this.el, this.hold);
   }
   /** A pad came, went or is another make: the buttons change their faces. */
   set(kind: Pad | null) {
@@ -51,22 +51,22 @@ export class PadUI {
       + '<p>전진하며 한쪽 스틱을 더 바깥으로 벌리면 반대쪽으로 돕니다. 락온이 없을 때 빔과 로켓은 누르고 있으면 정밀 조준입니다. 쏘는 손 쪽 스틱이 조준, 반대쪽이 비행입니다.</p>';
     const add = (t: string, f: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', f); this.el.querySelector('.btns')!.append(b); return b; };
     const go = add('계속', () => this.h.pause(false)), m = this.h.mission();
-    if (m) { add('미션 다시', () => { this.h.pause(false); m.again(); }); add('다음 미션', () => { this.h.pause(false); m.next(); }); }
-    add('훈련 목록', () => this.h.list(true)); add('처음부터 (훈련도 초기화)', () => { this.h.pause(false); this.h.reset(); });
+    if (m) { add('다시', () => { this.h.pause(false); m.again(); }); add('다음', () => { this.h.pause(false); m.next(); }); add('과정 스킵', () => { this.h.pause(false); m.course(); }); add('전체 스킵', () => { this.h.pause(false); m.all(); }); }
+    add('튜토리얼 목록', () => this.h.list(true)); add('설정', () => this.h.settings.show(true));
     go.focus({ preventScroll: true });
   }
   private show(v: boolean) { if (v === this.open) return; this.open = v; this.el.hidden = !v; if (v) this.fill(); }
   /** Is a menu open that the pad works? Then its buttons do not fly or shoot. */
-  get menu() { return !!this.kind && (this.open || this.h.listOpen()); }
+  get menu() { return !!this.kind && (this.open || this.h.listOpen() || this.h.settings.open); }
   /** Once per frame: opens and closes with the pause; dpad moves (with repeat); held 0..1 = Create on its way to the reset. */
   update(now: number, d: { x: number; y: number }, held: number) {
-    this.show(!!this.kind && this.h.paused() && !this.h.listOpen());
+    this.show(!!this.kind && this.h.paused() && !this.h.listOpen() && !this.h.settings.open);
     this.hold.hidden = held <= 0.15; if (held > 0) (this.hold.lastElementChild as HTMLElement).style.transform = `scaleX(${held})`;
     if (!this.menu) { this.dir = ''; return; }
     const dir = Math.max(Math.abs(d.x), Math.abs(d.y)) < 0.6 ? '' : Math.abs(d.x) > Math.abs(d.y) ? (d.x > 0 ? 'r' : 'l') : d.y > 0 ? 'u' : 'd';
     if (dir !== this.dir) { this.dir = dir; this.rep = now + 380; if (dir) this.move(dir); } else if (dir && now > this.rep) { this.rep = now + 120; this.move(dir); }
   }
-  private box() { return this.h.listOpen() ? document.getElementById('obl')! : this.el; }
+  private box() { return this.h.settings.open ? this.h.settings.box : this.h.listOpen() ? document.getElementById('obl')! : this.el; }
   /** The nearest button that way takes the focus. */
   private move(dir: string) {
     const all = [...this.box().querySelectorAll<HTMLElement>('button')].filter((b) => b.offsetParent), at = document.activeElement as HTMLElement;
@@ -82,7 +82,7 @@ export class PadUI {
   /** A button pressed while a menu is open. */
   press(btn: number) {
     if (btn === 0) { const e = document.activeElement as HTMLElement; if (this.box().contains(e)) e.click(); else this.box().querySelector<HTMLElement>('button')?.focus(); }
-    else if (btn === 1) { if (this.h.listOpen()) this.h.list(false); else this.h.pause(false); }
-    else if (btn === 9) { if (this.h.listOpen()) this.h.list(false); this.h.pause(false); }
+    else if (btn === 1) { if (this.h.settings.open) this.h.settings.show(false); else if (this.h.listOpen()) this.h.list(false); else this.h.pause(false); }
+    else if (btn === 9) { if (this.h.settings.open) this.h.settings.show(false); if (this.h.listOpen()) this.h.list(false); this.h.pause(false); }
   }
 }
