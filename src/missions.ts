@@ -131,7 +131,7 @@ export const MISSIONS: Mission[] = [
     text: '', res: '', tip: '자동차 핸들을 돌리듯 두 손을 서로 반대로. 손을 떼면 수평으로 돌아옵니다.', key: [, '① Shift + W + K를 누르고 계세요. 오른쪽으로 눕습니다.', , '② 이번엔 Shift + S + I. 왼쪽으로 눕습니다.'], say: [, '① 왼손 위, 오른손 아래. 핸들처럼 오른쪽으로 눕습니다.', , '② 이번엔 반대로. 왼쪽으로 눕습니다.'],
     hold: (s) => s.bank > 50 / D, hold2: (s) => s.bank < -50 / D, phase: (l) => (l.held >= 0.7 ? 3 : 1), now: (l) => sec(cap(l.held, 0.7) + cap(l.held2, 0.7), 1.4) },
   { id: 'rollpull', title: '롤하고 피치업', art: 'rollpull', limit: 16, start: SKY, modes: ['cruise'], need: 0.6, demo: [[0.5, {}], [0.8, { ly: 0.9, ry: -0.9 }], [2.6, { ry: -1 }]],
-    text: '', res: '', tip: '오른손은 끝까지 아래로 둔 채, 왼손만 가운데로 돌려놓으세요. 두 손을 다 내리면 기울기가 풀립니다.',
+    text: '', res: '', tip: '오른손은 끝까지 아래로 둔 채, 왼손만 가운데로 돌려놓으세요. 기울기는 두 손을 다 뗄 때까지 유지됩니다.',
     key: [, '① Shift + W + K로 눕히세요.', '② W만 떼세요. Shift + K는 그대로.'], say: [, '① 왼손 위, 오른손 아래로 눕히세요.', '② 오른손은 그대로, 왼손만 떼세요. 누운 채 당겨 돕니다.'], phase: (l) => (l.bank > 45 / D ? 2 : 1), now: (l) => deg(l.turnB, 90) },
   barrel(1), barrel(-1),
   { id: 'loop', title: '루프', art: 'loop', limit: 16, start: { ...SKY, v: 70 }, modes: ['cruise'], need: 0.8, demo: [[0.5, {}], [4.5, both(-1)]],

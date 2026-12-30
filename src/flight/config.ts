@@ -52,13 +52,30 @@ export const cfg = {
   cruiseMaxAccel: 35, // extra with arms fully tucked; top ~90 m/s
   dragCruise: 0.0046, // 1/m; top speed ~90 m/s
   airbrake: 2, // drag multiplier at full brake
+  // Steady hands: both hands = how fast the path tips up or down, held still = it stays there; one hand (or a gap) = how fast to turn, without climbing.
+  climbRate: 58, climbExpo: 1.5, // deg/s with both hands all the way; below it the rate grows with this power of the pull
+  climbFollow: 4, // 1/s: how closely the path follows the angle asked for
+  climbG: 4, // g it may take for that (more with the pull itself, see pullMaxG)
+  climbKeep: 10, // deg: let go both hands off, climbing steeper than this: it goes on at that angle; under it (or diving) the suit levels off
+  climbSpeed: 30, // m/s: in a climb the feet carry the weight as the speed falls to this, so a held climb does not stall
+  turnFull: 52, turnExpo: 1.4, // deg/s with one hand all the way down; below it the rate grows with this power of the throw
+  turnMax: 75, // deg/s: no held bank turns faster, however slow the flight
+  turnGapDz: 0.03, // half-gap between the hands that still means straight on
+  turnGapPull: 0.25, // ...and this much more with both hands pulled far down (a hard pull is never quite even)
+  bankMeant: 0.3, // s the hands must ask for such a bank before it stays
+  pairTime: 0.2, // s after one hand lands or lifts in which the difference between the hands does not count yet
+  evenX: 0.3, evenY: 0.25, // arms spread or pulled in: this share of it may be uneven sideways / up and down without turning, rolling or tipping the suit
+  bankKeep: 25, // deg: a bank past this stays while a hand is on a stick; it levels only with both hands off
+  bankTrim: 15, bankBack: 260, // deg/s: rolling it back with the gap the other way round, from a hair of gap to all of it
+  yawExpo: 1.8, // sideways: the turn grows with this power of the throw
+  yawArc: 0.35, // share of a stick's y throw that its x may swing along without turning the path
   cruiseYawRate: 1.2, // rad/s path turn at full sideways stick (no bank)
   diagDz: 0.3, // cruise: a stick needs x and y both past this to count as diagonal (bank)
   diagArc: 0.5, // cruise: share of the y throw that sideways may reach before the stick counts as diagonal (thumbs swing in an arc)
   maxBankDeg: 75, // bank at full stick (diff-y roll can still go past)
   cruiseBankInnerDeg: 25, // bank at the trim boundary
   rollRateMax: 11.55, // rad/s continuous roll at full differential y
-  throttleHeavy: 0.7, // 0..1: arms spread to accelerate make roll/bank this much duller (big rolls while speeding up)
+  throttleHeavy: 0.3, // 0..1: arms spread to accelerate make roll/bank this much duller (big rolls while speeding up)
   jinkAccel: 15, // m/s^2 sideways push toward a differential-y roll (evasive jink)
   pullInnerG: 1.5, // extra g at the trim boundary (pull = hands down)
   pullMaxG: 8, // extra g at full pull

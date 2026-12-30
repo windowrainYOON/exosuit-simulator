@@ -3,14 +3,14 @@ import type { Suit } from './flight';
 import type { Pose } from './missions';
 import type { Run } from './race';
 
-const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), cl = (x: number, m = 1) => Math.max(-m, Math.min(m, x));
+const push = (e: number) => Math.sign(e) * Math.min(1, 0.04 + Math.abs(e * 4) ** 0.6), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), cl = (x: number, m = 1) => Math.max(-m, Math.min(m, x));
 /** Straight to a place at height `up` over the roofs, then stopped above it, then down (land) or waiting there. */
 function visit(s: Suit, x: number, y: number, z: number, land: boolean, up: number, low: boolean): Pose {
   const dx = x - s.pos.x, dz = z - s.pos.z, d = Math.hypot(dx, dz), v = s.vel.length(), hv = Math.hypot(s.vel.x, s.vel.z);
   if (s.mode === 'ground') return d < 8 && land ? {} : { to: 1 };
   if (s.mode === 'cruise') {
-    if (s.pitchLatch) return { lx: -0.5, rx: 0.5 }; if (d < 12 + hv * 1.15) return { ly: 1, ry: 1 };
-    const e = wrap(Math.atan2(dx, dz) - Math.atan2(s.vel.x, s.vel.z)), rise = Math.asin(cl(s.vel.y / Math.max(v, 1))), pull = cl((Math.atan2(up - s.pos.y, 160) - rise) * 2.4, 0.5), side = cl(e * 2.6), thr = cl((Math.min(75, 18 + d * 0.2) - v) * 0.15, 0.8);
+    if (s.pitchLatch) return { lx: -0.5, rx: 0.5 }; if (d < 12 + hv * 1.15) return s.t - s.lowT > 0.05 ? {} : { ly: 1, ry: 1 }; // the stop is a flick from neutral
+    const e = wrap(Math.atan2(dx, dz) - Math.atan2(s.vel.x, s.vel.z)), rise = Math.asin(cl(s.vel.y / Math.max(v, 1))), pull = cl((Math.atan2(up - s.pos.y, 160) - rise) * 2.4, 0.5), side = push(e), thr = Math.abs(e) > 0.6 ? 0 : cl((Math.min(75, 18 + d * 0.2) - v) * 0.15, 0.8);
     return { ly: -pull, ry: -pull, lx: cl(side - thr), rx: cl(side + thr) };
   }
   const h = s.heading, f = dx * Math.sin(h) + dz * Math.cos(h), l = dx * Math.cos(h) - dz * Math.sin(h), vf = s.vel.x * Math.sin(h) + s.vel.z * Math.cos(h), vl = s.vel.x * Math.cos(h) - s.vel.z * Math.sin(h);
@@ -31,7 +31,7 @@ export function pilot(r: Run, s: Suit, fast: number): Pose {
   let bend = 0, far = 0, h = Math.atan2(g[i].x - a.x, g[i].z - a.z); for (let j = i; j + 1 < g.length && far < v * 2.4 + 20; j++) { far += Math.hypot(g[j].x - (j === i ? s.pos.x : g[j - 1].x), g[j].z - (j === i ? s.pos.z : g[j - 1].z)); const w = Math.atan2(g[j + 1].x - g[j].x, g[j + 1].z - g[j].z); if (far < v * 2.4 + 20) bend += Math.abs(wrap(w - h)); h = w; }
   const want = bend > 0.45 ? 30 : bend > 0.2 ? Math.min(fast, 48) : fast; let p: Pose;
   if (s.mode === 'cruise' && s.pitchLatch) p = { lx: -0.5, rx: 0.5 }; // hands off up and down for a moment, as the card says
-  else if (s.mode === 'cruise') { const rise = Math.asin(cl(s.vel.y / Math.max(v, 1))), pull = cl((Math.atan2(py - s.pos.y, d) - rise) * 2.4, 0.5), side = cl(e * 2.6), thr = cl((want - v) * 0.15, 0.8); p = { ly: -pull, ry: -pull, lx: cl(side - thr), rx: cl(side + thr) }; }
+  else if (s.mode === 'cruise') { const rise = Math.asin(cl(s.vel.y / Math.max(v, 1))), pull = cl((Math.atan2(py - s.pos.y, d) - rise) * 2.4, 0.5), side = push(e), thr = cl((want - v) * 0.15, 0.8); p = { ly: -pull, ry: -pull, lx: cl(side - thr), rx: cl(side + thr) }; }
   else p = s.mode === 'ground' ? { to: 1 } : { ly: -1, ry: -1, lx: cl((s.pos.y - py) * 0.05, 0.3), rx: cl((py - s.pos.y) * 0.05, 0.3) };
   return p;
 }

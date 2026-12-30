@@ -289,6 +289,38 @@ describe('agility', () => {
   });
 });
 
+describe('cruise answers the hands (user rules)', () => {
+  const D = Math.PI / 180, at = (v = 50) => { const s = new Suit(); s.mode = 'cruise'; s.pos.y = 600; s.vel.set(0, 0, v); s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2); return s; };
+  const go = (s: Suit, f: (t: number) => Partial<Input>, T: number) => { for (let i = 0; i * DT < T; i++) s.step({ ...ZERO_INPUT, ...f(i * DT) }); return s; };
+  const angle = (s: Suit) => Math.asin(s.vel.y / s.vel.length()) / D, turned = (s: Suit) => Math.atan2(s.vel.x, s.vel.z) / D;
+  it('hands on: the climb never comes back towards level by itself, however lightly they rest or whatever else they do', () => {
+    for (const rest of [{ ly: -0.07, ry: -0.07 }, { ly: -0.06 }, { lx: -0.9, rx: 0.9 }, { lx: -0.9, rx: 0.9, ly: 0.1, ry: 0.05 }, { ry: -0.4 }]) for (const pull of [0.35, 0.6]) {
+      const s = go(at(), () => ({ ly: -pull, ry: -pull }), 0.8), a = angle(s); expect(a).toBeGreaterThan(4); go(s, () => rest, 4); expect(angle(s), JSON.stringify(rest)).toBeGreaterThan(a - 1);
+    }
+  });
+  it('hands off: a climb over 10 deg goes on at its angle without stalling; near level, and in a dive, it levels off', () => {
+    const s = go(at(), () => ({ ly: -0.5, ry: -0.5 }), 1.5), a = angle(s); go(s, () => ({}), 15); expect(Math.abs(angle(s) - a)).toBeLessThan(2); expect(s.mode).toBe('cruise'); expect(s.vel.length()).toBeGreaterThan(24);
+    const n = go(at(), () => ({ ly: -0.35, ry: -0.35 }), 0.6); expect(angle(n)).toBeGreaterThan(2); expect(Math.abs(angle(go(n, () => ({}), 2.5)))).toBeLessThan(1);
+    expect(Math.abs(angle(go(go(at(), () => ({ ly: 0.5, ry: 0.5 }), 1.5), () => ({}), 3)))).toBeLessThan(1);
+  });
+  it('a bank stays while a hand is on a stick, is rolled back by the other hand and levels with both off', () => {
+    const s = go(at(), () => ({ ly: 0.6, ry: -0.6 }), 0.7), b = s.bank; expect(b).toBeGreaterThan(50 * D);
+    for (const p of [{ ry: -0.2 }, { lx: -0.8, rx: 0.8 }, { ly: -0.6, ry: -0.6 }]) { go(s, () => p, 1); expect(s.bank).toBeGreaterThan(b - 0.02); }
+    go(s, () => ({ ly: -0.25, ry: 0.25 }), 0.3); expect(s.bank).toBeLessThan(b - 10 * D); expect(s.bank).toBeGreaterThan(0); go(s, () => ({}), 1); expect(Math.abs(s.bank)).toBeLessThan(2 * D);
+  });
+  it('two hands meant together but landing and lifting a moment apart do not turn the suit', () => {
+    for (const late of [0.03, 0.08, 0.15]) for (const k of [1, -1]) {
+      const side = (t: number, o: number) => (t < o || t > 1.5 + o ? 0 : Math.min(1, (t - o) / 0.08)), l = k > 0 ? 0 : late, r = late - l;
+      const s = go(at(), (t) => ({ lx: -0.95 * side(t, l), rx: 0.95 * side(t, r) }), 2.5); expect(Math.abs(turned(s))).toBeLessThan(4); expect(Math.abs(angle(s))).toBeLessThan(1);
+      const c = go(at(), (t) => ({ ly: -0.6 * side(t, l), ry: -0.6 * side(t, r) }), 2.5); expect(Math.abs(turned(c))).toBeLessThan(4); expect(Math.abs(c.bank)).toBeLessThan(2 * D);
+    }
+  });
+  it('one hand turns without climbing, a small throw a little, a big one a lot', () => {
+    const rate = (k: number) => { const s = go(at(55), () => ({ ry: -k }), 1.5), a = turned(s); expect(Math.abs(angle(s))).toBeLessThan(2); return (a - turned(go(s, () => ({ ry: -k }), 0.5))) / 0.5; };
+    const [a, b, c] = [0.2, 0.5, 0.9].map(rate); expect(a).toBeGreaterThan(1); expect(a).toBeLessThan(7); expect(b).toBeGreaterThan(a * 2.5); expect(c).toBeGreaterThan(b * 1.8);
+  });
+});
+
 describe('feel fixes', () => {
   const cruiseAt = (V: number) => {
     const s = new Suit();
@@ -391,11 +423,11 @@ describe('feel fixes', () => {
     expect(s.rollArmed).toBe(false);
     expect(s.bank).toBeGreaterThan(80 * Math.PI / 180);
     expect(s.bank).toBeLessThan(92 * Math.PI / 180);
-    const half = run(s, { ly: 0.5, ry: -0.5 }, 1).bank; // half the gap: about half the bank
-    expect(half).toBeGreaterThan(30 * Math.PI / 180);
-    expect(half).toBeLessThan(60 * Math.PI / 180);
+    expect(run(s, { ly: 0.2, ry: -0.2 }, 1).bank).toBeGreaterThan(80 * Math.PI / 180); // less gap, hands still on: nothing levels it
+    expect(Math.abs(run(s, ZERO_INPUT, 1).bank)).toBeLessThan(3 * Math.PI / 180); // both hands off: level
+    const a = run(s, { ly: 0.2, ry: -0.2 }, 0.8).bank; run(s, ZERO_INPUT, 1); expect(run(s, { ly: 0.4, ry: -0.4 }, 0.8).bank).toBeGreaterThan(a * 1.3); // more gap, more bank
     expect(run(s, { ly: -0.5, ry: 0.5 }, 0.6).bank).toBeLessThan(-30 * Math.PI / 180); // rocked the other way
-    expect(Math.abs(run(s, { ly: -0.8, ry: -0.8 }, 0.6).bank)).toBeLessThan(5 * Math.PI / 180); // back to center while pulling
+    expect(Math.abs(run(s, { ly: -0.8, ry: -0.8 }, 0.6).bank)).toBeGreaterThan(30 * Math.PI / 180); // stays while pulling: a tight turn
     const snap = cruiseAt(70); snap.pos.y = 400;
     expect(run(snap, { ly: 1, ry: -1 }, 0.5).rollArmed).toBe(false); // a snap alone is no barrel roll any more
   });
@@ -531,8 +563,8 @@ describe('vertical climb and superhero landing', () => {
   });
   it('dive that needs >= 4 g to clear the ground: no save, hard landing', () => {
     const s = cruiseAt(90, 25);
-    s.vel.set(0, -30.8, 84.6); // 90 m/s, 20 deg down
-    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + Math.PI / 9);
+    s.vel.set(0, -36.6, 82.2); // 90 m/s, 24 deg down
+    s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2 + 24 * Math.PI / 180);
     let saved = false, hard = false;
     for (let i = 0; i < 180 && !hard; i++) { s.step({ ...ZERO_INPUT, ly: 0.05, ry: 0.05 }); saved ||= s.gcas; hard ||= s.hardLanded; }
     expect(saved).toBe(false);
