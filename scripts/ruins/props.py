@@ -205,6 +205,25 @@ def car():
         for x in (-.74, .74): m.box(x - .1, 0, z - .3, x + .1, .6, z + .3, ROOF, 2)
     m.solid = [(-.8, .8, -2, 2, 1.42)]; return m
 S['car'] = car()
+# ---------------------------------------------------------------- the road bridge: spans of 30 m, y = 0 is the road; solid with a bottom (6th number), so one can fly under it
+def span(broken=False):
+    m = M(); z1 = 15 if not broken else -2
+    m.box(-5.5, -.5, -15, 5.5, 0, z1, CONC, 5, top=CONC, bottom=True)
+    for x in (-4, 0, 4): m.box(x - .3, -2, -15, x + .3, -.5, z1, RUST, 3, bottom=True)
+    for x in (-5.35, 5.35):
+        m.box(x - .09, .95, -15, x + .09, 1.07, z1, RUST, 2, bottom=True); m.box(x - .05, .5, -15, x + .05, .57, z1, RUST, 2, bottom=True)
+        for z in np.arange(-14.5, z1, 2.5): m.box(x - .07, 0, z - .07, x + .07, 1, z + .07, RUST, 2)
+    m.box(-5, -3, -15.9, 5, -2, -14.1, CONC, 4, bottom=True)
+    for x in (-3.4, 3.4): m.lathe([(1, -16), (1, -3)], 10, CONC, 4, cx=x, cz=-15)
+    m.solid = [(-5.5, 5.5, -15, z1, 0, -2), (-5, 5, -16, -14, -2, -16)]
+    if broken:  # the next piece hangs down into the water
+        a = math.radians(32); d = lambda x, y, z: (x, y * math.cos(a) - z * math.sin(a), -2 + z * math.cos(a) + y * math.sin(a)); L = 16
+        m.quad(d(-5.5, 0, L), d(5.5, 0, L), d(5.5, 0, .3), d(-5.5, 0, .3), CONC, t=5); m.quad(d(-5.5, -.5, .3), d(5.5, -.5, .3), d(5.5, -.5, L), d(-5.5, -.5, L), CONC, t=5); m.quad(d(-5.5, -.5, L), d(5.5, -.5, L), d(5.5, 0, L), d(-5.5, 0, L), REBAR, t=5)
+        for x, q in ((-5.5, 1), (5.5, -1)): P = [d(x, -.5, .3), d(x, -.5, L), d(x, 0, L), d(x, 0, .3)]; m.quad(*(P if q > 0 else P[::-1]), CONC, t=5)
+        g = np.random.default_rng(4)
+        for _ in range(14): x = g.uniform(-5, 5); m.beam((x, -.25, -2), (x + g.uniform(-.4, .4), -.25 + g.uniform(-.7, .3), -2 + g.uniform(.5, 1.5)), .05, RUST)
+    return m
+S['span'] = span(); S['spanend'] = span(True)
 # ---------------------------------------------------------------- trees: trunk (bark) and boughs (cards); surface 0 / 1 / 2 = the parts of public/city/tree-near.webp
 def tree(seed, h, r, boughs, leafy, slim=1.0):
     g = np.random.default_rng(seed); m = M(); y = 0; p = np.zeros(3); d = np.array([0, 1., 0]); w = h * .028; path = [(p.copy(), w)]

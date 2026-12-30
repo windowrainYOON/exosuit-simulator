@@ -29,7 +29,7 @@ export class State {
   hardLanded = false; // true for the step a hard landing happens
   crashed = false; // true for the step the suit hits a building wall hard
   wallBraking = false; // braking for a wall ahead
-  obstacles: { x: number; z: number; hx: number; hz: number; h: number }[] = []; // buildings: box footprint (half sizes x / z), height
+  obstacles: { x: number; z: number; hx: number; hz: number; h: number; y0?: number }[] = []; // buildings: box footprint (half sizes x / z), top; y0 = bottom, if there is a way under it (a bridge)
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
   land: Land | null = null; // set by the host: hills and cliffs instead of flat ground at 0

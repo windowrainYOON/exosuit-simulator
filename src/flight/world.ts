@@ -8,6 +8,7 @@ export const WATER_FLOOR = 1; // m: lowest the feet go over water
 /** Ground that is not flat (the canyon): its height, m, anywhere. */
 export interface Land { at(x: number, z: number): number }
 export const CLIFF = 1.35; // rise per m: steeper is a wall, not a floor
+const HEAD = 0.45; // m from the centre of mass to the top of the head
 /** Height of the bare ground at a place. */
 export const groundAt = (suit: State, x = suit.pos.x, z = suit.pos.z) => (suit.land ? suit.land.at(x, z) : 0);
 /** How the ground rises to the east and south, over 2 m either way. */
@@ -34,7 +35,7 @@ export function wallAhead(suit: State): { t: number; n: Vector3 } | null {
     return a < b ? [a, b] : [b, a];
   };
   for (const b of suit.obstacles) {
-    if (suit.pos.y - drop >= b.h) continue; // above the roof
+    if (suit.pos.y - drop >= b.h || (b.y0 !== undefined && suit.pos.y + HEAD < b.y0)) continue; // above the roof, or under a bridge
     const [x0, x1] = slab(suit.pos.x, b.x, b.hx + R, vx), [z0, z1] = slab(suit.pos.z, b.z, b.hz + R, vz);
     const t = Math.max(x0, z0);
     if (t < 0 || t > Math.min(x1, z1) || t > cfg.wallLook || (best && t >= best.t)) continue;
@@ -62,8 +63,9 @@ export function contact(suit: State, prevY: number) {
   };
   for (const b of suit.obstacles) {
     const dx = suit.pos.x - b.x, dz = suit.pos.z - b.z, ex = b.hx + R - Math.abs(dx), ez = b.hz + R - Math.abs(dz);
-    if (ex <= 0 || ez <= 0 || suit.pos.y - drop >= b.h + 0.02) continue; // standing on the roof still counts
+    if (ex <= 0 || ez <= 0 || suit.pos.y - drop >= b.h + 0.02 || (b.y0 !== undefined && suit.pos.y + HEAD < b.y0)) continue; // standing on the roof still counts
     if (prevY - drop >= b.h - 0.5) { floor = Math.max(floor, b.h); continue; } // came from above: roof
+    if (b.y0 !== undefined && prevY + HEAD <= b.y0 + 0.5) { suit.pos.y = b.y0 - HEAD - 0.01; suit.vel.y = Math.min(suit.vel.y, 0); continue; } // up against a bridge from below
     const n = ex < ez ? new Vector3(Math.sign(dx), 0, 0) : new Vector3(0, 0, Math.sign(dz));
     suit.pos.addScaledVector(n, Math.min(ex, ez)); // push out of the wall
     const vn = suit.vel.dot(n);

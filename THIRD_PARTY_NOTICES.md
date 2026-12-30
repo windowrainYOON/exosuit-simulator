@@ -14,6 +14,7 @@ What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scrip
 ## Ruined city (`public/ruins/`)
 
 - Reactor core: "Reactor" by **MidFag** (https://opengameart.org/content/reactor-0), **CC BY 3.0** (https://creativecommons.org/licenses/by/3.0/), modified (scaled, relit). Named on the screen of that map.
+- `height.bin.gz`: made from the **USGS 3D Elevation Program** (https://www.usgs.gov/3d-elevation-program), U.S. Geological Survey, public domain (`scripts/ruins/land.py`): the Susquehanna river north of Harrisburg, changed.
 - CC0 from OpenGameArt: "Soviet Panel Apartment House 3D" by GGBotNet, "Residential building (lowpoly apartment block)" by Mixazzz (M. Khludeev), "Unfinished Buildings" by loafbrr_1, "PBR Industrial Asset Pack" by a52 after rubberduck, "Nature eating an old factory" by Écrivain. All modified (`scripts/ruins/`).
 - CC0 surfaces: ambientCG (concrete, corrugated steel, rust, metal plates, bricks, painted plaster). Everything else there is made for this project.
 

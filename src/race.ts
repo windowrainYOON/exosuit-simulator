@@ -39,7 +39,7 @@ const ALARM: Gate[] = [call(-250, 90, 520, 2), land(-46, 1640, 20), call(330, 75
 const LOW: [number, number, number][] = [[3672, 39, 1084], [3270, 39, 884], [2910, 38, 632], [2544, 38, 373], [2178, 37, 115], [1860, 37, -60], [1507, 38, -214], [1092, 38, -320], [648, 38, -347], [300, 42, -98], [190, 62, -72], [122, 95, -128], [84, 92, -215], [36, 80, -400], [38, 78, -600]];
 const sign = (x: number, y: number, z: number, text: string): Gate => ({ kind: 'spot', x, y, z, r: 15, yaw: 0, scan: 1.5, text });
 // The wheel, a roof on the avenue, the school yard, inside the broken cooling tower, beside the open core.
-const SIGNS: Gate[] = [sign(-248, 2, 44, '멈춘 관람차 근처'), sign(46, 48, 210, '큰길가 고층 아파트 옥상'), sign(-250, 2, -408, '북쪽 학교 안마당'), sign(-285, 3, 1150, '금 간 냉각탑 안쪽'), sign(130, 4, 1115, '무너진 원자로 안')];
+const SIGNS: Gate[] = [sign(-248, 50.5, 44, '멈춘 관람차 근처'), sign(46, 90.8, 210, '큰길가 고층 아파트 옥상'), sign(-250, 74.5, -408, '북쪽 학교 안마당'), sign(-285, 27, 1150, '금 간 냉각탑 안쪽'), sign(130, 37, 1115, '무너진 원자로 안')];
 export const COURSES: Course[] = [
   course('manhattan', 'midtown', '도심 타임어택', '센트럴파크에서 7번가, 타임스스퀘어, 42번가, 5번가를 돌아 공원으로. 고리 21개, 4.3 km.', [80, 95, 120], START, MIDTOWN, 11.5),
   course('manhattan', 'skyline', '마천루 타임어택', '지붕 위 240 m. 공원에서 초고층 건물 사이를 지나 크라이슬러 빌딩을 돌아옵니다. 고리 24개, 3.8 km.', [85, 97, 120], SKY0, SKYLINE, 14),
@@ -49,7 +49,7 @@ export const COURSES: Course[] = [
     m: run({ id: 'alarm', title: '긴급 출동', start: { mode: 'hover', y: 60, at: [60, -260, -0.38] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: ALARM }, '신호') },
   { ...course('canyon', 'low', '저공 침투', '강을 따라 낮게 숨어 들어가 옆 골짜기의 빛기둥에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 5.0 km.', [115, 140, 180], [3888, 40, 1147], LOW, 20), kind: 'low', lid: 38 },
   { id: 'signs', kind: 'search', map: 'ruins', name: '조사', about: '버려진 도시와 연구소에 숨은 신호 다섯 개를 찾으세요. 탐지기는 방향 없이 세기만 알려 줍니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [180, 240, 330],
-    m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 12, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: SIGNS }, '신호') },
+    m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 68, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: SIGNS }, '신호') },
 ];
 { const c = COURSES.find((q) => q.id === 'low')!; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
 export const courseOf = (id: string | null) => COURSES.find((c) => c.id === id) ?? null;

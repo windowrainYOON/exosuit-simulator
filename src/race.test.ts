@@ -10,15 +10,17 @@ import { pilot } from './pilot';
 import { thumbs } from './thumbs';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { CanyonLand, readHeights } from './canyon/land';
+import { HillLand } from './ruins/land';
 
 const raw = readFileSync('public/city/nyc.bin'), city = [...readCity(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)].filter((b) => Math.abs(b.x) < 1200 && b.z > -200 && b.z < 2600);
 const zip = gunzipSync(new Uint8Array(readFileSync('public/canyon/height.bin.gz'))), land = new CanyonLand(readHeights(zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer));
-const ruins = boxes(JSON.parse(readFileSync('public/ruins/props.json', 'utf8')), JSON.parse(readFileSync('public/ruins/layout.json', 'utf8')));
+const plan = JSON.parse(readFileSync('public/ruins/layout.json', 'utf8')), hills = new HillLand(gunzipSync(new Uint8Array(readFileSync('public/ruins/height.bin.gz'))).slice().buffer as ArrayBuffer, plan.origin);
+const ruins = boxes(JSON.parse(readFileSync('public/ruins/props.json', 'utf8')), plan);
 const near = (x: number, z: number, all = city as { x: number; z: number; hx: number; hz: number; h: number }[]) => all.filter((b) => Math.abs(b.x - x) < b.hx + 200 && Math.abs(b.z - z) < b.hz + 200);
 
 /** A player who looks a little ahead along the way. fast: m/s on the straights. */
 export function fly(c: Course, fast: number, hand: (p: Pose) => Pose = (p) => p, max = 400) {
-  const s = new Suit(), at = c.m.start.at!, g = c.m.course!, dry = c.map === 'canyon', log: string[] = []; if (dry) s.land = land; stage(s, c.m.start, at[0], at[1], at[2]); const r = new Run(c, s); let n = 0;
+  const s = new Suit(), at = c.m.start.at!, g = c.m.course!, dry = c.map === 'canyon', log: string[] = []; if (dry) s.land = land; else if (c.map === 'ruins') s.land = hills; stage(s, c.m.start, at[0], at[1], at[2]); const r = new Run(c, s); let n = 0;
   for (; !r.done && r.t < max; n++) {
     if (n % 12 === 0 && !dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'ruins' ? ruins : city);
     const p = pilot(r, s, fast);

@@ -14,10 +14,10 @@ export function noise(x: number, z: number) {
 export const random = (i: number, j: number, k: number) => (hash(i + k * 7919, j - k * 104729) + 1) / 2;
 
 /** What land.py wrote, unpacked: heights in steps, row by row from the north-west. */
-export function readHeights(b: ArrayBuffer) {
+export function readHeights(b: ArrayBuffer, origin: readonly [number, number] = ORIGIN) {
   const v = new DataView(b), n = v.getUint32(0, true), cell = v.getFloat32(4, true), low = v.getFloat32(8, true), step = v.getFloat32(12, true), lo = new Uint8Array(b, 16, n * n), hi = new Uint8Array(b, 16 + n * n, n * n), q = new Int32Array(n * n);
   for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k++) { const z = lo[k] | (hi[k] << 8), d = z & 1 ? -((z + 1) >> 1) : z >> 1; q[k] = d + (i ? q[k - 1] : 0) + (j ? q[k - n] : 0) - (i && j ? q[k - n - 1] : 0); }
-  const h = new Float32Array(n * n), base = low + q[ORIGIN[1] * n + ORIGIN[0]] * step; for (let k = 0; k < h.length; k++) h[k] = low + q[k] * step - base; return { n, cell, h, base };
+  const h = new Float32Array(n * n), base = low + q[origin[1] * n + origin[0]] * step; for (let k = 0; k < h.length; k++) h[k] = low + q[k] * step - base; return { n, cell, h, base };
 }
 
 export class CanyonLand implements Land {

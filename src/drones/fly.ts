@@ -28,6 +28,8 @@ export class World {
   constructor(private grid: Map<number, Box[]>, readonly roads: Roads = { x: [], z: [], adj: [] }, private cell = 100, private key = (i: number, j: number) => i * 65536 + j) {}
   /** Would a body of radius m at this point touch a building (or the ground)? */
   hit(x: number, y: number, z: number, m: number) { return y < m || this.roof(x, z, m) + m > y; }
+  /** The bare ground, m. */
+  ground(_x: number, _z: number) { return 0; }
   /** Highest roof within m of (x, z); 0 = open ground. */
   roof(x: number, z: number, m: number) {
     const c = this.cell, i1 = Math.floor((x + m) / c), j0 = Math.floor((z - m) / c), j1 = Math.floor((z + m) / c); let top = 0;
@@ -48,6 +50,14 @@ export class LandWorld extends World {
   constructor(private land: { raw(x: number, z: number): number }) { super(new Map()); }
   hit(x: number, y: number, z: number, m: number) { return this.roof(x, z, m) + m > y; }
   roof(x: number, z: number, m: number) { const L = this.land, a = m * 0.8 + 2; return Math.max(L.raw(x, z), L.raw(x + a, z), L.raw(x - a, z), L.raw(x, z + a), L.raw(x, z - a)); }
+}
+
+/** Houses on hills (the ruined city): roofs count from the river, as the land does. */
+export class HillWorld extends World {
+  constructor(grid: Map<number, Box[]>, roads: Roads, private land: { raw(x: number, z: number): number }) { super(grid, roads); }
+  hit(x: number, y: number, z: number, m: number) { return this.roof(x, z, m) + m > y; }
+  ground(x: number, z: number) { return Math.max(this.land.raw(x, z), 0); }
+  roof(x: number, z: number, m: number) { return Math.max(super.roof(x, z, m), this.land.raw(x, z), 0); }
 }
 
 export interface Drone {
@@ -152,7 +162,7 @@ function wing(d: Drone, w: World, player: THREE.Vector3, dt: number, rnd: () => 
 /** Puts a ground drone on the way from node a to b, in its lane. */
 export function onRoad(d: Drone, w: World, a: number, b: number, rnd: () => number) {
   const R = w.roads; d.from = a; d.to = b; d.along = 0; d.next = nextNode(d, w, d.pos, rnd); const dx = R.x[b] - R.x[a], dz = R.z[b] - R.z[a], l = Math.hypot(dx, dz) || 1;
-  d.yaw = Math.atan2(dx, dz); d.v = 6; d.steer = 0; d.pos.set(R.x[a] - (dz / l) * LANE, 0, R.z[a] + (dx / l) * LANE); pose(d);
+  d.yaw = Math.atan2(dx, dz); d.v = 6; d.steer = 0; d.pos.set(R.x[a] - (dz / l) * LANE, 0, R.z[a] + (dx / l) * LANE); d.pos.y = w.ground(d.pos.x, d.pos.z); pose(d);
 }
 /** Not back unless it is a dead end; far from the player, the way closest to him. */
 function nextNode(d: Drone, w: World, player: THREE.Vector3, rnd: () => number) {
@@ -172,7 +182,7 @@ function road(d: Drone, w: World, player: THREE.Vector3, dt: number, rnd: () => 
   const st = clamp(Math.atan2(2 * BASE * Math.sin(clamp(off, -1.5, 1.5)), Math.max(far, 3)), -0.6, 0.6), nx = R.x[d.next] - R.x[d.to], nz = R.z[d.next] - R.z[d.to], bend = Math.abs(wrap(Math.atan2(nx, nz) - Math.atan2(ex, ez))), slow = Math.min(bend > 0.35 ? Math.sqrt(25 + 2 * s.a * Math.max(0, l - d.along - 8)) : 99, s.v / (1 + Math.abs(off) * 1.6));
   d.steer += clamp(st - d.steer, -1.6 * dt, 1.6 * dt); d.v += clamp(Math.min(s.v, slow) - d.v, -5 * dt, s.a * dt); d.yaw += ((d.v * Math.tan(d.steer)) / BASE) * dt;
   d.vel.set(Math.sin(d.yaw) * d.v, 0, Math.cos(d.yaw) * d.v); d.pos.addScaledVector(d.vel, dt); d.roll += d.v * dt;
-  d.lean.y += ((d.v * d.v * Math.tan(d.steer)) / BASE / G * 0.12 - d.lean.y) * Math.min(1, dt * 5); d.bank = d.lean.y; d.pitch = 0; pose(d); d.clock += dt;
+  d.lean.y += ((d.v * d.v * Math.tan(d.steer)) / BASE / G * 0.12 - d.lean.y) * Math.min(1, dt * 5); d.bank = d.lean.y; d.pos.y = w.ground(d.pos.x, d.pos.z); const sx = Math.sin(d.yaw) * 1.5, sz = Math.cos(d.yaw) * 1.5; d.pitch = Math.atan2(w.ground(d.pos.x + sx, d.pos.z + sz) - w.ground(d.pos.x - sx, d.pos.z - sz), 3); pose(d); d.clock += dt;
 }
 
 /** What a film drone needs to know of the player. eye: the chase camera; look: its direction, level (x, z); rise: slope of the line of aim. */

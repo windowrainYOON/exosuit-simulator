@@ -28,7 +28,7 @@ import { Eye, glowInAlpha, Post } from './city/post';
 import { isWeather, SKIES, WEATHER, type Weather } from './city/weather';
 import { LITE, nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
-import { Drones, FILMS, LandWorld, World } from './drones';
+import { Drones, FILMS, HillWorld, LandWorld, World } from './drones';
 import { PadUI } from './padui';
 import { type ArmWay, armWay, lay, type Look, lookW, mirrored, pick, toward } from './variety';
 import { MoveCam, place } from './movecam';
@@ -102,7 +102,7 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.Mes
 ground.rotation.x = -Math.PI / 2;
 const gridLines = new THREE.GridHelper(4000, 200, 0x333333, 0x4a5545);
 scene.add(ground, gridLines);
-type Building = { x: number; z: number; hx: number; hz: number; h: number };
+type Building = { x: number; z: number; hx: number; hz: number; h: number; y0?: number };
 const buildings: Building[] = [];
 // Map: Manhattan (OpenStreetMap buildings as boxes, roads / parks / water on the ground texture; scripts/osm2bin.py, osm2ground.py),
 // or ?map=blocks (procedural). M toggles.
@@ -114,13 +114,13 @@ let hour: Hour = [params.get('time'), store.get('hour')].find(isHour) ?? 'gold',
 let weather: Weather = [params.get('weather'), store.get('weather')].find(isWeather) ?? 'clear', setWeather = (_w: Weather) => {}, wetSkin = () => {};
 let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
-const land = mapName === 'canyon' ? await canyonLand() : null, landY = (x: number, z: number) => (land ? land.at(x, z) : 0);
+const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
 let boulders = (_x: number, _z: number, _r: number): Building[] => [];
 /** The light on the suit and everything else that is not the city. */
 const cityLight = () => {
   const c = city!, l = c.suit;
   scene.background = c.background; sky.copy(c.horizon);
-  (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = mapName === 'ruins' ? 1900 : c.foggy ? 900 : land ? 14000 : 6500;
+  (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = mapName === 'ruins' ? 2800 : c.foggy ? 900 : land ? 14000 : 6500;
   wetSkin();
   scene.environment = c.environment; scene.environmentIntensity = l.env;
   sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
@@ -133,10 +133,10 @@ if (land) {
   const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a>'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (mapName === 'ruins') {
-  ground.visible = gridLines.visible = false; const { solid, layout } = await ruinsPlan(); buildings.push(...solid); layout.nodes.forEach(([x, z]) => { road.x.push(x); road.z.push(z); road.adj.push([]); }); for (const [a, b] of layout.edges) { road.adj[a].push(b); road.adj[b].push(a); }
+  ground.visible = gridLines.visible = false; waterAt = (x, z) => hills!.water(x, z); const { solid, layout } = await ruinsPlan(); buildings.push(...solid); layout.nodes.forEach(([x, z]) => { road.x.push(x); road.z.push(z); road.adj.push([]); }); for (const [a, b] of layout.edges) { road.adj[a].push(b); road.adj[b].push(a); }
   buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; city = await createRuins(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
-  const credit = document.createElement('div'); credit.innerHTML = 'reactor core: <a href="https://opengameart.org/content/reactor-0" target="_blank" rel="noopener">MidFag</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, modified)'; credit.className = 'credit';
+  const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> · reactor core: <a href="https://opengameart.org/content/reactor-0" target="_blank" rel="noopener">MidFag</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, modified)'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (mapName === 'manhattan') {
   const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
@@ -243,7 +243,7 @@ function gatherWalls(p: THREE.Vector3, dt: number) {
       if (Math.abs(b.x - p.x) > b.hx + r || Math.abs(b.z - p.z) > b.hz + r) continue;
       const slot = (b as { facts?: { tile?: number } }).facts?.tile;
       if (city && slot !== undefined && city.drawn(slot)) continue;
-      let s = boxSolid.get(b); if (!s) boxSolid.set(b, (s = { x0: b.x - b.hx, x1: b.x + b.hx, z0: b.z - b.hz, z1: b.z + b.hz, y0: -1, y1: b.h + (city ? 1.4 : 0.3), rings: null }));
+      let s = boxSolid.get(b); if (!s) boxSolid.set(b, (s = { x0: b.x - b.hx, x1: b.x + b.hx, z0: b.z - b.hz, z1: b.z + b.hz, y0: b.y0 ?? -1, y1: b.h + (city ? 1.4 : 0.3), rings: null }));
       if (!out.includes(s)) out.push(s);
     }
 }
@@ -431,11 +431,11 @@ const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
 const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
 // Inside a building footprint (plus margin m), below its roof + m.
-const inBuilding = (x: number, z: number, y: number, m: number) => (land ? y < landY(x, z) + m : nearBuildings(x, z, m).some((b) => Math.abs(x - b.x) < b.hx + m && Math.abs(z - b.z) < b.hz + m && y < b.h + m));
+const inBuilding = (x: number, z: number, y: number, m: number) => ((terra && y < landY(x, z) + m) || (land ? false : nearBuildings(x, z, m).some((b) => Math.abs(x - b.x) < b.hx + m && Math.abs(z - b.z) < b.hz + m && y < b.h + m)));
 const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
   do {
     const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 4700;
-    v.set(cx + Math.sin(a) * r, 15 + ernd() * 140, cz + Math.cos(a) * r); if (land) v.y += land.raw(v.x, v.z);
+    v.set(cx + Math.sin(a) * r, 15 + ernd() * 140, cz + Math.cos(a) * r); if (terra) v.y += Math.max(terra.raw(v.x, v.z), 0);
   } while (inBuilding(v.x, v.z, v.y, 5));
   return v;
 };
@@ -456,7 +456,7 @@ function placeGround(k: number, cx: number, cz: number) {
   gFrom[k] = a; gTo[k] = road.adj[a][Math.floor(ernd() * road.adj[a].length)] ?? a; gT[k] = 0;
 }
 for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
-const drones = new Drones(scene, land ? new LandWorld(land) : new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0, rise: 0 };
+const drones = new Drones(scene, land ? new LandWorld(land) : hills ? new HillWorld(grid, road, hills) : new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0, rise: 0 };
 enemies.forEach((e, i) => (isGround(i) ? drones.road(i, gFrom[i - AIR_N], gTo[i - AIR_N], e) : drones.place(i, e, star)));
 for (let k = 0; k < FILMS; k++) { enemies[AIR_N - 1 - k].set(0, -1000, 0); respawnAt[AIR_N - 1 - k] = performance.now() + 9000 + k * 22000; } // the film drones come one after another
 const drawn = () => { // credit for the two library models
@@ -933,7 +933,7 @@ let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama stat
 /** The canyon's start: over the river, the red walls ahead. */
 const CANYON = { x: 0, up: 330, z: 0, heading: 2.6 };
 function resetAll() {
-  suit.reset(); suit.land = land; if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9;
+  suit.reset(); suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -1224,7 +1224,7 @@ function throughBox(a: THREE.Vector3, d: THREE.Vector3, k: Building) {
 /** Line of sight: the segment a-b misses the ground and every building box. */
 function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
   if (land) return land.clear(a.x, a.y, a.z, b.x, b.y, b.z);
-  if (a.y < 0 || b.y < 0) return false;
+  if (a.y < 0 || b.y < 0 || (hills && !hills.clear(a.x, a.y, a.z, b.x, b.y, b.z))) return false;
   const d = b.clone().sub(a);
   for (const k of buildingsAlong(a, b)) if (throughBox(a, d, k)) return false;
   return true;
@@ -2029,7 +2029,7 @@ function frame(now: number) {
     const floorY = suit.pos.y - cfg.comHeight * suit.up().y;
     for (const [li, l] of legs.entries()) {
       const hipW = rig.root.localToWorld(l.hip.position.clone());
-      const d = rig.root.worldToLocal(new THREE.Vector3(hipW.x, floorY + (land ? THREE.MathUtils.clamp(landY(hipW.x, hipW.z) - landY(suit.pos.x, suit.pos.z), -0.35, 0.35) : 0), hipW.z)).sub(l.hip.position);
+      const d = rig.root.worldToLocal(new THREE.Vector3(hipW.x, floorY + (terra ? THREE.MathUtils.clamp(landY(hipW.x, hipW.z) - landY(suit.pos.x, suit.pos.z), -0.35, 0.35) : 0), hipW.z)).sub(l.hip.position);
       d.x += (li === 0 ? 1 : -1) * 0.1 * brace; // braced: feet apart
       const [hx, hz, kb] = legIk(d);
       l.hip.rotation.set(THREE.MathUtils.lerp(l.q[0], hx, footIk), 0, THREE.MathUtils.lerp(l.q[1], hz, footIk));
@@ -2279,7 +2279,7 @@ function frame(now: number) {
   // Out of the walls (camwall.ts): only the position moves, so the aim stays put; the climb camera looks back at the suit.
   if (!fpv) {
     gatherWalls(suit.pos, real);
-    camWalls.floor = suit.water ? WATER_FLOOR : 0; camWalls.ground = land && !suit.water ? landY : null; if (land && suit.water) camWalls.floor += landY(suit.pos.x, suit.pos.z);
+    camWalls.floor = suit.water ? WATER_FLOOR : 0; camWalls.ground = terra && !suit.water ? landY : null; if (terra && suit.water) camWalls.floor += landY(suit.pos.x, suit.pos.z);
     if (camWalls.update(paused ? 0 : real, suit.pos, camera.position, (1 - snipeS) * (1 - atkS)) && Math.max(climbS, vcS) > 0.01) camera.lookAt(tmp.copy(lookP).lerp(suit.pos, Math.max(climbS, vcS)));
     rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos), 1 - 0.55 * Math.max(snipeS, atkS))); // (the aiming cameras are close on purpose)
   } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
