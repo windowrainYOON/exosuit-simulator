@@ -15,6 +15,7 @@ import { finishOf, jitter, type Source } from './source';
 import type { RoadMesh } from './streets';
 import { GLOWING } from './post';
 import { Mirror, Rain, under as skies, WEATHER, type Weather } from './weather';
+import { Hidden } from './hidden';
 import { nightLights } from './nightlights';
 import { CLOSEUP, Guard, nearTrees, radii, wanted } from './closeup';
 import { Copies, loadModels } from './things';
@@ -164,6 +165,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars }, uCarNear: { value: 0 }, uThings: { value: 0 }, uCarTex: { value: null as THREE.Texture | null }, uThingA: { value: null as THREE.Texture | null }, uThingB: { value: null as THREE.Texture | null }, uTreeNear: { value: new THREE.Vector2() }, uClose: { value: 0 }, uGA: { value: groundA }, uGB: { value: groundB }, uPA: { value: paveA }, uPB: { value: paveB }, uTreeTex: { value: treeNearTex },
     uPaint: { value: PAINT.map((c) => new THREE.Color(c)) },
   };
+  const hid = new Hidden(S.FAR_VERT, { uTiles: U.uTiles }); Object.assign(U, hid.uniforms); undo.push(() => hid.dispose());
   const mat = (name: string, vertexShader: string, fragmentShader: string, extra: THREE.ShaderMaterialParameters = {}) =>
     new THREE.ShaderMaterial({ name, uniforms: { ...U, uFade: { value: 1 } }, vertexShader, fragmentShader, ...extra });
   const farMat = mat('city-far', S.FAR_VERT, S.facadeFrag(0), { side: THREE.DoubleSide }), nearMat = mat('city-near', S.NEAR_VERT, S.facadeFrag(L.detail));
@@ -199,7 +201,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, high / 2, z), Math.hypot(760, high / 2) + 60);
     const m = new THREE.Mesh(g, farMat);
     m.matrixAutoUpdate = false; m.renderOrder = 1; // after the near ones, which hide many
-    root.add(m);
+    root.add(m); hid.add(m, true);
     far.push({ m, x, z, counts: LOD.map((h) => { const k = l.findIndex((b) => out(b) < h); return k < 0 ? n : k; }) });
   }
   // the sun itself, or the moon
@@ -355,7 +357,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       for (let i = 0; i < p.length; i += 3) { r = Math.max(r, Math.abs(p[i] - c.x), Math.abs(p[i + 2] - c.z)); h = Math.max(h, p[i + 1]); }
       g.boundingSphere = new THREE.Sphere(c.clone().setY(h / 2), Math.hypot(r, r, h / 2));
       attr(g, 'position', b.position, 3); attr(g, 'aN', b.normal, 4, true); attr(g, 'aCol', b.color, 4, true); attr(g, 'aUv', b.uv, 2); attr(g, 'aDims', b.dims, 4); attr(g, 'aCode', b.code, 4);
-      add(g, nearMat, b.index, 0);
+      add(g, nearMat, b.index, 0); hid.add(t.group[t.group.length - 1], false);
     }
     if (d.roads.index.length) {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.roads.position, 3)); g.computeBoundingSphere();
@@ -489,7 +491,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       for (const [k, t] of near) {
         const [tx, tz] = keyXZ(k);
         if (Math.min(dist(tx, tz, lead.x, lead.z), dist(tx, tz, suit.pos.x, suit.pos.z)) > reach(tx, tz) + 200) {
-          for (const m of t.group) { root.remove(m); (m.geometry as THREE.BufferGeometry).dispose(); }
+          for (const m of t.group) { root.remove(m); hid.remove(m); (m.geometry as THREE.BufferGeometry).dispose(); }
           near.delete(k); traffic.remove(k); tilesData[tileSlot(tx, tz)] = 0; tilesTex.needsUpdate = true; poolsStale = true;
         }
       }
@@ -528,7 +530,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       U.uSuitMat.value.copy(q.multiplyMatrices(suitCam.projectionMatrix, suitCam.matrixWorldInverse));
     }
   }
-  const clear = new THREE.Color(), flat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const whole = new Set<THREE.Mesh>(), clear = new THREE.Color(), flat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   function* treesOf() { for (const t of near.values()) yield t.trees; }
   function* lampsOf() { for (const t of near.values()) yield t.lamps; }
   function* carsOf() { for (const t of near.values()) yield t.cars; }
@@ -536,6 +538,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   /** Last resort before the old look: a short reach, few trees and cars, little detail close by. */
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
+    nearMat.fragmentShader = S.facadeFrag(1); nearMat.needsUpdate = true; // no rooms behind the windows
     U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9; share = Math.min(share, 0.25);
   }
   nightOn();
@@ -544,6 +547,8 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     feet, lampAt,
     /** Last thing before the picture is drawn: rain, and the street mirrored in the wet ground. */
     weather(dt: number, camera: THREE.PerspectiveCamera) { rainOn(dt, camera, lead2); },
+    /** Around the drawing of the picture: what is behind walls is left out. */
+    look(camera: THREE.PerspectiveCamera) { whole.clear(); for (const t of near.values()) if (t.fade >= 1) whole.add(t.group[0]); hid.look(renderer, camera, (m) => m.renderOrder === 1 || whole.has(m)); }, looked() { hid.done(); },
     setWeather(w: Weather) { weather = w; setHour(now); nightOn(); trees.lights(); lamps.lights(); carFlat.lights(); },
     get foggy() { return weather === 'fog'; }, get wet() { return WEATHER[weather].wet; },
     /** How bright the sun and the shade are now, for the eye. */

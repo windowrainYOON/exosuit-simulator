@@ -2,6 +2,7 @@
 // turf and ripples are those of Procedural New York's materials.js (Yong Su, aiaal03; MIT, see THIRD_PARTY_NOTICES.md),
 // with its night, photo and abstract-model parts left out. The light is computed here instead of by three's standard
 // material: one sun, sky and bounce light, the city's shadow texture (shade.ts) and one cube map, to stay light on phones.
+import { HIDDEN } from './hidden';
 import { LAMP_SCALE, LAYER_DETAIL, LAYER_SCALE, TILE, TILE_SPAN, WALK_H } from './constants';
 
 const f = (v: number) => v.toFixed(4);
@@ -126,6 +127,8 @@ const OUT = /* glsl */ `
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 `;
+/** Behind a wall: a plain tone (seen at most through a gap thinner than a point) and no more work. */
+const BEHIND = (c: string) => `if (hidden(vPos)) { gl_FragColor = vec4(hazed(${c} * uSkyCol * 0.6, vPos), 1.0); ${OUT} return; }`;
 const SURF = /* glsl */ `
 uniform sampler2DArray uSurf, uFac, uFacN; uniform float uCells; // facades: bays per picture
 const float SCALE[10] = float[10](${LAYER_SCALE.map(f).join(', ')});
@@ -190,7 +193,7 @@ export const facadeFrag = (detail: 0 | 1 | 2) => /* glsl */ `
 #define DETAIL ${detail}
 #include <common>
 ${detail ? '#include <logdepthbuf_pars_fragment>' : ''}
-${NOISE}${LIGHT}
+${NOISE}${LIGHT}${HIDDEN}
 ${detail ? SURF : ''}
 // Facade pictures (scripts/city/facades.py): which one a building wears (-1: none, its windows are drawn here), the light of its wall.
 const vec3 MEAN[6] = vec3[6](vec3(0.299, 0.230, 0.194), vec3(0.152, 0.125, 0.108), vec3(0.136, 0.134, 0.126), vec3(0.162, 0.129, 0.117), vec3(0.105, 0.105, 0.106), vec3(0.078, 0.084, 0.093));
@@ -210,6 +213,7 @@ void main() {
     if (vFade > 0.0 ? ign >= vFade : ign < -vFade) discard;
   }
 ${detail ? '  #include <logdepthbuf_fragment>' : ''}
+  ${BEHIND('vCol')}
   vec3 gN = vN, gT = abs(gN.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), gN)), gB = cross(gN, gT);
   float height = vDims.x, floorH = vDims.y, cellW = vDims.z, sid = floor(vDims.w + 0.5), seed = sid / 4096.0, cat = floor(vCode.x + 0.5), kind = floor(vCode.z + 0.5);
   int layer = int(vCode.y + 0.5);
@@ -451,7 +455,7 @@ vec3 wetOver(vec3 c, vec3 V, vec2 t, float water, float near, float film, vec2 l
     m /= w * toneMappingExposure;
   } else
 #endif
-  { vec3 R = reflect(V, normalize(vec3(b.x, 1.0, b.y))); m = grade(textureLod(uEnv, vec3(R.x, max(R.y, 0.03), R.z), 1.0 + 3.0 * (1.0 - water)).rgb) * l.y; }
+  { vec3 R = reflect(V, normalize(vec3(b.x * 0.25, 1.0, b.y * 0.25))); m = grade(textureLod(uEnv, vec3(R.x, max(R.y, 0.03), R.z), 1.0 + 3.0 * (1.0 - water)).rgb) * l.y; }
   float k = clamp(F * mix(1.7, 1.25, water), 0.0, 0.92) * cover; return c * (1.0 - k) + m * k;
 }
 `;
@@ -513,9 +517,10 @@ vec3 flags(vec2 p, float near) {
 export const groundFrag = (high: boolean) => /* glsl */ `
 #include <common>
 varying vec3 vPos;
-${NOISE}${LIGHT}${SURF}${TILES}${RIPPLE}${SURFACES}${GLOSS}${CLOSE}${WETNESS}
+${NOISE}${LIGHT}${HIDDEN}${SURF}${TILES}${RIPPLE}${SURFACES}${GLOSS}${CLOSE}${WETNESS}
 uniform sampler2D uMask; uniform vec4 uMaskRect; uniform float uTime;
 void main() {
+  ${BEHIND('vec3(0.12)')}
   vec2 p = vPos.xz, uv = (p - uMaskRect.xy) / uMaskRect.zw;
   float d = distance(cameraPosition, vPos), near = 1.0 - smoothstep(120.0, 420.0, d);
   vec2 edge = step(vec2(0.0), uv) * step(uv, vec2(1.0));
@@ -587,12 +592,13 @@ export const ROAD_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 varying vec3 vPos;
-${NOISE}${LIGHT}${SURF}${SURFACES}${GLOSS}${CLOSE}${WETNESS}
+${NOISE}${LIGHT}${HIDDEN}${SURF}${SURFACES}${GLOSS}${CLOSE}${WETNESS}
 uniform float uFade;
 varying vec2 vUv2; varying vec2 vWay;
 void main() {
   if (uFade < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= uFade) discard;
   #include <logdepthbuf_fragment>
+  ${BEHIND('vec3(0.12)')}
   vec2 p = vPos.xz;
   float d = distance(cameraPosition, vPos), near = 1.0 - smoothstep(120.0, 420.0, d), W = vWay.x, x = vUv2.x, s = vUv2.y, e = vWay.y - s, end = min(s, e);
   float wx = max(fwidth(x), 0.004), ws = max(fwidth(s), 0.004);

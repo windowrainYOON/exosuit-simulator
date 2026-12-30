@@ -21,7 +21,7 @@ import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../e
 import { createCity, softToneMapping, type CityInput } from './city/city';
 import { Eye, glowInAlpha, Post } from './city/post';
 import { isWeather, SKIES, WEATHER, type Weather } from './city/weather';
-import { nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
+import { LITE, nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
 import { PadUI } from './padui';
@@ -33,13 +33,13 @@ import './style.css';
 
 const mobile = matchMedia('(pointer: coarse)').matches;
 
-// Look of the Manhattan map: 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
+// Look of the Manhattan map: 'lite' / 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
 // 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
 const params = new URLSearchParams(location.search);
 const mapName = params.get('map') === 'blocks' ? 'blocks' : 'manhattan';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
-const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['low', 'high', 'old'].includes(gfxAsked);
-let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep4'), Date.now()) ?? (mobile ? PHONE : 0);
+const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['lite', 'low', 'high', 'old'].includes(gfxAsked);
+let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'lite' ? LITE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep4'), Date.now()) ?? (mobile ? PHONE : 0);
 // If the browser itself died within seconds of the last two starts (out of memory on a small phone), start a step lower.
 if (gfxAuto && STEPS[gfxStep].look !== 'old') {
   const died = +(store.get('gfxBoot') || 0); // starts in a row that ended within seconds; one alone can be a quick reload or a closed app
@@ -63,7 +63,7 @@ if (!old) { softToneMapping(renderer); glowInAlpha(); } // rolls off the sun and
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 /** Bright light that bleeds, the eye that gets used to it. Not for the old look. */
-const post = old ? null : new Post(renderer, 4), eye = new Eye();
+const post = old ? null : new Post(renderer, STEPS[gfxStep].look === 'lite' ? 2 : 4), eye = new Eye();
 const scene = new THREE.Scene();
 /** Color of the far air: fog, and what smoke, spray and dust fade into. */
 const sky = new THREE.Color(0x9fb4c8);
@@ -439,7 +439,7 @@ const drawn = () => { // credit for the two library models
   let c = document.querySelector<HTMLElement>('.credit'); if (!c) { c = document.createElement('div'); c.className = 'credit'; c.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(c); } else c.append(' · ');
   c.insertAdjacentHTML('beforeend', 'drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a> · cars: <a href="https://skfb.ly/6sUFy" target="_blank" rel="noopener">Comrade1280</a> (both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified)');
 };
-drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || STEPS[gfxStep].look === 'low' ? 'low' : 'high').then(drawn).catch((e) => console.error('drones:', e));
+drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || ['low', 'lite'].includes(STEPS[gfxStep].look) ? 'low' : 'high').then(drawn).catch((e) => console.error('drones:', e));
 /** Respawn hostile i near the suit. */
 function respawnEnemy(i: number) {
   if (drill && i < DRILL_N && placeTarget(i)) return;
@@ -1388,7 +1388,7 @@ const settings = new Settings(() => [
   { name: '화면', rows: [
     ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
     ...(city ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
-    ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
+    ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['lite', '더 낮음'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
     { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
   ] },
@@ -1436,9 +1436,9 @@ function padAim(i: Input, side: number) {
   return { x: x * k + d.x * 0.35, y: y * k + d.y * 0.35 };
 }
 function frame(now: number) {
-  if (gfxAuto && !old && !changing) { // sharpness first, a simpler city only when even the smallest picture is slow
+  if (!old && !fixedPx && !changing) { // sharpness first, whatever was chosen; on 'auto' a simpler city when even the smallest picture is slow
     if (tuner.add(now - last) !== null) { renderer.setPixelRatio(pixels()); watch.reset(1500); }
-    const n = slower(gfxStep); if (watch.add(now - last) && tuner.floor && n !== null) void takeStep(n);
+    const n = gfxAuto ? slower(gfxStep) : null; if (watch.add(now - last) && tuner.floor && n !== null) void takeStep(n);
   }
   requestAnimationFrame(frame); fit();
   if (!padTold && source === 'pad' && mobile && sound.on && !audio) { padTold = true; say('화면을 한 번 누르면 소리가 켜집니다'); } // a pad press may not start sound
@@ -2295,7 +2295,7 @@ function frame(now: number) {
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
     city.weather(paused ? 0 : real * ts, camera);
-    post.render(scene, camera, now / 1000);
+    city.look(camera); post.render(scene, camera, now / 1000); city.looked();
   } else renderer.render(scene, camera);
 
   frames++;

@@ -3,10 +3,10 @@
 export const STEPS = [
   { look: 'high', px: 2, min: 1, max: 2 }, // desktop starts here
   { look: 'low', px: 1.75, min: 1, max: 2.2 }, // phones here
-  { look: 'lite', px: 1.25, min: 0.8, max: 2 },
+  { look: 'lite', px: 1.25, min: 0.8, max: 1.5 }, // the setting "더 낮음": smooth before sharp
   { look: 'old', px: 1, min: 1, max: 1 }, // the plain grey boxes: only when the city cannot run (slow frames never lead here)
 ] as const;
-export const PHONE = 1, OLD = STEPS.length - 1;
+export const PHONE = 1, LITE = 2, OLD = STEPS.length - 1;
 /** The step down for slow frames, or null at the last one that still shows the city. */
 export const slower = (i: number): number | null => (i + 1 >= OLD ? null : i + 1);
 /** The next step down. */
