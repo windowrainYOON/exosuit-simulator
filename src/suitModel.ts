@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FLAPS, poseFlap } from './airbrake';
+import { loadPlates, paintSuit } from './paint';
 
 /** Rest-pose rig sizes (m), measured on suit.glb (ground at y 0) moved down by SHIFT. */
 export const RIG = {
@@ -94,7 +95,7 @@ const twistOf = (q: THREE.Quaternion, ax: THREE.Vector3) => { // twist part of q
 
 /** Loads suit.glb under the rig's parent and sets rig.sync; fingers take the fist pose from the motion bake. */
 export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, number[]> }>) {
-  const [gltf, { fist }] = await Promise.all([new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/suit.glb`), fistP]);
+  const [gltf, { fist }, plates] = await Promise.all([new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/suit.glb`), fistP, loadPlates().catch((e) => { console.error('paint:', e); return null; })]); // without the plates: grey, as baked
   const model = gltf.scene;
   model.position.y = -SHIFT;
   const bone: Record<string, THREE.Object3D> = {};
@@ -201,5 +202,7 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
       toe.quaternion.setFromAxisAngle(v3(1, 0, 0), -cl(up, 0, 0.733) * near);
     }
   };
+  let body: THREE.Mesh | null = null; model.traverse((o) => { if (((o as THREE.Mesh).material as THREE.Material | undefined)?.name === 'Suit') body = o as THREE.Mesh; });
+  if (body && plates) paintSuit(body, plates);
   rig.root.parent!.add(model);
 }

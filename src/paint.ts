@@ -1,0 +1,67 @@
+// The colours of the suit: one main colour, one accent, chosen by the player. Which plate wears which is fixed here (PLACE, the user's choice).
+// public/models/suit-parts.bin.gz (modeling/paint/): two bytes per vertex of the body, the number of its plate (place in PLATES + 1, 0 = what
+// lies between the plates: stays dark grey) and how bright that plate usually is in the baked picture (square root).
+// The baked picture keeps its grooves, dirt and scratches: only its tone is replaced.
+import * as THREE from 'three';
+import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
+
+export const PLATES = ['helm', 'helmback', 'ear', 'crest', 'neck', 'collar', 'chest', 'pec', 'pecin', 'chestside', 'rib', 'belly', 'backup', 'backlow', 'spine', 'shoulder', 'shoulderpl', 'upper', 'upperfront', 'upperside', 'elbow',
+  'fore', 'foretop', 'forepl', 'hand', 'pelvis', 'hip', 'butt', 'thigh', 'thighfront', 'thighside', 'thighback', 'knee', 'shin', 'shinfront', 'calf', 'instep', 'toe', 'heel', 'disc'] as const;
+type Plate = (typeof PLATES)[number];
+const ACCENT: Plate[] = ['helm', 'backup', 'backlow', 'upper', 'thigh', 'thighfront'], GREY: Plate[] = ['disc'];
+/** 0 as it is (dark grey), 1 the main colour, 2 the accent. */
+export const PLACE = Object.fromEntries(PLATES.map((p) => [p, ACCENT.includes(p) ? 2 : GREY.includes(p) ? 0 : 1])) as Record<Plate, 0 | 1 | 2>;
+export type Which = 'main' | 'accent';
+export const FIRST: Record<Which, string> = { main: '#a3141c', accent: '#a9afb4' };
+export const isColour = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+/** The helmet is one piece: its front ends here, seen from the side [height, depth, m, rest pose], along the vent and the ear down to the jaw. */
+const EDGE = [[1.83, 0.03], [1.795, 0.05], [1.762, 0.09], [1.705, 0.112], [1.686, 0.085], [1.655, 0.078], [1.62, 0.066], [1.5, 0.06]];
+const f = (v: number) => v.toFixed(4), U = { uMain: { value: new THREE.Color(FIRST.main) }, uAccent: { value: new THREE.Color(FIRST.accent) } };
+export function setPaint(w: Which, c: string) { U[w === 'main' ? 'uMain' : 'uAccent'].value.set(c); }
+
+/** Two bytes per vertex -> per vertex: colour (0..2), usual brightness, 1 on the helmet. */
+export function plateData(b: Uint8Array) {
+  const n = b.length / 2, out = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) { const p = PLATES[b[i * 2] - 1]; if (!p) continue; out[i * 4] = PLACE[p]; out[i * 4 + 1] = b[i * 2 + 1]; out[i * 4 + 2] = p === 'helm' ? 1 : 0; }
+  return out;
+}
+export async function loadPlates() {
+  const r = await fetch(`${import.meta.env.BASE_URL}models/suit-parts.bin.gz`); if (!r.ok) throw new Error(`suit-parts: ${r.status}`);
+  let b: Uint8Array = new Uint8Array(await r.arrayBuffer()); if (b[0] === 31 && b[1] === 139) b = gunzipSync(b); // (a server may have unpacked it already)
+  return b;
+}
+export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
+  if (b.length !== mesh.geometry.attributes.position.count * 2) throw new Error('suit-parts: made for another model');
+  mesh.geometry.setAttribute('aPlate', new THREE.BufferAttribute(plateData(b), 4));
+  const m = mesh.material as THREE.MeshStandardMaterial, was = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r2) => {
+    was.call(m, s, r2); Object.assign(s.uniforms, U);
+    const put = (at: string, code: string, src: 'vertexShader' | 'fragmentShader') => { s[src] = s[src].replace(`#include <${at}>`, `#include <${at}>\n${code}`); };
+    put('common', 'attribute vec4 aPlate; varying vec3 vPlate; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate.xyz; vRest = position;', 'vertexShader');
+    put('common', `varying vec3 vPlate; varying vec3 vRest; uniform vec3 uMain, uAccent; float gPaint = 0.0;
+      float helmEdge(float y) { ${EDGE.slice(1).map(([y, z], i) => `if (y >= ${f(y)}) return mix(${f(z)}, ${f(EDGE[i][1])}, min(1.0, (y - ${f(y)}) / ${f(EDGE[i][0] - y)}));`).join(' ')} return 0.06; }`, 'fragmentShader');
+    put('map_fragment', `{
+      float which = vPlate.x, usual = vPlate.y / 255.0; usual *= usual;
+      if (vPlate.z > 0.5) { // the helmet: front, the discs over the ears, the rest
+        if (abs(vRest.x) > 0.086 && distance(vRest.zy, vec2(0.03, 1.67)) < 0.043) { which = ${PLACE.ear}.0; usual = 0.0123; } else if (vRest.z < helmEdge(vRest.y)) which = ${PLACE.helmback}.0;
+      }
+      if (which > 0.5) {
+        float k = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(usual, 0.004), chip = smoothstep(2.6, 4.2, k); // chipped down to the metal: stays metal
+        diffuseColor.rgb = mix((which > 1.5 ? uAccent : uMain) * clamp(0.22 + 0.78 * k, 0.12, 1.25), diffuseColor.rgb, chip); gPaint = 1.0 - chip;
+      } }`, 'fragmentShader');
+    put('roughnessmap_fragment', 'roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * 0.62, 0.2, 0.7), gPaint);', 'fragmentShader');
+    put('metalnessmap_fragment', 'metalnessFactor = mix(metalnessFactor, 0.35, gPaint);', 'fragmentShader');
+  };
+  m.customProgramCacheKey = () => 'suit-paint'; m.needsUpdate = true;
+}
+
+// ---- colours as a wheel gives them: hue 0..1, strength 0..1 (middle = white), brightness 0..1
+export type HSV = [h: number, s: number, v: number];
+export function hsvToHex([h, s, v]: HSV): string {
+  const c = (n: number) => { const k = (n + h * 6) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, '0'); }; return `#${c(5)}${c(3)}${c(1)}`;
+}
+export function hexToHsv(x: string): HSV {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16) / 255), v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  return [d === 0 ? 0 : (((v === r ? (g - b) / d : v === g ? 2 + (b - r) / d : 4 + (r - g) / d) / 6) % 1 + 1) % 1, v === 0 ? 0 : d / v, v];
+}

@@ -5,6 +5,8 @@ import { Settings } from './settings';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
+import { FIRST, isColour, setPaint, type Which } from './paint';
+import { PaintUI } from './paintui';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
@@ -1378,6 +1380,17 @@ const course = new CourseView(scene);
 // The settings panel (the gear at the top left). Letter keys do the same.
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
 { const v = store.get('padFeel'); if (isPadLevel(v)) padFeel.level = v; }
+// The suit's colours, remembered; the wheels are opened from the settings.
+const paint: Record<Which, string> = { ...FIRST }; try { const p = JSON.parse(store.get('suitPaint') ?? '{}'); for (const w of ['main', 'accent'] as const) if (isColour(p[w])) paint[w] = p[w]; } catch { /* the first colours */ }
+for (const w of ['main', 'accent'] as const) setPaint(w, paint[w]);
+const paintUI = new PaintUI({ get: (w) => paint[w], set: (w, c) => { paint[w] = c; setPaint(w, c); }, paused: () => paused, pause: (v) => (paused = v), closed: () => { store.set('suitPaint', JSON.stringify(paint)); muteTakeoff(); } });
+/** Its camera: around the suit, which stands in the part of the screen the panel leaves free. */
+function paintView() {
+  const { x, y } = paintUI.room, w = innerWidth - x, h = innerHeight - y, up = tmp2.set(0, 1, 0).applyQuaternion(suitObj.quaternion), at = suitObj.position.clone().addScaledVector(up, -0.52); rig.fade(1); suitObj.visible = true;
+  const fov = 34, tall = Math.min(h / innerHeight, (w / innerHeight) * 1.5), d = (2.05 / 2 / Math.tan(THREE.MathUtils.degToRad(fov / 2)) / tall) * paintUI.zoom, a = suit.heading + paintUI.yaw, c = Math.cos(paintUI.pitch);
+  camera.position.set(at.x + Math.sin(a) * c * d, Math.max(at.y + Math.sin(paintUI.pitch) * d, 0.3), at.z + Math.cos(a) * c * d); camera.up.set(0, 1, 0); camera.lookAt(at); camera.fov = fov;
+  camera.near = clearLine(at, camera.position) ? 0.1 : Math.max(0.1, d - 1.3); /* a wall in between: seen through */ camera.setViewOffset(innerWidth, innerHeight, x / 2, y / 2, innerWidth, innerHeight); camera.updateProjectionMatrix();
+}
 const settings = new Settings(() => [
   { name: '비행', rows: [
     { kind: 'do', name: '튜토리얼 목록', act: () => training.show(true) }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
@@ -1386,6 +1399,7 @@ const settings = new Settings(() => [
     { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audioRole(); audio?.mute(!v); } },
   ] },
   { name: '화면', rows: [
+    { kind: 'do', name: '슈트 색 바꾸기', stay: true, act: () => { settings.show(false, true); paintUI.show(true); } },
     ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
     ...(city ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
     ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['lite', '더 낮음'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
@@ -1399,7 +1413,7 @@ const settings = new Settings(() => [
 ], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 hud.hidden = !store.get('stats');
-const padUI = new PadUI({ paused: () => paused, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open, list: (v) => training.show(v), settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
+const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open, list: (v) => training.show(v), settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -1451,7 +1465,8 @@ function frame(now: number) {
   // No weapon fires while its button is down: held = aim and charge, let go = the shot (see the aims loop).
   padUI.set(padKind());
   if (takeCancel() && !paused) cancelAim();
-  for (const btn of padPressed()) { if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
+  if (paintUI.open && padKind()) paintUI.pad(real, inp, padDpad());
+  for (const btn of padPressed()) { if (paintUI.open) { if ([0, 1, 9].includes(btn)) paintUI.show(false); } else if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
   holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; startOver(); buzz(0.4, 0.4, 120); }
   if (padKind()) { const d = padDpad(); padUI.update(now, d.x || d.y ? d : { x: inp.lx, y: inp.ly }, Math.max(0, holdReset)); }
   if (aimOff) { if (inp.lt > 0 || inp.rt > 0 || inp.rk > 0 || inp.ms > 0) inp.lt = inp.rt = inp.rk = inp.ms = 0; else aimOff = false; }
@@ -2241,7 +2256,8 @@ function frame(now: number) {
   // Hover: the suit sits at the left third of the screen (view window shifted by 1/6 of the width).
   if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 - moveCam.center : 0) - sideS) * Math.min(1, real * 3);
   if (sideS > 0.001) camera.setViewOffset(innerWidth, innerHeight, (innerWidth / 6) * sideS, 0, innerWidth, innerHeight); else camera.clearViewOffset();
-  camera.updateProjectionMatrix();
+  camera.near = 0.1; camera.updateProjectionMatrix();
+  if (paintUI.open) paintView();
 
   if (dbgGroup.visible) {
     const s = 2 / mg, hands = [0.3, -0.3].map((x) => new THREE.Vector3(x, -0.65, 0).applyQuaternion(suit.q).add(suit.pos));
