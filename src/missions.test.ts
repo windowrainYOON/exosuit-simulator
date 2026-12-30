@@ -1,9 +1,10 @@
 // Every mission's picture against the physics: flown with the poses it shows, by stick, keyboard and shaky thumbs.
 import { describe, expect, it } from 'vitest';
 import { cfg, DT } from './flight/config';
-import { demoLength, handOk, keyPose, keysFor, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, resume, stage, Track } from './missions';
+import { demoLength, handOk, pcPart, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, resume, stage, Track } from './missions';
 import { type Input, Suit, ZERO_INPUT } from './flight';
 import { thumbs } from './thumbs';
+import { type Act, PcPilot } from './pckeys';
 
 const flown = MISSIONS.filter((m) => !m.shoot && !m.task);
 /** Plays the demo in a loop, starting again when the mission is lost, as the game does. Returns seconds and restarts. */
@@ -27,12 +28,23 @@ export function play(m: Mission, map: (p: Input) => Pose, max = 40, follow = fal
 const same = (p: Input) => p;
 /** "All the way" on a touch stick: the thumb slides past the rim and the value stays clamped at 1. */
 const past = (p: Input): Pose => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k.length === 2 && 'xy'.includes(k[1]) && Math.abs(v) > 0.93 ? Math.sign(v) * 1.35 : v]));
-const asKeys = (p: Input) => { const c: Pose = {}; for (const k of Object.keys(p) as (keyof Input)[]) if (Math.abs(p[k]) > 0.05) c[k] = p[k]; return keyPose(c); };
+const NONE = { beam: false, rocket: false, missile: false };
+/** Mouse and keys: does what the card asks for now (missions.pc.ts), a moment after it asks. */
+function playPc(m: Mission, max = 40) {
+  const s = new Suit(), k = new Track(s), p = new PcPilot(), roof = m.start.spot === 'roof'; if (roof) s.obstacles = [{ x: 0, z: 0, hx: 15, hz: 15, h: 50 }]; let u = 0, lost = 0, off = 0, last: Input = ZERO_INPUT;
+  const go = () => { stage(s, m.start, 0, 0, 0, roof ? 50 : 0); k.l.floor = roof ? 50 : 0; k.begin(m); p.sync(s); }; go();
+  for (let t = 0; t < max; t += DT, u += DT) {
+    const w = u < 0.4 ? undefined : pcPart(m, phaseOf(m, k.l, last)); if (w?.mouse) p.look(w.mouse[0] * DT, -w.mouse[1] * DT); if (w?.pitch) p.look(0, (p.pitch - w.pitch) * 0.05);
+    const tap = m.id === 'jump' && u % 1.5 > 0.55; last = p.step(new Set<Act>(tap ? [] : w?.on), NONE, s, DT); s.step(last); k.tick();
+    const [v, goal] = m.now(k.l); if (v >= goal) return { t, lost }; off = k.lost() ? off + DT : 0; if (off > 0.8) { lost++; go(); u = off = 0; }
+  }
+  return { t: Infinity, lost };
+}
 
 describe('the pictures do what they say', () => {
   for (const m of flown) {
     it(`${m.id}: sticks`, () => { const r = play(m, same); expect(r.t).toBeLessThan(20); expect(r.lost).toBe(0); });
-    it(`${m.id}: keyboard`, () => expect(play(m, asKeys, 40, !!m.phase).t).toBeLessThan(30));
+    it(`${m.id}: mouse and keys`, () => { const r = playPc(m); expect([r.t < 20, r.lost, r.t]).toEqual([true, 0, r.t]); });
     if (m.phase) it(`${m.id}: following the card`, () => expect(play(m, same, 40, true).t).toBeLessThan(20));
   }
 });
@@ -64,6 +76,21 @@ describe('the missions can be flown', () => {
   for (const id of ['rings', 'sky', 'sprint', 'relay']) it(id, () => {
     const m = mission(id), s = new Suit(), k = new Track(s), at = m.start.at!; stage(s, m.start, at[0], at[1], at[2]); k.begin(m); let t = 0, log = '', since = 0, was = s.mode;
     for (; t < 240 && k.l.gate < m.course!.length; t += DT) { const g0 = k.l.gate; since = s.mode === was ? since + DT : 0; was = s.mode; s.step({ ...ZERO_INPUT, ...(s.mode === 'cruise' && since < 0.3 && t > 1 ? {} : pilot(s, m, k)) }); k.tick(); if (k.l.gate !== g0) log += ` ${k.l.gate}@${t.toFixed(0)}(${s.pos.toArray().map(Math.round)} v${s.vel.length().toFixed(0)})`; if (k.lost()) { log += ` lost ${s.mode} ${s.pos.toArray().map(Math.round)}`; break; } }
+    expect([k.l.gate, k.l.missed <= 1, `${log} missed ${k.l.missed} at ${s.pos.toArray().map(Math.round)} ${s.mode}`]).toEqual([m.course!.length, true, expect.anything()]);
+  });
+  for (const id of ['rings', 'sky', 'sprint', 'relay']) it(`${id}: mouse and keys`, () => {
+    const m = mission(id), s = new Suit(), k = new Track(s), p = new PcPilot(), at = m.start.at!; stage(s, m.start, at[0], at[1], at[2]); k.begin(m); p.sync(s); let t = 0, log = '';
+    for (; t < 240 && k.l.gate < m.course!.length; t += DT) {
+      const g = m.course![k.l.gate], g0 = k.l.gate, on = new Set<Act>(), dx = g.x - s.pos.x, dy = g.y + (g.kind === 'spot' ? cfg.comHeight : 0) - s.pos.y, dz = g.z - s.pos.z, d = Math.hypot(dx, dz);
+      const part = pcPart(m, k.l.gate)?.on ?? (g.kind === 'do' ? (g.pose!.to ? ['up'] : g.pose!.ly === -1 ? ['fwd', 'boost'] : ['stop']) as Act[] : []); for (const a of part) if (a !== 'up' || m.id !== 'sprint' || t % 1.2 < 0.15) on.add(a);
+      if (g.kind !== 'do') {
+        const e = wrap(Math.atan2(dx, dz) - p.yaw), up = Math.atan2(dy, d); if (d > 2) p.look(cl(-e, 6 * DT), 0); // the hand moves the mouse to the goal
+        if (s.mode === 'cruise') { p.look(0, cl(p.pitch - up, 3 * DT)); if (g.mode === 'ground') on.add('back'); else if (s.vel.length() < 42) on.add('fwd'); }
+        else if (s.mode === 'ground') { if (g.mode !== 'ground') on.add('up'); else { on.add('fwd'); on.add('boost'); } }
+        else { const flat = g.flat && d < 2.5; if (d > (g.flat ? 1 : g.mode === 'ground' ? 8 : 0) && Math.abs(e) < 0.5 && !(s.vel.length() > 5 && d < 12 && (g.flat || g.mode))) on.add('fwd'); if (g.mode === 'ground' ? d < 25 : flat ? g.y < s.pos.y : dy < -1.5) on.add('down'); else if (flat || dy > 1.5) on.add('up'); }
+      }
+      s.step(p.step(on, NONE, s, DT)); k.tick(); if (k.l.gate !== g0) log += ` ${k.l.gate}@${t.toFixed(0)}`;
+    }
     expect([k.l.gate, k.l.missed <= 1, `${log} missed ${k.l.missed} at ${s.pos.toArray().map(Math.round)} ${s.mode}`]).toEqual([m.course!.length, true, expect.anything()]);
   });
   it('after a mishap a mission goes on from the last ring or spot, facing the next', () => {

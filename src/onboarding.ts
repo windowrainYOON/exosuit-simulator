@@ -3,7 +3,8 @@
 // places the suit and the practice targets.
 import { cfg } from './flight/config';
 import { type Input, type Suit, ZERO_INPUT } from './flight';
-import { type Art, CHAPTERS, type Chapter, CORE, demoLength, type Drill, handOk, keysFor, type Kind, type Mission, MISSIONS, mission, resume, type Start, phaseOf, poseAt, type Pose, sentence, Track, PAD_NAMES, type Pad, tipFor } from './missions';
+import type { PcPart } from './missions.pc';
+import { type Art, CHAPTERS, type Chapter, CORE, demoLength, type Drill, handOk, pcPart, titleFor, type Kind, type Mission, MISSIONS, mission, resume, type Start, phaseOf, poseAt, type Pose, sentence, Track, PAD_NAMES, type Pad, tipFor } from './missions';
 
 export type Device = 'touch' | 'key' | 'pad';
 export type Hooks = {
@@ -13,6 +14,7 @@ export type Hooks = {
   drill: (k: Drill | null) => void; // practice targets, or the normal ones again
   leaks: () => number; // defence: drones that got through
   say: (t: string) => void; // a word on the screen
+  acts: () => Set<string>; // keyboard: what is pressed (Act of pckeys.ts)
   pause: (v: boolean) => void;
   store: { get(k: string): string | null; set(k: string, v: string): void }; calm: boolean; off?: boolean; // off: a map without lessons
 };
@@ -102,7 +104,7 @@ export class Training {
       add(h, 'b', '', `${c.extra ? '' : `${CORE.indexOf(c) + 1}. `}${c.name}`); add(h, 'span', 'c', `${n}/${c.ids.length}`); add(h, 'span', 'a', c.about);
       btn(h, 'go', n === 0 ? '시작' : n < c.ids.length ? '이어서' : '다시', leave(() => this.start(c, n < c.ids.length ? c.ids.find((k) => !ok.has(k)) : undefined, n > 0 && n < c.ids.length)));
       const row = add(box, 'div', 'row');
-      for (const k of c.ids) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${mission(k).title}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
+      for (const k of c.ids) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${titleFor(mission(k), this.h.device())}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
     }
     L.scrollTop = 0; L.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
   }
@@ -120,7 +122,7 @@ export class Training {
     this.track.l.floor = this.h.floor(); this.track.begin(m); this.track.l.gate = from.gate;
     this.el.hidden = false; document.body.classList.add('training'); this.el.classList.remove('ok', 'warn', 'sum'); this.el.classList.toggle('task', !!m.task);
     this.saved.at = id; this.saved.ch = this.ch.id; this.saved.done = false; this.save();
-    if (m.task && !retry) this.h.say(`미션: ${m.title}`);
+    if (m.task && !retry) this.h.say(`미션: ${titleFor(m, this.h.device())}`);
   }
   private time = 0; // s this mission has been flown
   /** Forgets all progress and starts at the first mission, as on a first visit. */
@@ -242,9 +244,8 @@ export class Training {
     if (key !== this.seen) {
       if (part !== this.part) this.idle = 0;
       this.seen = key; this.part = part; this.hints(m.demo[part][1]);
-      this.put(this.n, `${this.ch.extra ? '' : `${CORE.indexOf(this.ch) + 1}. `}${task ? '미션' : `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length}`} · ${m.title}`); // short, for small phones
-      // A stuck keyboard player keeps the keys in view: the tips talk about thumbs.
-      this.put(this.t, this.wrong > 0 ? this.wrongBy === null ? '멈춰서 맞혔습니다. 날면서 맞혀야 셉니다.' : `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong && (dev !== 'key' || m.shoot || task) ? tipFor(m, dev, this.h.pad()) : sentence(m, part, dev, this.h.pad()));
+      this.put(this.n, `${this.ch.extra ? '' : `${CORE.indexOf(this.ch) + 1}. `}${task ? '미션' : `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length}`} · ${titleFor(m, dev)}`); // short, for small phones
+      this.put(this.t, this.wrong > 0 ? this.wrongBy === null ? '멈춰서 맞혔습니다. 날면서 맞혀야 셉니다.' : `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong ? tipFor(m, dev, this.h.pad()) : sentence(m, part, dev, this.h.pad()));
       this.el.classList.toggle('warn', this.strong || this.wrong > 0);
     }
     this.put(this.v, label); this.fill(f);
@@ -270,10 +271,11 @@ export class Training {
     if (m.course && plain) { this.gate(c, m.course[Math.min(this.track.l.gate, m.course.length - 1)].kind === 'ring'); this.arrow(c, 136, 30); }
     else if ((art === 'hunt' && plain) || (m.shoot && m.shoot !== 'rocket' && this.part === 0)) { this.aim(c, this.u); this.arrow(c, 136, 30); }
     else {
-      if (any((q) => !!(q.lt || q.rt || q.rk || q.ms)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt || q.rk || q.ms)![1]);
-      else if (dev === 'key') this.keys(c, p, inp);
+      const press = D.map((_, i) => (dev === 'key' && !m.shoot ? pcPart(m, m.course ? Math.min(this.track.l.gate, m.course.length - 1) : i) : undefined));
+      if (dev === 'key' && !m.shoot) this.keys(c, press[at] ?? press[this.part]);
+      else if (any((q) => !!(q.lt || q.rt || q.rk || q.ms)) || (any((q) => !!q.to) && !any((q) => !!q.ly))) this.buttons(c, p, dev, inp, D.find(([, q]) => q.to || q.lt || q.rt || q.rk || q.ms)![1]);
       else for (const side of ['l', 'r'] as const) this.stick(c, side === 'l' ? 29 : 85, 28, 24, p[`${side}x`], p[`${side}y`], inp[`${side}x`], inp[`${side}y`], still || !any((q) => !!(q[`${side}x`] || q[`${side}y`])) ? null : handOk(want, m.need, inp, side) ?? true);
-      if (p.to && any((q) => !!q.ly)) { c.fillStyle = GREEN; c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(dev === 'key' ? 'Space' : dev === 'pad' ? this.h.pad() === 'ps' ? '✕' : 'A' : 'TAKE OFF', dev === 'key' ? 85 : 85, dev === 'key' ? 51 : 31); }
+      if (dev !== 'key' && p.to && any((q) => !!q.ly)) { c.fillStyle = GREEN; c.font = '700 9px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(dev === 'pad' ? this.h.pad() === 'ps' ? '✕' : 'A' : 'TAKE OFF', 85, 31); }
       drawArt(c, art, 141, 29, this.h.calm ? 0.6 : (this.u % 1.2) / 1.2, p, this.h.calm ? 0.7 : u / L, at);
     }
     // Timing of the parts: one bar per part, as long as it takes; the cursor runs with the film, the part to do now is bright.
@@ -310,17 +312,21 @@ export class Training {
     c.fillStyle = 'rgba(127,255,159,.55)'; c.beginPath(); c.arc(tx, ty, 8, 0, 7); c.fill();
     if (Math.hypot(ux, uy) > 0.02) { c.lineWidth = 2.5; c.strokeStyle = ok ? GREEN : WHITE; c.beginPath(); c.arc(x + ux * m, y - uy * m, 5, 0, 7); c.stroke(); } // the player's own thumb
   }
-  private keys(c: CanvasRenderingContext2D, p: Input, inp: Input) {
-    const { keys, shift } = keysFor(p), now = keysFor(inp);
-    const cap = (t: string, x: number, y: number, w = 15) => {
-      const on = keys.includes(t) || (t === 'Shift' && shift && keys.length > 0), mine = now.keys.includes(t) || (t === 'Shift' && now.shift);
-      c.fillStyle = on ? 'rgba(127,255,159,.5)' : 'rgba(255,255,255,.08)'; c.strokeStyle = mine ? WHITE : on ? GREEN : DIM; c.lineWidth = mine ? 2.2 : 1.2;
-      c.beginPath(); c.roundRect(x, y, w, 15, 3); c.fill(); c.stroke();
-      c.fillStyle = on || mine ? '#fff' : 'rgba(234,255,240,.7)'; c.font = '700 9.5px ui-monospace, Menlo, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, x + w / 2, y + 8);
+  /** Keyboard: W A S D, Shift, one more key, and the mouse; what this part wants is lit, what is pressed has a white rim. */
+  private keys(c: CanvasRenderingContext2D, w?: PcPart) {
+    const want = new Set<string>(w?.on), held = this.h.acts(), on01 = this.u % 1 < 0.75 || this.h.calm;
+    const cap = (t: string, a: string, x: number, y: number, wd = 15) => {
+      const on = want.has(a) && on01, mine = held.has(a);
+      c.fillStyle = on ? 'rgba(127,255,159,.5)' : 'rgba(255,255,255,.08)'; c.strokeStyle = mine ? WHITE : want.has(a) ? GREEN : DIM; c.lineWidth = mine ? 2.2 : 1.2;
+      c.beginPath(); c.roundRect(x, y, wd, 15, 3); c.fill(); c.stroke();
+      c.fillStyle = on || mine ? '#fff' : 'rgba(234,255,240,.7)'; c.font = '700 9.5px ui-monospace, Menlo, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, x + wd / 2, y + 8);
     };
-    cap('W', 21, 2); cap('A', 4, 19); cap('S', 21, 19); cap('D', 38, 19);
-    cap('I', 80, 2); cap('J', 63, 19); cap('K', 80, 19); cap('L', 97, 19);
-    cap('Shift', 4, 40, 49);
+    cap('W', 'fwd', 21, 2); cap('A', 'left', 4, 19); cap('S', 'back', 21, 19); cap('D', 'right', 38, 19); cap('Shift', 'boost', 4, 37, 34);
+    const more = ([['V', 'loop'], ['X', 'stop'], ['Z', 'cut'], ['Q', 'rollL'], ['E', 'rollR'], ['C', 'down']] as const).find(([, a]) => want.has(a)) ?? (['C', 'down'] as const); cap('Space', 'up', 42, 37, 38); cap(more[0], more[1], 60, 19, 18);
+    // the mouse: lit and swaying when it is to be moved
+    const mv = w?.mouse ?? (w?.pitch ? [0, Math.sign(w.pitch)] : null), k = mv && !this.h.calm ? Math.sin(this.u * 3) * 3 : 0, x = 100 + (mv ? Math.sign(mv[0]) * Math.max(k, 0) : 0), y = 21 - (mv ? Math.sign(mv[1]) * Math.max(k, 0) : 0);
+    c.lineWidth = 1.4; c.strokeStyle = mv ? GREEN : DIM; c.fillStyle = mv ? 'rgba(127,255,159,.35)' : 'rgba(255,255,255,.06)'; c.beginPath(); c.roundRect(x - 8, y - 12, 16, 24, 8); c.fill(); c.stroke(); c.beginPath(); c.moveTo(x, y - 12); c.lineTo(x, y - 3); c.stroke();
+    if (mv) { c.fillStyle = c.strokeStyle = GREEN; const a = Math.atan2(-mv[1], mv[0]); c.lineWidth = 2; c.beginPath(); c.moveTo(100 - Math.cos(a) * 9, 43 - Math.sin(a) * 3); c.lineTo(100 + Math.cos(a) * 7, 43 + Math.sin(a) * 3); c.stroke(); head(c, 100 + Math.cos(a) * 11, 43 + Math.sin(a) * 6, a, 5); }
   }
   private buttons(c: CanvasRenderingContext2D, p: Input, dev: Device, inp: Input, want: Pose) {
     const one = (t: string, x: number, w: number, on: boolean, mine: boolean, red = false) => {
@@ -334,9 +340,10 @@ export class Training {
       c.lineWidth = 4; c.strokeStyle = 'rgba(127,255,159,.25)'; c.beginPath(); c.arc(95, 30, 12, 0, 7); c.stroke();
       if (f > 0) { c.strokeStyle = GREEN; c.beginPath(); c.arc(95, 30, 12, -Math.PI / 2, -Math.PI / 2 + Math.max(0, f) * Math.PI * 2); c.stroke(); }
     } else if (want.ms) one(dev === 'touch' ? 'MISSILE' : dev === 'key' ? 'F' : PAD_NAMES[this.h.pad()].lb, 22, 70, p.ms > 0, inp.ms > 0, true);
-    else if (want.rk) one(dev === 'touch' ? 'ROCKET' : dev === 'key' ? 'X' : PAD_NAMES[this.h.pad()].rb, 24, 66, p.rk > 0, inp.rk > 0, true);
+    else if (want.rk) one(dev === 'touch' ? 'ROCKET' : dev === 'key' ? '우클릭' : PAD_NAMES[this.h.pad()].rb, 24, 66, p.rk > 0, inp.rk > 0, true);
+    else if (dev === 'key') { const both = !!want.lt && !!want.rt; one(both ? 'R' : '좌클릭', 22, 70, p.rt > 0, both ? inp.lt > 0 && inp.rt > 0 : inp.lt > 0 || inp.rt > 0, true); }
     else {
-      const [a, b] = dev === 'touch' ? ['BEAM', 'BEAM'] : dev === 'key' ? ['Q', 'E'] : [PAD_NAMES[this.h.pad()].lt, PAD_NAMES[this.h.pad()].rt];
+      const [a, b] = dev === 'touch' ? ['BEAM', 'BEAM'] : [PAD_NAMES[this.h.pad()].lt, PAD_NAMES[this.h.pad()].rt];
       one(a, 6, 46, p.lt > 0, inp.lt > 0, true); one(b, 60, 46, p.rt > 0, inp.rt > 0, true);
     }
   }

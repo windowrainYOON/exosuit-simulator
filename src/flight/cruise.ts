@@ -76,15 +76,18 @@ export function cruise(suit: State, f: Frame) {
   // turn needs at this speed, so height and angle stay as they are. A gap beyond one hand's throw rolls on, up to diffBankMaxDeg.
   const even = cfg.turnGapDz + cfg.turnGapPull * (yL * yR > 0 ? step01(0.4, 0.7, Math.min(Math.abs(yL), Math.abs(yR))) : 0) + cfg.evenY * 0.7 * thr, gap = clamp((Math.abs(diff) - even) / (1 - even), 0, 1) * (suit.rollArmed ? 1 : pair);
   const rate = cfg.turnFull * DEG * Math.min(2 * gap, 1.25) ** cfg.turnExpo * heavy, need = Math.atan((V * rate) / g), full = cfg.diffBankMaxDeg * DEG;
-  const wheelT = rollThrow || suit.pitchLatch ? 0 : Math.sign(diff) * (need + (Math.max(full, need) - need) * step01(0.55, 0.95, gap)) * (1 - diag);
+  // Mouse and keys: the path swings round to where the view points; the bank is the one that turn needs.
+  const desk = suit.desk, off = desk ? wrapPi(desk.yaw - suit.heading) : 0, most = Math.min(cfg.deskTurnMax * DEG, (Math.tan(cfg.deskBankMax * DEG) * g) / (V * Math.max(cosG, 0.2)));
+  const deskT = desk && !rollThrow ? -Math.atan((V * cosG * clamp(off * cfg.deskTurn, -most, most)) / (g * Math.max(cosG, 0.3))) : 0;
+  const wheelT = desk ? deskT : rollThrow || suit.pitchLatch ? 0 : Math.sign(diff) * (need + (Math.max(full, need) - need) * step01(0.55, 0.95, gap)) * (1 - diag);
   const aim = wheelT + (rollThrow ? 0 : leanT), b = suit.wheelBank, on = Math.max(Math.abs(xL), Math.abs(yL), Math.abs(xR), Math.abs(yR)) >= 0.05;
   // Hands on the sticks: a bank once rolled in stays, whatever the gap does (nothing levels it); more gap rolls further, the other way
   // round rolls it back, a small gap slowly. Both hands off: level. A few degrees from uneven thumbs are no roll: those follow the gap.
   if (Math.abs(aim) > cfg.bankKeep * DEG) suit.rollT += dt; else if (Math.abs(b) < cfg.bankKeep * DEG || !on) suit.rollT = 0; // meant, not a moment's slip
-  if (on && suit.rollT > cfg.bankMeant && Math.abs(b) > cfg.bankKeep * DEG && Math.abs(aim) * Math.sign(aim * b) < Math.abs(b)) {
+  if (!desk && on && suit.rollT > cfg.bankMeant && Math.abs(b) > cfg.bankKeep * DEG && Math.abs(aim) * Math.sign(aim * b) < Math.abs(b)) {
     if (aim * b < 0) { const w = (cfg.bankTrim + cfg.bankBack * gap + cfg.bankBack * diag) * DEG * dt; suit.wheelBank += clamp(aim - b, -w, w); }
     else if (yaw * b > 0) suit.wheelBank -= Math.sign(b) * Math.min(Math.abs(b), cfg.bankBack * Math.abs(yaw) * DEG * dt); // both hands sideways to turn the other way: the bank gives way
-  } else suit.wheelBank += (aim - b) * Math.min(1, cfg.diffBankFollow * dt);
+  } else suit.wheelBank += (aim - b) * Math.min(1, (desk ? 9 : cfg.diffBankFollow) * dt);
   if (!on) suit.rollAcc = suit.inv = 0; // roll back upright (over the top: half roll out)
   else if (!rollThrow && !suit.rollArmed) { const prevRoll = Math.abs(wrapPi(suit.rollAcc - suit.inv)) > 1e-6; suit.wheelBank = wrapPi(suit.wheelBank + wrapPi(suit.rollAcc - suit.inv)); if (Math.abs(suit.wheelBank) > cfg.bankKeep * DEG && prevRoll) suit.rollT = 9; suit.rollAcc = suit.inv; } // what a barrel roll leaves is a bank like any other
   suit.bank = wrapPi(suit.rollAcc + suit.wheelBank);
@@ -104,7 +107,8 @@ export function cruise(suit: State, f: Frame) {
   if (leave > 0) { suit.vClimb = false; suit.looping = suit.vcLoop = true; } // pull out of the vertical climb: over the top, no path limit
   if (p < (suit.vcLoop ? 0.05 : 0.5) || suit.vClimb) suit.looping = suit.vcLoop = false;
   if (suit.vcOut && gamma < (cfg.vClimbDeg - 3) * DEG) suit.vcOut = false;
-  suit.climbT = !suit.vClimb && !suit.vcOut && !suit.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? suit.climbT + dt : Math.max(0, suit.climbT - 2 * dt); // the eased pull settles just under the path limit
+  if (desk && !desk.climb) suit.vClimb = false, suit.climbT = 0;
+  suit.climbT = (!desk || desk.climb) && !suit.vClimb && !suit.vcOut && !suit.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? suit.climbT + dt : Math.max(0, suit.climbT - 2 * dt); // the eased pull settles just under the path limit
   if (suit.climbT >= 1) {
     suit.vClimb = true;
     suit.climbT = 0;
@@ -129,7 +133,7 @@ export function cruise(suit: State, f: Frame) {
   // Both hands off: a climb steeper than climbKeep goes on at that angle, everything else levels off.
   // Both hands count as far as both are pulled: one hand alone turns and does not climb.
   const steady = !suit.looping && !suit.vClimb && !suit.vcOut && !suit.rollArmed && Math.abs(suit.inv) < 0.02
-    && !(upright && gamma > (cfg.vClimbDeg - 3) * DEG && p >= 0); // that steep: held, and into the vertical climb
+    && (!!desk && !suit.vClimb || !(upright && gamma > (cfg.vClimbDeg - 3) * DEG && p >= 0)); // that steep: held, and into the vertical climb
   const lo = Math.min(Math.abs(yL), Math.abs(yR)), hi = Math.max(Math.abs(yL), Math.abs(yR)), share = yL * yR > 0 ? clamp((lo / hi) * 1.7 - 0.35, 0, 1) : 0;
   const cy = suit.pitchLatch ? 0 : Math.sign(p) * Math.max(0, lo * (yL * yR > 0 ? 1 : 0) + ((lo + hi) / 2 - lo) * share - slack) / (1 - slack);
   const keep = cfg.climbKeep * DEG, top = cfg.cruisePitchMaxDeg * DEG;
@@ -137,6 +141,7 @@ export function cruise(suit: State, f: Frame) {
   const turnK = steady && cy > 0 && Math.cos(suit.bank) > 0 ? step01(0.5, 0.82, Math.abs(Math.sin(suit.bank))) : 0, tight = turnK * shape(cy, cfg.pullInnerG, cfg.pullMaxG) * Math.min(1, (V / cfg.cornerSpeed) ** 2);
   let tip = (1 - turnK) * Math.sign(cy) * cfg.climbRate * DEG * Math.abs(cy) ** cfg.climbExpo;
   if (!steady || suit.gcas) suit.path = gamma, suit.climbOn = steady ? false : !suit.gcas && upright && !suit.inv && p > 0 && gamma > keep;
+  else if (desk) { const lim = (desk.climb ? 87 : cfg.deskPitchMax) * DEG; suit.path = clamp(desk.climb ? lim : desk.pitch, -lim, lim); suit.climbOn = false; tip = 0; }
   else {
     if (on) suit.climbOn = suit.path > keep; if (suit.pitchLatch) suit.climbOn = false;
     tip *= clamp((top - Math.sign(tip) * suit.path) / (10 * DEG), 0.1, 1);
@@ -145,7 +150,7 @@ export function cruise(suit: State, f: Frame) {
     else suit.path = clamp(clamp(suit.path + tip * dt, gamma - 4 * DEG, gamma + 4 * DEG), -top, top); // never far ahead of the suit: it stops where the hands stop
   }
   let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
-  if (steady) pull = clamp((V * (tip + cfg.climbFollow * (suit.path - gamma))) / g, -cfg.pushMaxG, Math.max(cfg.climbG, cy > 0 ? pull : 0));
+  if (steady) pull = clamp((V * (tip + (desk ? cfg.deskPitch : cfg.climbFollow) * (suit.path - gamma))) / g, -cfg.pushMaxG, Math.max(desk ? cfg.deskG : cfg.climbG, cy > 0 ? pull : 0));
   // Ease the pull out over the last 10 deg before the path limit instead of cutting it.
   if (!suit.looping && !steady) pull *= clamp((maxGamma - (pull > 0 ? gamma : -gamma)) / (10 * DEG), 0, 1);
   if (pull > 0) pull *= Math.min(1, (V / cfg.cornerSpeed) ** 2); // less g at low speed, like real lift

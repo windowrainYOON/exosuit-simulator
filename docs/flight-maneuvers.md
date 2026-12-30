@@ -1,5 +1,7 @@
 # Flight maneuvers and control algorithm
 
+The hands below are touch and pad. Mouse and keyboard fly by the view (`src/pckeys.ts`); keys per manoeuvre: `docs/maneuvers.md`.
+
 How each maneuver works, which input triggers it, and which code and tunables drive it.
 Physics: `src/physics.ts` (`Suit.step`, fixed `DT = 1/60`). Tunables: `src/config.ts` (G panel edits them live).
 Every sign rule has a test in `src/physics.test.ts`.

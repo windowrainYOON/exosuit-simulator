@@ -4,6 +4,7 @@ import { Quaternion, Vector3 } from 'three';
 import type { Input } from './sticks';
 import { Y } from './sticks';
 import type { Land } from './world';
+import type { Desk } from './desk';
 
 export type Mode = 'hover' | 'cruise' | 'flip' | 'ground' | 'fall';
 
@@ -32,6 +33,7 @@ export class State {
   obstacles: { x: number; z: number; hx: number; hz: number; h: number; y0?: number }[] = []; // buildings: box footprint (half sizes x / z), top; y0 = bottom, if there is a way under it (a bridge)
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
+  desk: Desk | null = null; // set by the host while mouse and keys fly (desk.ts); null: the two sticks
   land: Land | null = null; // set by the host: hills and cliffs instead of flat ground at 0
   water = false; // set by the host: over water the feet stay WATER_FLOOR up and never touch down
   braked = false; // true for the step an emergency stop happens

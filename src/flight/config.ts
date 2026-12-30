@@ -37,6 +37,11 @@ export const cfg = {
   hoverSideMaxDeg: 50, // sideways lean cap: sideways stays slower than forward
   maxDecelG: 5, // drag/airbrake deceleration cap
 
+  // Mouse and keys (desk.ts)
+  deskVsRamp: 30, // m/s^2: how fast a climb or descent by key gets to its speed
+  deskTurn: 2.6, deskTurnMax: 80, deskBankMax: 81, // cruise: 1/s towards the view; deg/s; deg of bank at most
+  deskPitch: 3.2, deskPitchMax: 76, deskG: 6, // the same up and down; steepest path (deg); g it may take
+
   // Hover <-> cruise
   cruiseEnterSpeed: 15, // m/s horizontal
   cruiseEnterTiltDeg: 60,

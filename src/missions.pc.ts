@@ -1,0 +1,62 @@
+// The flight school for mouse and keyboard: per mission what to press in each part of its picture, and the words for it. missions.test.ts flies them all.
+import type { Act } from './pckeys';
+
+/** mouse: which way to move it (rad/s right, up) or, with `pitch`, the angle to look at. */
+export interface PcPart { on?: Act[]; mouse?: [right: number, up: number]; pitch?: number; say?: string }
+export interface PcLesson { title?: string; tip: string; parts: (PcPart | undefined)[] }
+const one = (say: string, on: Act[], tip: string, more: Partial<PcPart> = {}, title?: string): PcLesson => ({ tip, title, parts: [undefined, { say, on, ...more }] });
+const both = (tip: string, a: PcPart, b: PcPart, title?: string): PcLesson => ({ tip, title, parts: [undefined, a, b] });
+export const PC: Record<string, PcLesson> = {
+  fwd: one('W를 누르세요. 화면이 보는 쪽으로 갑니다.', ['fwd'], '화면을 클릭해 마우스를 잡고, W를 누르고 계세요.'),
+  back: one('S를 누르세요. 뒤로 갑니다.', ['back'], 'S를 누르고 계세요.'),
+  side: one('A를 누르세요. 왼쪽으로 갑니다. D는 오른쪽입니다.', ['left'], 'A를 누르고 계세요. 화면은 그대로입니다.'),
+  yaw: one('마우스를 옆으로 움직여 뒤를 돌아보세요.', [], '마우스를 한쪽으로 계속 밀어 반 바퀴 도세요. 방향키로도 됩니다.', { mouse: [2, 0] }),
+  steer: one('W로 가면서 마우스를 오른쪽으로 움직이세요.', ['fwd'], 'W를 누른 채 마우스로 가고 싶은 쪽을 보세요.', { mouse: [0.8, 0] }),
+  up: one('Space를 누르고 계세요. 곧게 올라갑니다.', ['up'], 'Space를 누르고 있는 동안 올라갑니다.'),
+  down: one('C를 누르고 계세요. 곧게 내려갑니다.', ['down'], 'C를 누르고 있는 동안 내려갑니다.'),
+  kick: one('Shift + Space를 1초 누르세요. 솟구칩니다.', ['boost', 'up'], '다른 키는 떼고, Shift와 Space만 고리가 찰 때까지 누르세요.'),
+  land: one('C를 누르고 계세요. 땅 가까이에서 느려집니다.', ['down'], '땅에 닿을 때까지 C를 누르고 계세요.'),
+  walk: one('W를 누르세요. 보는 쪽으로 걷습니다.', ['fwd'], '키를 한 번 떼었다가 W를 누르세요.'),
+  run: one('Shift + W를 누르고 계세요. 곧 달립니다.', ['fwd', 'boost'], 'Shift와 W를 함께 누르고 계세요.'),
+  runback: both('W에서 S로 바꾸는 동안 Shift는 계속 누르세요.', { say: '① Shift + W로 달리세요.', on: ['fwd', 'boost'] }, { say: '② 달리면서 Shift + S로 바꾸세요.', on: ['back', 'boost'] }),
+  jump: one('Space를 짧게 톡 누르세요.', ['up'], '0.5초 안에 떼야 점프입니다. 길게 누르면 이륙합니다.'),
+  takeoff: one('Space를 꾹 누르고 계세요. 저절로 떠오릅니다.', ['up'], '고리가 다 찰 때까지 Space를 떼지 마세요.'),
+  runoff: both('Shift + W로 달리는 채로 Space를 꾹 누르세요.', { say: '① Shift + W로 달리세요.', on: ['fwd', 'boost'] }, { say: '② 달리면서 Space를 꾹 누르고 계세요.', on: ['fwd', 'boost', 'up'] }),
+  cruise: one('Shift + W를 누르고 계세요. 순항으로 바뀝니다.', ['fwd', 'boost'], '몸이 누워 순항으로 바뀔 때까지 Shift + W를 누르고 계세요.'),
+  speed: one('W를 누르고 계세요. Shift를 더하면 더 빠릅니다.', ['fwd', 'boost'], '220 km/h까지 Shift + W를 누르고 계세요.'),
+  brake: one('S를 누르고 계세요. 등판이 열리며 느려집니다.', ['back'], 'S를 2초 넘게 누르면 멈춰서 호버링합니다.'),
+  turn: one('D를 누르고 계세요. 오른쪽으로 기울며 돕니다.', ['right'], 'D를 누르고 계세요. 마우스로 오른쪽을 봐도 돕니다.'),
+  flat: one('마우스를 왼쪽으로 움직이세요. 보는 쪽으로 납니다.', [], '마우스로 왼쪽을 보고 기다리세요. 슈트가 그쪽으로 돌아섭니다.', { mouse: [-0.7, 0] }, '보는 쪽으로 날기'),
+  tilt: one('W + A를 누르고 계세요. 속도를 지키며 왼쪽으로 돕니다.', ['fwd', 'left'], 'W와 A를 함께 누르고 계세요.', {}, '가속하며 선회'),
+  stop: one('X를 누르세요. 그 자리에 멈춥니다.', ['stop'], 'X를 한 번 누르면 급정지합니다.'),
+  wheel: { tip: '한쪽으로 0.7초 이상 깊게 기울어야 합니다. D와 A를 길게 누르세요.', title: '좌우로 기울기', parts: [undefined, { say: '① D를 누르고 계세요. 오른쪽으로 눕습니다.', on: ['right'] }, undefined, { say: '② 이번엔 A. 왼쪽으로 눕습니다.', on: ['left'] }] },
+  rollpull: both('D를 계속 누르고 계세요.', { say: 'D를 누르고 계세요. 깊게 누운 채 돕니다.', on: ['right'] }, { say: 'D를 계속 누르세요. 90° 돌 때까지입니다.', on: ['right'] }, '깊은 선회'),
+  barrelR: both('E를 누르고 있으면 계속 돕니다.', { say: 'E를 누르세요. 오른쪽으로 한 바퀴 돕니다.', on: ['rollR'] }, { say: 'E를 누르세요. 오른쪽으로 한 바퀴 돕니다.', on: ['rollR'] }),
+  barrelL: both('Q를 누르고 있으면 계속 돕니다.', { say: 'Q를 누르세요. 왼쪽으로 한 바퀴 돕니다.', on: ['rollL'] }, { say: 'Q를 누르세요. 왼쪽으로 한 바퀴 돕니다.', on: ['rollL'] }),
+  loop: one('V를 누르고 버티세요. 한 바퀴 돕니다.', ['loop'], '한 바퀴 돌 때까지 V를 떼지 마세요.'),
+  immel: both('거꾸로 뒤집히는 순간 V를 떼세요. 저절로 바로 섭니다.', { say: '① V를 뒤집힐 때까지 누르세요.', on: ['loop'] }, { say: '② V를 떼세요. 반대 방향으로 바로 섭니다.' }),
+  push: one('C를 누르고 계세요. 머리부터 내려갑니다.', ['down'], 'C를 누르고 계세요. 마우스로 아래를 봐도 내려갑니다.'),
+  vclimb: both('Space를 떼지 말고 계속 누르고 계세요.', { say: '① Space를 누르고 계세요. 가파르게 오릅니다.', on: ['up'] }, { say: '② 계속 누르세요. 곧장 위로 오릅니다.', on: ['up'] }),
+  over: one('V를 누르고 계세요. 꼭대기를 넘습니다.', ['loop'], '뒤집혀 내려올 때까지 V를 누르고 계세요.'),
+  rocket: one('Shift + Space를 누르고 버티세요. 수직 비행이 됩니다.', ['boost', 'up'], '솟구친 뒤에도 떼지 말고 계속 누르세요.'),
+  drop: both('Z를 누르면 추력이 꺼집니다. Space를 누르면 다시 켜집니다.', { say: '① Z를 누르세요. 추력이 꺼집니다.', on: ['cut'] }, { say: '② 키를 떼고 떨어지세요.' }),
+  dive: one('떨어지는 중입니다. C를 누르고 계세요.', ['down'], 'C를 누르고 있는 동안만 머리부터 떨어집니다.'),
+  relight: one('떨어지는 중입니다. Space를 누르세요.', ['up'], 'Space나 W를 누르면 추력이 켜집니다.'),
+  gcas: one('마우스로 조금 아래를 보세요. 땅 앞에서 슈트가 구합니다.', [], '너무 가파르면 못 구합니다. 조금만 아래를 보세요.', { pitch: -0.32 }),
+  soft: one('C를 누르고 계세요. 저절로 느려지며 사뿐히 닿습니다.', ['down'], '땅에 닿을 때까지 C를 누르고 계세요.'),
+  roof: one('아래가 옥상입니다. C를 누르고 계세요.', ['down'], '옥상 밖으로 나갔다면 W A S D로 다시 위로 오세요.'),
+  hero: { tip: 'Space를 누르면 추력이 켜집니다. 아무것도 누르지 마세요.', parts: [{ say: '키를 떼고 기다리세요. 땅 앞에서 몸을 돌려 내리꽂습니다.' }] },
+  beam: { tip: '상자가 빨간색일 때 왼쪽 버튼을 누르세요. 떼는 순간 나갑니다.', parts: [{ say: '① 가운데 원을 드론에 1초. 빨간 상자가 뜹니다.' }, { say: '② 마우스 왼쪽 버튼을 눌렀다 떼세요.' }] },
+  missile: { tip: 'F는 락온된 뒤에 누르세요. 3 km 안이면 어디든 쫓아갑니다.', parts: [{ say: '① 멀리 있는 드론에 원을 1초 맞추세요.' }, { say: '② F를 눌렀다 떼세요. 알아서 쫓아갑니다.' }] },
+  chest: { tip: '고리가 다 차기 전에 떼면 취소됩니다. 쏜 뒤 4초는 다시 못 씁니다.', parts: [{ say: '① 표적 무리에 원을 맞춰 락온하세요.' }, { say: '② R을 누르고, 고리가 다 차면 떼세요.' }] },
+  snipe: { tip: '누르는 동안 마우스로 천천히 조준합니다. 떼면 나갑니다.', parts: [undefined, { say: '① 오른쪽 버튼을 누르고 계세요. 정밀 조준이 됩니다.' }, { say: '② 두 겹 상자가 떴습니다. 오른쪽 버튼을 떼세요.' }] },
+  mbeam: { tip: '멈춰서 맞히면 세지 않습니다. W로 날면서 쏘세요.', parts: [{ say: '① W로 앞으로 날며 드론을 원에 넣으세요.' }, { say: '② 멈추지 말고 왼쪽 버튼을 눌렀다 떼세요.' }] },
+  mmissile: { tip: '드론이 옆으로 달아납니다. 마우스로 따라가 1초 겨누면 락온됩니다.', parts: [{ say: '① 가로질러 나는 드론을 마우스로 1초 따라가세요.' }, { say: '② F를 눌렀다 떼세요. 달아나도 쫓아갑니다.' }] },
+  // missions at the end of the courses: one sentence per stage, where it differs
+  rings: { tip: '마우스로 고리를 보고 W로 가세요. 높이는 Space와 C입니다.', parts: [undefined, undefined, { say: '위에 누운 고리입니다. Space로 곧게 오르세요.' }, undefined, undefined, { say: '아래에 누운 고리입니다. C로 내려가세요.' }] },
+  sky: { tip: '마우스로 다음 고리를 보면 그쪽으로 납니다. 빠르면 S로 늦추세요.', parts: [] },
+  sprint: { tip: '마우스로 빛기둥을 보고 Shift + W를 누르세요.', parts: [{ say: '빛기둥을 보고 W를 눌러 걸어가세요.' }, { say: '이번엔 Shift + W로 달리세요.' }, undefined, undefined, { say: '도착했습니다. Space를 짧게 눌러 점프하세요.' }] },
+  relay: { tip: '막히면 천천히: 이륙은 Space 꾹, 순항은 Shift + W, 정지는 X, 착지는 C입니다.', parts: [{ say: 'Space를 꾹 눌러 이륙하세요.' }, { say: 'Shift + W를 누르고 계세요. 순항으로 바뀝니다.' }, { say: '마우스로 고리를 보고 지나세요. W는 가속입니다.' }, undefined, undefined, undefined, undefined, { say: 'X를 눌러 멈추세요.' }, { say: '잔디밭의 빛기둥 안에 C로 착지하세요.' }] },
+  defend: { tip: '멀리 있으면 F, 가까우면 왼쪽 버튼, 뭉쳐 오면 R. 화살표가 기지에 가장 가까운 드론입니다.', parts: [] },
+  hunt: { tip: '300 m 안은 왼쪽 버튼, 더 멀면 F나 오른쪽 버튼. 건물 뒤는 락온되지 않으니 돌아 나가세요.', parts: [] },
+};

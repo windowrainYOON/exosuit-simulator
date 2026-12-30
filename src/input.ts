@@ -1,6 +1,7 @@
 // Gamepad, keyboard and touch. The last source with non-zero input wins (no summing).
 import { padStick } from './padcurve';
 import { type Input, ZERO_INPUT } from './flight';
+import { type Act, KEYS } from './pckeys';
 
 type Source = 'pad' | 'key' | 'touch';
 export let source: Source = 'key';
@@ -77,21 +78,23 @@ export function padDpad(): { x: number; y: number } {
   return { x: Math.round(Math.sin(ang)), y: Math.round(Math.cos(ang)) };
 }
 
-const keys = new Set<string>();
-addEventListener('keydown', (e) => keys.add(e.code));
+// Mouse and keyboard (pckeys.ts makes a flight of them): which keys and mouse buttons are down. The mouse is caught (pointer lock) by main.ts, which calls `takeMouse`.
+const keys = new Set<string>(), mouse = { x: 0, y: 0, buttons: 0 };
+addEventListener('keydown', (e) => { if (e.target instanceof HTMLInputElement) return; keys.add(e.code); if (KEYS[e.code] && !e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLButtonElement && e.code === 'Space')) e.preventDefault(); });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
-
-function readKeys(): Input {
-  const k = (c: string) => (keys.has(c) ? 1 : 0);
-  // Keys give 0.4 (inside trim, fine control); Shift gives full stick.
-  const s = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0.4;
-  return {
-    lx: s * (k('KeyD') - k('KeyA')), ly: s * (k('KeyW') - k('KeyS')),
-    rx: s * (k('KeyL') - k('KeyJ')), ry: s * (k('KeyI') - k('KeyK')),
-    lt: k('KeyQ'), rt: k('KeyE'), to: k('Space'), rk: k('KeyX'), ms: k('KeyF'),
-  };
-}
+addEventListener('blur', () => { keys.clear(); mouse.buttons = 0; });
+/** The mouse is caught: its moves and buttons fly. */
+export const caught = () => !!document.pointerLockElement;
+addEventListener('mousemove', (e) => { if (!caught()) return; if (Math.abs(e.movementX) < 400 && Math.abs(e.movementY) < 400) { mouse.x += e.movementX; mouse.y += e.movementY; } source = 'key'; }); // (some browsers send one wild jump now and then)
+addEventListener('mousedown', (e) => { if (!caught()) return; e.preventDefault(); mouse.buttons |= 1 << e.button; source = 'key'; });
+addEventListener('mouseup', (e) => { mouse.buttons &= ~(1 << e.button); });
+document.addEventListener('pointerlockchange', () => { mouse.x = mouse.y = mouse.buttons = 0; });
+/** px moved since the last call. */
+export function takeMouse() { const m = { x: mouse.x, y: mouse.y }; mouse.x = mouse.y = 0; return m; }
+/** What the keyboard and the mouse buttons ask for now. */
+export function desk() { const on = new Set<Act>(); for (const k of keys) if (KEYS[k]) on.add(KEYS[k]); return { on, fire: { beam: !!(mouse.buttons & 1), rocket: !!(mouse.buttons & 4), missile: !!(mouse.buttons & 2) } }; }
+/** Lets go of everything (a menu opened). */
+export function dropKeys() { keys.clear(); mouse.buttons = 0; }
 
 const touch: Input = { ...ZERO_INPUT };
 const triggerHeld = { lt: false, rt: false, rk: false };
@@ -207,7 +210,8 @@ export function readInput(dt: number): Input {
   if (on !== hadPad) { hadPad = on; if (on) source = 'pad'; else if (source === 'pad') source = matchMedia('(pointer: coarse)').matches ? 'touch' : 'key'; }
   // Touch triggers ramp 0 -> 1 over 0.3 s to approximate an analog trigger.
   for (const t of ['lt', 'rt', 'rk'] as const) touch[t] = triggerHeld[t] ? Math.min(1, touch[t] + dt / 0.3) : 0;
-  const all: [Source, Input | null][] = [['pad', readPad()], ['key', readKeys()], ['touch', { ...touch }]];
+  if (desk().on.size) source = 'key';
+  const all: [Source, Input | null][] = [['pad', readPad()], ['touch', { ...touch }]];
   for (const [s, v] of all) if (v && active(v)) source = s;
-  return all.find(([s]) => s === source)?.[1] ?? ZERO_INPUT;
+  return all.find(([s]) => s === source)?.[1] ?? ZERO_INPUT; // keys: main.ts asks `desk()`
 }

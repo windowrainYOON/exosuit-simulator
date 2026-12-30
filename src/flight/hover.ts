@@ -27,6 +27,7 @@ export function vertical(suit: State, inp: Input, dt: number): number {
 export function hover(suit: State, f: Frame) {
   const { inp, dt, sx, sy, u, hq, boost, force } = f, { lx: xL, ly: yL, rx: xR, ry: yR } = inp, m = cfg.mass, g = cfg.g;
   let trig = vertical(suit, inp, dt); // + = climb, - = descend
+  const desk = suit.desk, held = suit.launchLatch || armThrottle(xL, xR) > 0.9; if (desk && !held) { suit.vert = suit.vertK = 0; trig = desk.vs === null ? 0 : Math.sign(desk.vs) * 0.6; } // keys: up and down go together with any other move
   const vert = suit.vert !== 0;
   // Attitude command: reaction pushes the body, body leans the same way.
   let pitch = shape(-sy); // + = forward
@@ -40,7 +41,7 @@ export function hover(suit: State, f: Frame) {
   // Flying forward (sticks down), sideways steers like a car: the arm pushed further out turns the suit away from it (left
   // arm out = right, right arm out = left). View, body and path turn together, the body leans into the turn; uneven thumbs
   // in y do nothing then. Without forward, sideways moves the suit sideways and the y difference turns the view.
-  const steer = vert ? 0 : clamp((-sy - 0.12) / 0.25, 0, 1);
+  const steer = vert || desk ? 0 : clamp((-sy - 0.12) / 0.25, 0, 1);
   suit.steerK = steer;
   if (steer) {
     const w = Math.sign(sx) * Math.max(0, (Math.abs(sx) - cfg.steerDz) / (1 - cfg.steerDz)) ** 1.2 * cfg.steerRate * steer;
@@ -102,6 +103,7 @@ export function hover(suit: State, f: Frame) {
   } else {
     if (trig === 0 || Math.sign(trig) !== Math.sign(suit.vsCmd)) suit.vsCmd = 0;
     if (trig > 0) suit.vsCmd = Math.max(suit.vsCmd, cfg.climbKick * trig); // climb start: kick in by the throw, no slow build-up
+    if (desk && !held) suit.vsCmd = trig === 0 ? 0 : suit.vsCmd + clamp(desk.vs! - suit.vsCmd, -cfg.deskVsRamp * dt, cfg.deskVsRamp * dt); else
     suit.vsCmd = clamp(suit.vsCmd + cfg.vsRamp * trig * dt, -cfg.vsMax * Math.min(1, Math.abs(trig)) ** 1.5, cfg.vsMax); // down: the throw sets how fast at most
   }
   // Nothing asked: stop, then keep that altitude. What pushes the suit off it (a shot's recoil, a bump) is flown back.

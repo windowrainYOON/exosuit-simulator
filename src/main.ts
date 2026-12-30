@@ -18,7 +18,9 @@ import { FEEL, steadyRumble, ThrustFeel } from './feel';
 import { Sound } from './sound';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './flight/config';
-import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
+import { PcPilot } from './pckeys';
+import { PcUI } from './pcui';
+import { desk, takeMouse, fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
 import { type Drill, type Gate, type Kind, type Mission, stage, type Start } from './missions';
 import { Training } from './onboarding';
@@ -647,6 +649,8 @@ function explode(at: THREE.Vector3, size: number) {
   if (d > 400) fx.particles.emit(Puff.glow, at.x, at.y, at.z, 0, 0, 0, 1, d / 90, d / 40, 0.45, 0, 0, PALM, 1.5);
 }
 let simInput: Input = ZERO_INPUT, keyed = false;
+/** Mouse and keys fly (pckeys.ts): the view leads, the suit follows. */
+const pc = new PcPilot(), pcOn = () => source === 'key' && (!mobile || keyed); let pcAnew = true, pcSense = Number(store.get('mouse')) || 1, pcFlip = store.get('mouseFlip') === '1';
 addEventListener('keydown', () => (keyed = true), { once: true });
 let coneOn = false, lastSpeed = 0; // vapour cone (fx.cone): accelerating through 300-310 km/h
 // Speed streaks (camera space) and an edge wash (CSS) for the sense of speed.
@@ -924,6 +928,7 @@ let wasLand = false, wasRoll = false, wasSlam = false, hitT = 9; // hitT: s sinc
 const turnSide = () => (Math.abs(turnW) > 0.4 ? Math.sign(turnW) : 0);
 let hardPose = 0, softDip = 0, climbS = 0, vcS = 0, sideS = 0, camTilt = 0; // landing pose timers, smoothed wingman-camera blend
 let gui: GUI | null = null;
+const pcDir = new THREE.Vector3(); // the mouse's view at the last picture (0: another camera had it)
 const camOff = new THREE.Vector3(0, 3, -8), camVel = new THREE.Vector3(); // offset from the suit
 let camYaw = 0; // hover camera direction, trails the body's facing
 let dragS = 0; // smoothed 0..1 while dragging to turn: the camera steps aside so the aim point stays visible
@@ -933,7 +938,7 @@ let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama stat
 /** The canyon's start: over the river, the red walls ahead. */
 const CANYON = { x: 0, up: 330, z: 0, heading: 2.6 };
 function resetAll() {
-  suit.reset(); suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9;
+  suit.reset(); pcAnew = true; suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -959,14 +964,14 @@ let wordT = 0;
 const say = (t: string) => { word.textContent = t; word.classList.add('on'); clearTimeout(wordT); wordT = window.setTimeout(() => word.classList.remove('on'), 1300); };
 const toMap = (u: URL, m: string) => { if (m === 'manhattan') u.searchParams.delete('map'); else u.searchParams.set('map', m); };
 const actions: Record<string, () => void> = {
-  KeyR: () => startOver(),
+  Backspace: () => startOver(),
   KeyP: () => (paused = !paused),
   KeyT: () => (slow = !slow),
   KeyG: toggleGui,
-  KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
+  KeyJ: () => (dbgGroup.visible = !dbgGroup.visible),
   KeyH: () => document.body.classList.toggle('nohud'),
   KeyM: () => { const u = new URL(location.href); const m = MAPS[(MAPS.findIndex((q) => q[0] === mapName) + 1) % MAPS.length][0]; toMap(u, m); location.href = u.href; },
-  KeyC: () => (fpv = !fpv),
+  KeyB: () => (fpv = !fpv),
   KeyN: () => { if (wild) return; setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
@@ -983,7 +988,7 @@ let aimOff = false; const pend: Record<number, number> = { 1: -1, [-1]: -1 }; //
 const CHORD = 0.15;
 const aiming = () => !!snipe || chestT > 0 || msWas || aims.some((a) => a.t < AIM_T);
 addEventListener('keydown', (e) => { if (e.code === 'Escape' && aiming()) cancelAim(); });
-const padActions: Record<number, () => void> = { 9: actions.KeyP, 3: actions.KeyC, 17: actions.KeyH, 1: () => { if (aiming()) cancelAim(); else suit.ask = 'stop'; }, 2: () => (suit.ask = 'cut') };
+const padActions: Record<number, () => void> = { 9: actions.KeyP, 3: actions.KeyB, 17: actions.KeyH, 1: () => { if (aiming()) cancelAim(); else suit.ask = 'stop'; }, 2: () => (suit.ask = 'cut') };
 let holdReset = 0; // s Create / View is held: 1 s = back to the start
 /** A pulse on the pad in use; the steady thrust rumble waits for it. */
 function buzz(strong: number, weak: number, ms: number) {
@@ -1376,7 +1381,7 @@ let stageAt = (_m: Mission, _st: Start) => {};
 const goals = () => race.way ?? training.way;
 const training: Training = new Training({
   suit, input: () => simInput, store: wild ? { get: () => '{"v":3,"ok":[],"done":true}', set() {} } : store, calm: calmMotion, off: wild, // the lessons are flown over the park
-  device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
+  acts: () => desk().on, device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
   floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), (suit.water ? WATER_FLOOR : 0) + landY(suit.pos.x, suit.pos.z)),
   lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
   locks: () => locked.size, sniped: () => snipeLock !== null && snipe?.kind === 'rocket',
@@ -1408,7 +1413,7 @@ const training: Training = new Training({
     const top = st.spot === 'roof' ? roof : undefined, far = st.mode === 'cruise' || st.mode === 'fall' || !!m.shoot || st.y > 60, hd = st.at ? st.at[2] : far && mapName === 'manhattan' ? Math.PI : 0;
     stage(suit, st, st.at?.[0] ?? top?.x ?? 0, st.at?.[1] ?? top?.z ?? 0, hd, top?.h ?? 0);
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); suit.water = waterAt(suit.pos.x, suit.pos.z);
-    camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
+    pcAnew = true; camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
     aims.length = 0; chestT = 0; chestFired = false; reload.rocket = reload.chest = 0; recenterTouch();
   }),
   drill: setDrill, pad: () => padKind() ?? 'ps',
@@ -1441,9 +1446,10 @@ function paintView() {
 const settings = new Settings(() => [
   { name: '비행', rows: [
     { kind: 'do' as const, name: '미션 고르기', stay: true, act: () => { settings.show(false, true); race.list(); } },
-    ...(wild ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: wild ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
+    ...(wild ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: wild ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'Backspace', act: () => startOver() },
     { kind: 'pick', name: '맵', key: 'M', get: () => mapName, set: (v) => { if (v !== mapName) reopen((u) => toMap(u, v)); }, of: MAPS },
-    { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
+    { kind: 'pick', name: '시점', key: 'B', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
+    ...(mobile ? [] : [{ kind: 'pick' as const, name: '마우스 감도', get: () => String(pcSense), set: (v: string) => { pcSense = Number(v); store.set('mouse', v); }, of: [['0.6', '느리게'], ['1', '보통'], ['1.6', '빠르게']] as [string, string][] }, { kind: 'flag' as const, name: '마우스 위아래 반대로', get: () => pcFlip, set: (v: boolean) => { pcFlip = v; store.set('mouseFlip', v ? '1' : ''); } }, { kind: 'do' as const, name: 'PC 조작키 보기', act: () => pcUI.show() }]),
     { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
     { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audioRole(); audio?.mute(!v); } },
   ] },
@@ -1456,9 +1462,11 @@ const settings = new Settings(() => [
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
   ] },
   { name: '실험', rows: [
-    { kind: 'flag', name: '힘 화살표', key: 'V', get: () => dbgGroup.visible, set: (v) => (dbgGroup.visible = v) }, { kind: 'do', name: '세부 값 조정 (튜닝)', key: 'G', act: () => { if (!gui) toggleGui(); } },
+    { kind: 'flag', name: '힘 화살표', key: 'J', get: () => dbgGroup.visible, set: (v) => (dbgGroup.visible = v) }, { kind: 'do', name: '세부 값 조정 (튜닝)', key: 'G', act: () => { if (!gui) toggleGui(); } },
   ] },
 ], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
+const pcUI: PcUI = new PcUI({ on: () => pcOn() && !mobile, paused: () => paused, pause: (v) => (paused = v), panel: () => settings.open || training.open || race.open || paintUI.open || padUI.menu || !!gui, settings: () => settings.show(true), missions: () => race.list(), say }, renderer.domElement);
+if (pcOn() && !mobile && !params.has('nocard')) pcUI.show();
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 document.getElementById('mis')!.addEventListener('click', () => race.list());
 hud.hidden = !store.get('stats');
@@ -1507,8 +1515,13 @@ function frame(now: number) {
   if (!padTold && source === 'pad' && mobile && sound.on && !audio) { padTold = true; say('화면을 한 번 누르면 소리가 켜집니다'); } // a pad press may not start sound
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
-  const inp = { ...race.hands(training.hands(readInput(real), real)) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
-  realDt = real;
+  const flown = readInput(real), byPc = pcOn(), dk = byPc ? desk() : null, pressed = dk && (dk.on.size > 0 || dk.fire.beam || dk.fire.rocket || dk.fire.missile);
+  const inp = { ...race.hands(training.hands(dk ? (pressed ? { ...ZERO_INPUT, to: 1 } : ZERO_INPUT) : flown, real)) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
+  realDt = real; pcUI.update();
+  if (dk) { // mouse and keys: what they mean depends on how he flies now
+    const m = takeMouse(), k = 0.0022 * pcSense * (scoped() ? Math.min(1, snipeFov / 60) * 0.8 : 1), go = !pressed || inp.to > 0; Object.assign(inp, ZERO_INPUT);
+    if (pcAnew) pc.sync(suit), pcAnew = false; if (!paused) { pc.look(m.x * k, m.y * k * (pcFlip ? -1 : 1)); Object.assign(inp, pc.step(go ? dk.on : new Set(), go ? dk.fire : { beam: false, rocket: false, missile: false }, suit, real * slowNow)); }
+  } else pc.release(suit);
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
   // No weapon fires while its button is down: held = aim and charge, let go = the shot (see the aims loop).
@@ -1562,7 +1575,7 @@ function frame(now: number) {
   else if (!paused) { snipeHold = Math.max(0, snipeHold - real); if (!snipeHold) snipeYaw *= Math.exp(-real * 7), snipePitch *= Math.exp(-real * 7); if (snipeS < 0.01) snipeYaw = snipePitch = 0; } // eases back to the body's view after the shot
   // Cruise sniper: the free thumb flies alone. Its stick feeds both hands (full pitch, sum-x bank, no differential
   // roll, no throttle), so one stick steers the attitude and the path, and with it the chase-cam aim.
-  if (snipe && scoped() && (suit.mode === 'cruise' || source === 'pad')) { // pad: in every mode, its other stick aims (above)
+  if (!byPc && snipe && scoped() && (suit.mode === 'cruise' || source === 'pad')) { // pad: in every mode, its other stick aims (above)
     const x = snipe.side === 1 ? inp.rx : inp.lx, y = snipe.side === 1 ? inp.ry : inp.ly;
     Object.assign(inp, { lx: x / 2, rx: x / 2, ly: y, ry: y });
   }
@@ -1575,7 +1588,7 @@ function frame(now: number) {
     // Drag turn: the body itself turns (not just the SAS target), up to a full turn in 1.2 s; the camera trails it.
     if (suit.mode !== 'hover' && suit.mode !== 'ground') dragYaw = 0;
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
-    if (turn) { dragYaw -= turn; suit.look += turn; } // the view; a body at rest goes with it
+    if (turn) { dragYaw -= turn; suit.look += turn; if (byPc) pc.yaw += turn; } // the view; a body at rest goes with it
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
     suit.water = waterAt(suit.pos.x, suit.pos.z);
     suit.faceLook = aims.length > 0 || chestT > 0 || !!snipe || stance > 0;
@@ -2137,22 +2150,25 @@ function frame(now: number) {
   const face = new THREE.Vector3(0, 0, 1).applyQuaternion(suit.q);
   // Tumble, slam and the hard-landing stun: the camera ignores the body's spin (keeps the travel heading) and eases in.
   const settling = suit.mode === 'flip' || suit.slam || suit.stun > 0;
-  const bodyYaw = (suit.mode === 'ground' || suit.mode === 'hover') && !settling ? suit.look : cruise || settling || suit.mode === 'fall' || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
+  const bodyYaw = byPc && !pc.looping && !settling && !suit.vClimb ? pc.yaw : (suit.mode === 'ground' || suit.mode === 'hover') && !settling ? suit.look : cruise || settling || suit.mode === 'fall' || Math.hypot(face.x, face.z) < 0.2 ? suit.heading : Math.atan2(face.x, face.z);
+  // Mouse and keys: the view is where the mouse points it; the suit comes after. (Not while a loop or a vertical climb has its own camera.)
+  const free = byPc && !pc.looping && !settling && !suit.vClimb, tilt = free ? pc.pitch * (cruise ? 1 : 0.5) : 0, viewDir = tmp2.set(Math.sin(pc.yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(pc.yaw) * Math.cos(tilt)).clone();
   dragS += ((lookId !== -1 && !cruise ? 1 : 0) - dragS) * Math.min(1, real * 6);
   // Steep cruise climb past 70 deg, the vertical climb, and a loop until the nose points down again:
   // sit low and off to the side like a wingman instead of trailing under the feet.
   const vyN = suit.vel.y / Math.max(speed, 1), inverted = Math.cos(suit.bank) < 0;
-  const climbWant = cruise && (suit.vClimb || (!inverted && vyN > Math.sin(70 * Math.PI / 180)) || (inverted && vyN > 0 && suit.pullG > 1)) ? 1 : 0;
+  const climbWant = cruise && !free && (suit.vClimb || (!inverted && vyN > Math.sin(70 * Math.PI / 180)) || (inverted && vyN > 0 && suit.pullG > 1)) ? 1 : 0;
   if (!paused) climbS += (climbWant - climbS) * Math.min(1, real * 2);
   if (!paused) vcS += ((suit.vClimb ? 1 : 0) - vcS) * Math.min(1, real * 1.5);
   if (!paused && suit.vClimb) camYaw += 0.3 * real; // vertical climb: the camera slowly circles the rising suit
   // Cruise: the camera yaw holds through the wingman phase and while inverted (the heading flips 180 deg over the top),
   // then swings back smoothly. Ground: locked to the view direction (suit.look), whatever way the body runs.
-  const yawK = cruise ? (climbS > 0.02 || inverted ? 0 : Math.min(1, real * 4)) : suit.mode === 'ground' && lookId === -1 ? 1 : Math.min(1, real * (suit.mode === 'hover' ? 10 : 6));
+  const yawK = free ? 1 : cruise ? (climbS > 0.02 || inverted ? 0 : Math.min(1, real * 4)) : suit.mode === 'ground' && lookId === -1 ? 1 : Math.min(1, real * (suit.mode === 'hover' ? 10 : 6));
   const dYaw = paused ? 0 : Math.atan2(Math.sin(bodyYaw - camYaw), Math.cos(bodyYaw - camYaw)) * yawK;
   camYaw += dYaw;
-  if (!cruise) { camOff.applyAxisAngle(Y, dYaw); camVel.applyAxisAngle(Y, dYaw); } // hover: orbit with camYaw, no chord cut past the suit
-  const back = cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+  if (free) { if (pcDir.lengthSq() > 0.5) { tmpQ.setFromUnitVectors(pcDir, viewDir); camOff.applyQuaternion(tmpQ); camVel.applyQuaternion(tmpQ); } pcDir.copy(viewDir); } else pcDir.set(0, 0, 0);
+  if (!cruise && !free) { camOff.applyAxisAngle(Y, dYaw); camVel.applyAxisAngle(Y, dYaw); } // hover: orbit with camYaw, no chord cut past the suit
+  const back = free ? viewDir.clone().negate() : cruise ? suit.vel.clone().normalize().negate() : new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   // Drama: cruise goes wide-angle for speed; hard maneuvers (high g, fast rotation) narrow the FOV
   // and pull back (dolly zoom) to flatten depth; hover sits closer.
   const manWant = THREE.MathUtils.clamp((suit.gLoad - 1.5) / 5 + suit.w.length() / 4, 0, 1);
@@ -2236,7 +2252,7 @@ function frame(now: number) {
     const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q);
     // Barrel roll: the horizon holds (the camera does not roll with it); afterwards it eases to the bank.
     if (!suit.rollArmed && !paused) camTilt += ((Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y))) - camTilt) * Math.min(1, real * 8);
-    const t = camTilt;
+    const t = camTilt * (free ? 0.45 : 1);
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
   const lookP = suit.pos.clone().addScaledVector(back, -2 * (1 - moveCam.center * (1 - atkS))).addScaledVector(rightV, (1 - moveCam.center) * lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22 * (1 - moveCam.center)) + BRAKE_CAM.low * brakeCam * (1 - moveCam.center) - moveCam.low * (1 - atkS), 0));
@@ -2284,14 +2300,15 @@ function frame(now: number) {
     rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos), 1 - 0.55 * Math.max(snipeS, atkS))); // (the aiming cameras are close on purpose)
   } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
   if (fpv) { // first person: eyes just ahead of the visor, looking along the pilot nose (on the ground: along the view)
-    const nose = suit.mode === 'ground' ? new THREE.Vector3(Math.sin(suit.look), 0, Math.cos(suit.look)) : att.nose;
+    const nose = free ? new THREE.Vector3(Math.sin(pc.yaw) * Math.cos(pc.pitch), Math.sin(pc.pitch), Math.cos(pc.yaw) * Math.cos(pc.pitch)) : suit.mode === 'ground' ? new THREE.Vector3(Math.sin(suit.look), 0, Math.cos(suit.look)) : att.nose;
     camera.position.copy(suit.pos).addScaledVector(att.up, cruise ? 0.25 : 0.2).addScaledVector(nose, cruise ? 0.45 : 0.2);
-    camera.up.copy(att.up);
+    camera.up.copy(free ? Y : att.up);
     camera.lookAt(camera.position.clone().add(nose));
   }
   // View tilt holds while hovering hands-off; any stick/trigger input or cruise eases it back to level.
   // Ground: the right stick y tilts the view (held). Otherwise the tilt holds while hovering hands-off.
-  if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
+  if (byPc) lookPitch = free && !fpv ? pc.pitch - tilt : 0;
+  else if (suit.mode === 'ground') lookPitch = THREE.MathUtils.clamp(lookPitch + inp.ry * 1.8 * real, -1.2, 1.2);
   else if (lookId === -1 && !snipe && !snipeHold && (cruise || atkS > 0.5 || Object.values(inp).some((v) => v !== 0))) lookPitch *= Math.max(0, 1 - real * 6);
   if (lookPitch) camera.rotateX(lookPitch);
   if (!paused) { // lean towards the falling drone, right and up angles in the view
