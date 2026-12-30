@@ -1020,7 +1020,7 @@ function fit() {
 function audioRole() { const a = (navigator as Navigator & { audioSession?: { type: string } }).audioSession; if (a) try { a.type = sound.on ? 'playback' : 'ambient'; } catch { /* older iOS */ } }
 function startAudio() {
   if (audio) return; audioRole();
-  audio = new Sound(new AudioContext({ latencyHint: 'interactive' })); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
+  audio = new Sound(new AudioContext({ latencyHint: 'interactive' }), mapName === 'canyon' || mapName === 'ruins' ? mapName : 'city'); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
 }
 // Phones stop the sound on a call or a locked screen: any touch wakes it.
 // iOS takes only the end of a touch for a press that may start sound, so every kind is listened to.
@@ -1048,15 +1048,17 @@ function thrustOnset(k: number) {
   if (!suit.launched) navigator.vibrate?.(Math.round(15 + 25 * k)); // a launch has its own
   if (suit.launched || suit.mode !== 'hover') buzz(0.15 + 0.4 * Math.min(k, 1), 0.25, 130); // still while hovering, a climb too
 }
-let walkedWas = false;
+let walkedWas = false, riverT = 0, riverWant = 0, riverNear = 0; // how near the canyon's river is, as heard
 function feel(now: number, ratio: number, speed: number) {
   if (audio) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight - landY(suit.pos.x, suit.pos.z);
     built += ((land ? 0.02 : suit.water ? 0.1 : Math.min(1, 0.25 + suit.obstacles.length / 24)) - built) * 0.03;
+    if (mapName === 'canyon' && (riverT -= 1) < 0) { riverT = 20; let n = 0; for (let k = 0; k < 16; k++) { const a = k * 2.4, r = 14 * k; if (waterAt(suit.pos.x + Math.cos(a) * r, suit.pos.z + Math.sin(a) * r)) n = Math.max(n, 1 - r / 240); } riverWant = n * Math.max(0, 1 - h / 260); }
+    riverNear += (riverWant - riverNear) * 0.03;
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
-      chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !wild ? WEATHER[weather].rain : 0 });
+      water: riverNear, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !wild ? WEATHER[weather].rain : 0 });
     if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old && !wild ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }

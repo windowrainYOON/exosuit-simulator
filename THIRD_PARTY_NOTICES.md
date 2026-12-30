@@ -68,4 +68,4 @@ SOFTWARE.
 
 ## Sounds
 
-- `public/sounds/`: made from recordings by Kenney, rubberduck, felix.blume, chainsaw_dinner_party and The Motion Monkey (CC0 1.0) and gezortenplotz (`city.mp3`), alex36917 (`rain.mp3`) and Teh_Bucket (`charge.mp3`, with the authors named in `public/sounds/CREDITS.md`), all Creative Commons Attribution. List with links: `public/sounds/CREDITS.md`.
+- `public/sounds/`: made from recordings by Kenney, rubberduck, felix.blume, gluckose, chainsaw_dinner_party and The Motion Monkey and from OpenGameArt packs (all CC0 1.0) and gezortenplotz (`city.mp3`), alex36917 (`rain.mp3`) and Teh_Bucket (`charge.mp3`, with the authors named in `public/sounds/CREDITS.md`), all Creative Commons Attribution. List with links: `public/sounds/CREDITS.md`.

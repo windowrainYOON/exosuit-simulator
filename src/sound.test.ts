@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
-import { away, layers, LOOPS, SHOTS, Sound, type SoundState } from './sound';
+import { away, layers, loads, LOOPS, PLACES, SHOTS, Sound, type SoundState } from './sound';
 const S = (o: Partial<SoundState> = {}): SoundState => ({ ratio: 1, speed: 0, paused: false, mode: 'hover', onGround: false, height: 100, built: 1, flaps: 0, charge: [0, 0], chest: 0, rocket: 0, beam: 0, slow: 1, rain: 0, ...o });
 describe('sound', () => {
   it('has a file for everything, and a loop for every loop', () => {
@@ -24,6 +24,16 @@ describe('sound', () => {
     q.length = 0; for (let k = 0; k < 6; k++) s.stride(1, 20 + k * 0.31); const run = q.filter((x) => x[0] === 'servo');
     expect(run[3][1].r!).toBeGreaterThan(walk[3][1].r! * 1.3); // the same pair of legs
     for (const [set, T] of [[walk, 0.52], [run, 0.31]] as const) expect(0.05 + 0.46 / set[3][1].r!).toBeLessThan(T + 0.06);
+  });
+});
+describe('places', () => {
+  const sum = (o: Partial<SoundState>) => layers(S(o), 1);
+  it('canyon and ruins have their own background and none of the city; the city none of theirs', () => {
+    for (const place of ['canyon', 'ruins'] as const) { const l = sum({ place, height: 2, built: 1, water: 1 }); expect(l.city.g + l.traffic.g).toBe(0); expect(l.gorge.g + l.hollow.g).toBeGreaterThan(0.2); expect([loads('city', place), loads('traffic', place), loads('thrust', place)]).toEqual([false, false, true]); }
+    const c = sum({ height: 2 }); expect(c.gorge.g + c.insects.g + c.river.g + c.hollow.g).toBe(0); for (const n of PLACES.canyon.only) expect([loads(n, 'city'), loads(n, 'ruins'), loads(n, 'canyon')]).toEqual([false, false, true]);
+  });
+  it('the river is heard near it, the insects only close to the ground', () => {
+    expect(sum({ place: 'canyon', water: 0 }).river.g).toBe(0); expect(sum({ place: 'canyon', water: 1 }).river.g).toBeGreaterThan(0.3); expect(sum({ place: 'canyon', height: 100 }).insects.g).toBe(0); expect(sum({ place: 'canyon', height: 2 }).insects.g).toBeGreaterThan(0.1);
   });
 });
 describe('rain', () => {
