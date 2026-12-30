@@ -50,6 +50,11 @@ void main() {
   c = mix(c, uCloud * (0.75 + 1.1 * pow(west, 4.0)) * (0.7 + 0.5 * (1.0 - h)), cover * 0.75);
   gl_FragColor = vec4(grade(c), 1.0);
 }`;
+/** What the rain needs to be lit by the lamps. */
+export const LIGHT_PARS = /* glsl */ `
+uniform vec3 uAir; uniform float uLights; uniform vec4 uLampAt[6];
+vec3 lampLight(vec3 p, vec3 n) { if (uLights < 0.3) return vec3(0.0); float s = 0.0; for (int i = 0; i < 6; i++) { vec3 v = uLampAt[i].xyz - p; float d2 = dot(v, v); s += uLampAt[i].w * 0.6 / (1.0 + 0.16 * d2) * smoothstep(400.0, 100.0, d2); } return vec3(1.0, 0.74, 0.48) * s; }
+`;
 export const LIGHT = /* glsl */ `
 uniform vec3 uSun, uSunCol, uSkyCol, uBounce, uLamp;
 uniform float uLights;
@@ -57,7 +62,7 @@ float gLow = 0.0; // how near the lit street a point is, set by lightAt
 ${GRADE}uniform samplerCube uEnv, uSky;
 uniform sampler2D uShade;
 uniform vec4 uShadeRect; // min x, min z, 1 / size, how much of it there is
-uniform float uHaze;
+uniform float uHaze, uAirTop, uWet;
 uniform sampler2D uSuitMap; uniform mat4 uSuitMat; uniform vec4 uSuit; // position, strength
 vec2 shadeAt(vec2 p) {
   vec2 uv = (p - uShadeRect.xy) * uShadeRect.z, e = smoothstep(vec2(0.0), vec2(0.06), uv) * (1.0 - smoothstep(vec2(0.94), vec2(1.0), uv));
@@ -103,7 +108,7 @@ vec3 lit(vec3 albedo, vec3 n, vec2 l) {
 vec3 hazed(vec3 c, vec3 p) {
   c = grade(c);
   vec3 v = p - cameraPosition; float d = length(v); v /= d;
-  float low = exp(-max(0.5 * (p.y + cameraPosition.y), 0.0) / 1100.0), a = 1.0 - exp(-pow(d * uHaze * mix(0.6, 1.0, low), 1.5));
+  float low = exp(-max(0.5 * (p.y + cameraPosition.y), 0.0) / uAirTop), a = 1.0 - exp(-pow(d * uHaze * mix(uAirTop > 1000.0 ? 0.6 : 0.12, 1.0, low), 1.5));
   a = max(a, smoothstep(3600.0, 5900.0, d));
   float k = smoothstep(2500.0, 5800.0, d); // at the edge of sight exactly the sky behind it
   vec3 air = textureLod(uSky, vec3(v.x, clamp(v.y, mix(0.05, 0.008, k), 0.4), v.z), 4.0 - 3.5 * k).rgb * mix(mix(vec3(1.0, 0.965, 0.92), vec3(1.0), uLights), vec3(1.0), k);
@@ -373,6 +378,7 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
 #endif
   }
 #endif
+  albedo *= 1.0 - (kind < 0.5 ? 0.22 : 0.4) * uWet;
   vec2 l = lightAt(vPos, gN);
   l.x *= ${detail ? 'suitShadow(vPos)' : '1.0'};
   if (kind < 0.5) l.y *= mix(0.5, 1.0, smoothstep(-0.2, 2.6, v)); // the corner of wall and pavement
@@ -410,6 +416,32 @@ vec3 gloss(vec3 n, vec3 V, float r, float f0, vec2 l, float ao) {
   float E = f0 + (max(1.0 - r, f0) - f0) * pow(1.0 - nv, 5.0);
   vec3 road = (uSunCol * max(uSun.y, 0.0) * l.x + uSkyCol * l.y) * 0.1; // below the horizon the street is mirrored
   return (c + mix(road, textureLod(uEnv, vec3(R.x, max(R.y, 0.03), R.z), 1.0 + r * 5.0).rgb * l.y, smoothstep(-0.12 - 0.3 * r, 0.06 + 0.2 * r, R.y)) * E) * ao;
+}
+`;
+// ---------------------------------------------------------------- wet ground
+const WETNESS = /* glsl */ `
+uniform sampler2D uMirror; uniform mat4 uMirrorMat; uniform float uMirrorOn, uRain, uRainT;
+// Water standing in the hollows (0..1).
+float puddle(vec2 p, float low) { float h = vnoise(p * 0.13 + 5.0) * 0.55 + vnoise(p * 0.47) * 0.3 + vnoise(p * 1.7) * 0.15; return smoothstep(0.56, 0.635, h + low) * uWet; }
+// Rings where drops fall in.
+vec2 rings(vec2 p) {
+  vec2 s = vec2(0.0);
+  for (int k = 0; k < 2; k++) { vec2 q = p * (k == 0 ? 2.6 : 3.7) + float(k) * 17.3, g = floor(q); float o = hash12(g + float(k) * 7.0), t = uRainT * 1.5 + o * 9.0, n = floor(t); t -= n; vec2 c = 0.3 + 0.4 * vec2(hash12(g + n * 1.3), hash12(g + n * 2.1 + 4.0)), v = fract(q) - c; float d = length(v), x = d - t * 0.34; s += v / max(d, 1e-3) * sin(x * 70.0) * exp(-x * x * 700.0) * (1.0 - t); }
+  return s * uRain;
+}
+// Lays the mirrored street over the finished colour. t: bumps of the ground, water: standing water, near: 0..1.
+vec3 wetOver(vec3 c, vec3 V, vec2 t, float water, float near, float film, vec2 l) {
+  float d = distance(cameraPosition, vPos), cover = max(water, film * uWet), F = 0.02 + 0.98 * pow(1.0 - max(-V.y, 0.0), 5.0); if (cover < 0.01) return c;
+  vec2 b = mix(t * 0.35 * near, smoothstep(26.0, 5.0, d) * 0.16 * rings(vPos.xz), water); vec3 m;
+#ifdef TONE_MAPPING
+  if (uMirrorOn > 0.5) {
+    vec4 q = uMirrorMat * vec4(vPos.x, 0.05, vPos.z, 1.0); vec2 uv = q.xy / q.w + b * vec2(0.16, 0.5) * min(1.0, 7.0 / d); float rough = 1.0 - water; m = vec3(0.0); float w = 0.0;
+    for (int i = 0; i < 6; i++) { float o = (float(i) - 2.0) * rough; vec4 s = textureLod(uMirror, uv + vec2(0.0, o * 0.022), rough * 2.6 + 0.4 * water); float k = exp(-o * o * 0.16); m += pow(s.rgb, vec3(2.2)) * (1.0 + 4.0 * (1.0 - s.a)) * k; w += k; if (rough < 0.05) break; }
+    m /= w * toneMappingExposure;
+  } else
+#endif
+  { vec3 R = reflect(V, normalize(vec3(b.x, 1.0, b.y))); m = grade(textureLod(uEnv, vec3(R.x, max(R.y, 0.03), R.z), 1.0 + 3.0 * (1.0 - water)).rgb) * l.y; }
+  float k = clamp(F * mix(1.7, 1.25, water), 0.0, 0.92) * cover; return c * (1.0 - k) + m * k;
 }
 `;
 // ---------------------------------------------------------------- the ground seen from close by
@@ -469,9 +501,9 @@ vec3 flags(vec2 p, float near) {
 `;
 export const groundFrag = (high: boolean) => /* glsl */ `
 #include <common>
-${NOISE}${LIGHT}${SURF}${TILES}${RIPPLE}${SURFACES}${GLOSS}${CLOSE}
-uniform sampler2D uMask; uniform vec4 uMaskRect; uniform float uTime;
 varying vec3 vPos;
+${NOISE}${LIGHT}${SURF}${TILES}${RIPPLE}${SURFACES}${GLOSS}${CLOSE}${WETNESS}
+uniform sampler2D uMask; uniform vec4 uMaskRect; uniform float uTime;
 void main() {
   vec2 p = vPos.xz, uv = (p - uMaskRect.xy) / uMaskRect.zw;
   float d = distance(cameraPosition, vPos), near = 1.0 - smoothstep(120.0, 420.0, d);
@@ -491,7 +523,7 @@ void main() {
     grass *= mix(1.0, tg.b * 2.0, 0.75 * near);
     vec3 pave = vec3(0.2, 0.194, 0.182) * (0.75 + 0.5 * vnoise(p * 0.07)) * (0.92 + 0.16 * vnoise(p * 0.9)) * mix(1.0, tp.b * 2.0, 0.6 * near);
     vec3 a = mix(pave, grass, park);
-    a = mix(a, asphalt(p, near), road);
+    a = mix(a, asphalt(p, near), road); a *= 1.0 - (0.4 - 0.15 * park) * uWet;
     vec2 tn = (mix(tp.rg, tg.rg, park) * 2.0 - 1.0) * 0.5 * near;
     l *= vec2(suitShadow(vPos), suitTouch(vPos));
     gLow *= mix(0.55, 0.06, park) + road * 0.7;
@@ -528,7 +560,8 @@ void main() {
     w += uSunCol * l.x * (pow(nh, 420.0) * 2.6 + pow(nh, 60.0) * 0.10);
     c = water > 0.99 ? w : mix(c, w, water);
   }
-  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+  c = hazed(c, vPos); if (uWet > 0.0 && water < 0.5 && park < 0.5 && d < 420.0) c = wetOver(c, V, vec2(0.0), d < 160.0 ? puddle(p, 0.0) : 0.0, 1.0 - smoothstep(12.0, 60.0, d), 0.4 * (1.0 - smoothstep(150.0, 420.0, d)), l);
+  gl_FragColor = vec4(c, 1.0);
 ${OUT}}`;
 export const ROAD_VERT = /* glsl */ `
 #include <common>
@@ -541,9 +574,10 @@ void main() { vPos = position; vUv2 = aUv; vWay = aWay; gl_Position = projection
 export const ROAD_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
-${NOISE}${LIGHT}${SURF}${SURFACES}${GLOSS}${CLOSE}
+varying vec3 vPos;
+${NOISE}${LIGHT}${SURF}${SURFACES}${GLOSS}${CLOSE}${WETNESS}
 uniform float uFade;
-varying vec3 vPos; varying vec2 vUv2; varying vec2 vWay;
+varying vec2 vUv2; varying vec2 vWay;
 void main() {
   if (uFade < 0.995 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= uFade) discard;
   #include <logdepthbuf_fragment>
@@ -592,6 +626,8 @@ void main() {
 #endif
   vec2 l = lightAt(vPos, n); float touch = suitTouch(vPos); l *= vec2(suitShadow(vPos), touch); a *= 0.45 + 0.55 * touch; // (under the lamps too)
   float K = uClose * (1.0 - smoothstep(45.0, 80.0, d)), g = pow(1.0 - max(-V.y, 0.0), 5.0), r = 0.7, f0 = 0.04; vec3 c = vec3(0.0);
+  vec2 bump = vec2(0.0); float pool = 0.0;
+  if (uWet > 0.0) { bool up = n.y > 0.5; pool = up && d < 160.0 ? puddle(p, (W < -1.5 && W > -2.5 ? -0.05 : 0.0) + 0.14 * smoothstep(1.2, 0.2, abs(end)) * 0.3) : 0.0; }
   if (K > 0.0) {
     vec2 t = vec2(0.0);
 #ifdef MAPPED
@@ -625,11 +661,13 @@ void main() {
         a = mix(a, mix(vec3(0.02), mcA * 0.9, on), ring * K); r = mix(r, mix(0.9, 0.4 + 0.3 * mb.z, on), ring * K); f0 = mix(f0, 0.2, on * K); t = mix(t, transpose(M) * vec2(mb.x * 2.0 - 1.0, 1.0 - mb.y * 2.0) * 0.9, on * K);
       }
     }
+    bump = t; a *= mix(1.0, mix(0.6, 0.42, pool), uWet); r = mix(r, r * 0.72, uWet); t *= 1.0 - pool;
     vec3 nn = normalize(n + (n.y > 0.5 ? vec3(t.x, 0.0, t.y) : vec3(n.z * t.x, t.y, -n.x * t.x))); c = (lit(a, nn, l) * (1.0 - f0) + gloss(nn, V, r, f0, l, 1.0)) * K;
   }
   // further off: a faint sheen of the low sun on tar
-  if (K < 1.0) c += (1.0 - K) * (lit(a, n, l) + textureLod(uEnv, vec3(V.x, max(-V.y, 0.05), V.z), 5.0).rgb * g * 0.22 * l.y + uSunCol * l.x * pow(max(dot(reflect(V, n), uSun), 0.0), 24.0) * 0.12);
-  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+  if (K < 1.0) c += (1.0 - K) * (lit(a * (K > 0.0 ? 1.0 : 1.0 - 0.4 * uWet), n, l) + textureLod(uEnv, vec3(V.x, max(-V.y, 0.05), V.z), 5.0).rgb * g * 0.22 * l.y + uSunCol * l.x * pow(max(dot(reflect(V, n), uSun), 0.0), 24.0) * 0.12);
+  c = hazed(c, vPos); if (uWet > 0.0 && n.y > 0.5) c = wetOver(c, V, bump, pool, 1.0 - smoothstep(12.0, 60.0, d), 0.5 * (1.0 - smoothstep(150.0, 420.0, d)), l);
+  gl_FragColor = vec4(c, 1.0);
 ${OUT}}`;
 
 // ---------------------------------------------------------------- trees: pictures of ez-tree models seen from the side, from 40 degrees and from above
@@ -777,7 +815,7 @@ void main() {
     float paint = clamp(1.6 - abs(t.a - 0.5) * 5.0, 0.0, 1.0), chrome = smoothstep(0.72, 0.95, t.a);
     a = mix(a, vPaint.rgb * a.r * 2.0, paint); float alloy = step(0.5, vPart); r = mix(mix(r, 0.3, paint), 0.26 + 0.2 * alloy, chrome); f0 = mix(mix(f0, 0.055, paint), 0.6 - 0.38 * alloy, chrome); a *= 1.0 - (0.6 - 0.35 * alloy) * chrome;
     float dirt = (0.55 * smoothstep(0.75, 0.2, vPos.y) + 0.12) * (0.35 + 0.9 * vnoise(vL.zy * vec2(2.3, 5.0) + vPaint.w * 9.0) * vnoise(vL.zy * 11.0 + 3.0)) * (alloy > 0.5 ? 0.35 : 1.0); a = mix(a, vec3(0.13, 0.115, 0.095), dirt * 0.55); r = mix(r, 0.8, dirt * 0.8); // dust of the road
-    float well = smoothstep(0.2, 0.7, vWell); a = mix(a, vec3(0.012), well); r = mix(r, 0.95, well); f0 = mix(f0, 0.015, well); ao *= 1.0 - 0.6 * well;
+    float well = smoothstep(0.2, 0.7, vWell); a = mix(a, vec3(0.012), well); r = mix(r, 0.95, well); f0 = mix(f0, 0.015, well); r = mix(r, min(r, 0.34), uWet * 0.7 * (1.0 - well)); ao *= 1.0 - 0.6 * well;
   } else if (vPart < 3.5) { a = vec3(0.01, 0.012, 0.013); r = 0.1; f0 = 0.07; }
   else if (vPart < 4.5) {
     float red = step(a.g * 5.0, a.r) * step(0.02, a.r), clear = step(a.r, a.b * 1.9), on = step(0.2, vMove) * uLights; r = 0.16; f0 = 0.05;

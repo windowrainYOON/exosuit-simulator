@@ -20,6 +20,7 @@ import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
 import { Eye, glowInAlpha, Post } from './city/post';
+import { isWeather, SKIES, WEATHER, type Weather } from './city/weather';
 import { nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
@@ -102,6 +103,7 @@ const road = { x: [] as number[], z: [] as number[], adj: [] as number[][] };
 let waterAt = (_x: number, _z: number) => false;
 /** Time of day: ?time=, else the one chosen last. */
 let hour: Hour = [params.get('time'), store.get('hour')].find(isHour) ?? 'gold', setHour = (_h: Hour) => {};
+let weather: Weather = [params.get('weather'), store.get('weather')].find(isWeather) ?? 'clear', setWeather = (_w: Weather) => {}, wetSkin = () => {};
 let city: Awaited<ReturnType<typeof createCity>> | null = null, buildCity = async () => {}, oldLook = () => {};
 if (mapName === 'manhattan') {
   const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
@@ -161,7 +163,7 @@ if (mapName === 'manhattan') {
   const input: CityInput = { buildings, tiles, nodeX: Float32Array.from(road.x), nodeZ: Float32Array.from(road.z), edges: ed.slice(), image: tex, rect: [-5000, -15000, 10000, 26000], mask, mw: MW, mh: MH };
   buildCity = async () => { // (again after a lost graphics context, or for another level)
     const { look } = STEPS[gfxStep], c = await createCity(renderer, scene, input, look === 'high' ? 'high' : 'low', hour);
-    city?.dispose(); city = c;
+    city?.dispose(); city = c; if (weather !== 'clear') c.setWeather(weather);
     if (look === 'lite') c.lite(); if (post) post.strength = look === 'lite' ? 0 : 1;
     cityLight();
   };
@@ -169,11 +171,13 @@ if (mapName === 'manhattan') {
   const cityLight = () => {
     const c = city!, l = c.suit;
     scene.background = c.background; sky.copy(c.horizon);
-    (scene.fog as THREE.Fog).near = 700; (scene.fog as THREE.Fog).far = 6500;
+    (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = c.foggy ? 900 : 6500;
+    wetSkin();
     scene.environment = c.environment; scene.environmentIntensity = l.env;
     sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
     hemi.color.setRGB(...l.sky); hemi.groundColor.setRGB(...l.ground);
   };
+  setWeather = (w) => { weather = w; store.set('weather', w); if (city && !old) { city.setWeather(w); cityLight(); } };
   setHour = (h) => { hour = h; store.set('hour', h); if (city && !old) { city.setHour(h); cityLight(); } };
   if (!old) try { await buildCity(); } catch (e) { console.error('city:', e); old = true; }
   const credit = document.createElement('div');
@@ -267,7 +271,9 @@ const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numb
 const rig = buildRig();
 suitObj.add(rig.root);
 const animsP = loadAnims();
-void loadSuit(rig, animsP).then(() => { if (!old) selfShadow(); });
+function* suitSkins() { const l: THREE.MeshStandardMaterial[] = []; suitObj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) l.push((o as THREE.SkinnedMesh).material as THREE.MeshStandardMaterial); }); yield* l; }
+wetSkin = () => { for (const m of suitSkins()) { m.userData.dry ??= m.roughness; m.roughness = m.userData.dry * (1 - 0.45 * (city?.wet ?? 0)); } };
+void loadSuit(rig, animsP).then(() => { wetSkin(); if (!old) selfShadow(); });
 const head = rig.head;
 // Thrust: one nozzle (effect pack) per hand and foot; the flame leaves the bone's -Y from y below it. set(length m).
 const nozzles: Nozzle[] = [];
@@ -1381,6 +1387,7 @@ const settings = new Settings(() => [
   ] },
   { name: '화면', rows: [
     ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
+    ...(city ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
     ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
     { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
@@ -2287,6 +2294,7 @@ function frame(now: number) {
     camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1); sunny += city.sunAt(tmp2); w++; }
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
+    city.weather(paused ? 0 : real * ts, camera);
     post.render(scene, camera, now / 1000);
   } else renderer.render(scene, camera);
 
