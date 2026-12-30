@@ -1,8 +1,8 @@
 // Every mission's picture against the physics: flown with the poses it shows, by stick, keyboard and shaky thumbs.
 import { describe, expect, it } from 'vitest';
-import { cfg, DT } from './config';
+import { cfg, DT } from './flight/config';
 import { demoLength, handOk, keyPose, keysFor, type Mission, MISSIONS, mission, phaseOf, poseAt, type Pose, resume, stage, Track } from './missions';
-import { type Input, Suit, ZERO_INPUT } from './physics';
+import { type Input, Suit, ZERO_INPUT } from './flight';
 import { thumbs } from './thumbs';
 
 const flown = MISSIONS.filter((m) => !m.shoot && !m.task);

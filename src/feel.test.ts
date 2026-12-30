@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { FEEL, steadyRumble, ThrustFeel } from './feel';
-import { Suit } from './physics';
+import { Suit } from './flight';
 
 const DT = 1 / 60;
 

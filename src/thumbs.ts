@@ -1,7 +1,7 @@
 // Test helper: two human thumbs. A wanted pose comes out rotated a little (a thumb sweeps an arc), uneven left / right,
 // slowly wandering, with tremor and now and then a short slack. Seeded, so a failure can be repeated.
-import { type Input, ZERO_INPUT } from './physics';
-import { DT } from './config';
+import { type Input, ZERO_INPUT } from './flight';
+import { DT } from './flight/config';
 
 export function thumbs(seed: number, k = 1) {
   let s = seed * 7919 + 17;

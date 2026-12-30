@@ -1,4 +1,4 @@
-// Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in physics.ts.
+// Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in src/flight/.
 import { HOURS, isHour, ORDER, type Hour } from './city/times';
 import { CourseView } from './course';
 import { Settings } from './settings';
@@ -12,9 +12,9 @@ import { isPadLevel, padFeel } from './padcurve';
 import { FEEL, steadyRumble, ThrustFeel } from './feel';
 import { Sound } from './sound';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
-import { cfg, DT } from './config';
+import { cfg, DT } from './flight/config';
 import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
-import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './physics';
+import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
 import { type Drill, type Kind, stage } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHAPTERS, CORE, handOk, MISSIONS, mission, sentence, tipFor } from './missions';
 import { load } from './onboarding';
-import { ZERO_INPUT } from './physics';
+import { ZERO_INPUT } from './flight';
 
 describe('courses', () => {
   it('six in the order asked for, each ends with its mission; every lesson is in one', () => {

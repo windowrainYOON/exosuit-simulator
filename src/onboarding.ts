@@ -1,8 +1,8 @@
 // Flight training: the page side of missions.ts. A card with an animated picture of the hands (parts in their order and
 // length), live progress, a mission list with check marks, and starting over when a figure goes wrong. The host (main.ts)
 // places the suit and the practice targets.
-import { cfg } from './config';
-import { type Input, type Suit, ZERO_INPUT } from './physics';
+import { cfg } from './flight/config';
+import { type Input, type Suit, ZERO_INPUT } from './flight';
 import { type Art, CHAPTERS, type Chapter, CORE, demoLength, type Drill, handOk, keysFor, type Kind, type Mission, MISSIONS, mission, resume, type Start, phaseOf, poseAt, type Pose, sentence, Track, PAD_NAMES, type Pad, tipFor } from './missions';
 
 export type Device = 'touch' | 'key' | 'pad';

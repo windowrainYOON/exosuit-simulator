@@ -1,6 +1,6 @@
 // Gamepad, keyboard and touch. The last source with non-zero input wins (no summing).
 import { padStick } from './padcurve';
-import { type Input, ZERO_INPUT } from './physics';
+import { type Input, ZERO_INPUT } from './flight';
 
 type Source = 'pad' | 'key' | 'touch';
 export let source: Source = 'key';

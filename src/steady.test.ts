@@ -1,8 +1,8 @@
 // Straight up and down from the hand jets, and flight modes that real, shaky thumbs keep (thumbs.ts, seeded).
 import { describe, expect, it } from 'vitest';
-import { DT, cfg } from './config';
+import { DT, cfg } from './flight/config';
 import { stage } from './missions';
-import { type Input, Suit, ZERO_INPUT } from './physics';
+import { type Input, Suit, ZERO_INPUT } from './flight';
 import { thumbs } from './thumbs';
 
 const N = 60;

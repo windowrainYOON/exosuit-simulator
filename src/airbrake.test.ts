@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // @ts-ignore: plain .mjs node helper
 import { load } from '../scripts/gltfclip.mjs';
 import { Airbrake, AIRBRAKE, clearance, FLAPS, poseFlap } from './airbrake';
-import { Suit } from './physics';
+import { Suit } from './flight';
 
 const DT = 1 / 60;
 

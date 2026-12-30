@@ -2,8 +2,8 @@
 // reach, a place to defend, moving targets). Data and pure tracking only (no page), so
 // missions.test.ts can fly each picture through the physics, with steady and with shaky thumbs.
 import { Quaternion, Vector3 } from 'three';
-import { cfg, DT } from './config';
-import { type Input, type Suit, ZERO_INPUT } from './physics';
+import { cfg, DT } from './flight/config';
+import { type Input, type Suit, ZERO_INPUT } from './flight';
 
 export type Pose = Partial<Input>;
 export type Demo = [seconds: number, pose: Pose][];

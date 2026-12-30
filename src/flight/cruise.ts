@@ -1,0 +1,151 @@
+// Cruise: body along the path, lift from the back, bank to turn, loops, barrel rolls, the vertical climb, ground avoidance.
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import { cfg } from './config';
+import { armThrottle, clamp, DEG, shape, wrapPi, Y } from './sticks';
+import type { Frame, State } from './state';
+
+export function cruise(suit: State, f: Frame) {
+  const { inp, dt, sx, sy, u, force } = f, { lx: xL, ly: yL, rx: xR, ry: yR } = inp, m = cfg.mass, g = cfg.g;
+  suit.vsCmd = 0;
+  // Cruise: body along velocity, belly down, lift from the back, bank-to-turn.
+  const V = suit.vel.length();
+  const vd = suit.vel.clone().divideScalar(V);
+  const gamma = Math.asin(clamp(vd.y, -1, 1));
+  if (Math.hypot(vd.x, vd.z) > 0.05) suit.heading = Math.atan2(vd.x, vd.z); // undefined straight up: keep it
+  // Attitude reference: the wings-level back direction. Heading/pitch angles are singular straight up (the
+  // heading spins as the horizontal speed goes to 0), so the reference is carried along with the velocity
+  // and only eased toward "world up, perpendicular to the path" away from vertical.
+  const cosG = Math.cos(gamma);
+  if (suit.ref.lengthSq() < 0.5) suit.ref.set(0, 0, -1).applyQuaternion(suit.q); // entry: the body's back
+  suit.ref.addScaledVector(vd, -suit.ref.dot(vd));
+  // Back along the path (thrust relit in a straight-down fall): use the heading as the back, like a pushed-over dive.
+  if (suit.ref.lengthSq() < 1e-4) suit.ref.set(Math.sin(suit.heading), 0, Math.cos(suit.heading)).addScaledVector(vd, -(Math.sin(suit.heading) * vd.x + Math.cos(suit.heading) * vd.z));
+  suit.ref.normalize();
+  const upP = Y.clone().addScaledVector(vd, -vd.y);
+  if (cosG > 0.1) {
+    upP.normalize();
+    // Over the top of a loop the carried reference points down: the suit is inverted, so carry that in the bank.
+    if (suit.ref.dot(upP) < 0) { suit.ref.negate(); suit.bank = wrapPi(suit.bank + Math.PI); suit.rollAcc = wrapPi(suit.rollAcc + Math.PI); suit.inv = wrapPi(suit.inv + Math.PI); }
+    suit.ref.lerp(upP, clamp((cosG - 0.1) / 0.3, 0, 1)).normalize();
+  }
+  // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under gcasMaxG: take over and
+  // pull out to level flight. At or over gcasMaxG: no save, the dive ends in a hard (or superhero) landing.
+  const pullOut = () => (V * V * (1 - Math.cos(gamma))) / (Math.max(suit.pos.y - cfg.gcasFloor, 0.1) * g) + Math.cos(gamma);
+  if (suit.vel.y >= 0) suit.gcasFail = false;
+  if (!suit.gcas && !suit.gcasFail && suit.vel.y < -1 && suit.pos.y / -suit.vel.y < cfg.gcasLookahead) {
+    if (pullOut() < cfg.gcasMaxG) suit.gcas = true; else suit.gcasFail = true;
+  }
+  // Near level ends it: the pull-out only approaches gamma = 0, so waiting for exactly 0 locked the controls.
+  if (suit.gcas && gamma >= -2 * DEG) suit.gcas = false; // level: hand back, pitch held level until the sticks are neutral
+  if (suit.gcas) suit.pitchLatch = true;
+  const prevBank = suit.gcas ? 0 : suit.bank;
+  // Bank: trim curve, so a big stick throw rolls much harder than a small one.
+  // Accelerating (arms spread out): heavier stick, so uneven thumbs do not throw a big roll.
+  const heavy = f.heavy = 1 - cfg.throttleHeavy * Math.max(armThrottle(xL, xR), 0);
+  // Sum-x dead zone: a stray hair of sideways must not count as a bank (held below, it would accumulate).
+  const sxOn = Math.abs(sx) >= 0.05;
+  // Only the differential roll is reversed (user choice): diagonal x right = left wing down (bank -); differential y left up, right down = right.
+  // Sideways alone (both sticks together or one stick): no roll, the reaction turns the path (stick right = left turn).
+  // Only a stick pushed diagonally (x and y both past diagDz) shifts the weight and banks, by that stick's x.
+  // A thumb pulled straight down swings sideways a little: x within diagArc of the y throw is that arc, not a diagonal.
+  const diag = (x: number, y: number) => (Math.abs(x) > Math.max(cfg.diagDz, cfg.diagArc * Math.abs(y)) && Math.abs(y) > cfg.diagDz ? x : 0);
+  const bx = clamp(diag(xL, yL) + diag(xR, yR), -1, 1) * (suit.pitchLatch && !suit.gcas ? 0 : 1), bxOn = Math.abs(bx) >= 0.05;
+  const yawIn = bxOn ? 0 : sxOn ? sx : 0;
+  if (yawIn && !suit.gcas) suit.vel.applyAxisAngle(Y, shape(clamp(yawIn, -1, 1)) / 82 * cfg.cruiseYawRate * heavy * dt); // shape() tops out at 82
+  suit.bank = bxOn ? shape(clamp(-bx, -1, 1), cfg.cruiseBankInnerDeg, cfg.maxBankDeg) * DEG * heavy : 0;
+  // Differential y (left up, right down = right) rolls continuously, faster with bigger throw.
+  // Bank holds while pulling (roll, then pull = turn); all sticks back to neutral: rolls back to level.
+  if (suit.pitchLatch && Math.abs(sy) < 0.05) suit.pitchLatch = false;
+  const slack = suit.rollArmed || suit.vClimb || suit.looping ? 0 : cfg.brakePitchDz * clamp(-2 * armThrottle(xL, xR), 0, 1); // arms pulled in: braking
+  const p = suit.pitchLatch ? 0 : -Math.sign(sy) * Math.max(0, Math.abs(sy) - slack) / (1 - slack);
+  const diff = (yL - yR) / 2;
+  const rollThrow = suit.rollThrow * heavy; // + = right
+  if (rollThrow) suit.rollAcc = wrapPi(suit.rollAcc + cfg.rollRateMax * shape(rollThrow, 0.25, 1) * dt);
+  // Evasive jink: a differential-y roll also slides the suit sideways toward the roll.
+  const side = vd.clone().cross(Y);
+  if (rollThrow && side.lengthSq() > 1e-4) force.addScaledVector(side.normalize(), m * cfg.jinkAccel * rollThrow);
+  // Wheel: differential y alone banks like turning a steering wheel, in proportion (full gap = diffBankMaxDeg),
+  // rocking with the sticks and back to center with them; never a barrel roll (that needs the inward pull).
+  const dd = Math.abs(diff) - cfg.diffBankDz, prevWheel = suit.wheelBank;
+  const wheelT = rollThrow || suit.pitchLatch ? 0 : Math.sign(diff) * clamp(dd / (1 - cfg.diffBankDz), 0, 1) * cfg.diffBankMaxDeg * DEG * heavy;
+  suit.wheelBank += (wheelT - suit.wheelBank) * Math.min(1, cfg.diffBankFollow * dt);
+  if (rollThrow) { /* barrel roll: integrated above */ }
+  // Pulling: a diagonal stick sets the bank (on top of a loop's inversion); released, the bank already rolled in holds.
+  else if (p > 0.05) suit.rollAcc = bxOn ? suit.inv : wrapPi(prevBank - prevWheel);
+  else suit.rollAcc = suit.inv = 0; // all released: roll back upright (over the top: half roll out)
+  suit.bank = wrapPi(suit.bank + suit.rollAcc + suit.wheelBank);
+  if (!suit.rollArmed) { // only a barrel roll goes past rollLimitDeg (beyond it a pull would not lift the nose)
+    const lim = cfg.rollLimitDeg * DEG, cl = (x: number) => wrapPi(suit.inv + clamp(wrapPi(x - suit.inv), -lim, lim));
+    suit.bank = cl(suit.bank); suit.rollAcc = cl(suit.rollAcc);
+  }
+  if (suit.gcas) suit.bank = suit.rollAcc = suit.inv = suit.wheelBank = 0; // wings level for the pull-out
+  // Vertical climb: upright past vClimbDeg for 1 s without a full pull (a full pull loops); latched until a push.
+  const upright = Math.abs(suit.bank) < 25 * DEG;
+  // Full pull, wings level (or inverted over the top) = loop, latched until the pull eases under half.
+  if (!suit.vClimb && p >= cfg.vClimbStick && Math.abs(Math.sin(suit.bank)) < Math.sin(15 * DEG)) suit.looping = true;
+  // Leaving it takes a clear pull or push: past vClimbOut (more with the arms spread) for vClimbHold s.
+  const out = Math.abs(p) > cfg.vClimbOut + 0.2 * Math.abs(armThrottle(xL, xR));
+  suit.vcT = suit.vClimb && out && Math.sign(p) === (Math.sign(suit.vcT) || Math.sign(p)) ? suit.vcT + Math.sign(p) * dt : 0;
+  const leave = Math.abs(suit.vcT) >= cfg.vClimbHold ? Math.sign(suit.vcT) : 0;
+  if (leave > 0) { suit.vClimb = false; suit.looping = suit.vcLoop = true; } // pull out of the vertical climb: over the top, no path limit
+  if (p < (suit.vcLoop ? 0.05 : 0.5) || suit.vClimb) suit.looping = suit.vcLoop = false;
+  if (suit.vcOut && gamma < (cfg.vClimbDeg - 3) * DEG) suit.vcOut = false;
+  suit.climbT = !suit.vClimb && !suit.vcOut && !suit.looping && upright && gamma > (cfg.vClimbDeg - 3) * DEG ? suit.climbT + dt : Math.max(0, suit.climbT - 2 * dt); // the eased pull settles just under the path limit
+  if (suit.climbT >= 1) {
+    suit.vClimb = true;
+    suit.climbT = 0;
+    suit.vcT = 0;
+    suit.anchorL = inp.ly; suit.anchorR = inp.ry;
+  } else if (leave < 0) { suit.vClimb = false; suit.vcOut = true; } // push: back to cruise
+  const aoa = Math.min(cfg.aoaPerG * Math.max(suit.pullG, 0), 15) * DEG; // body leads the path: visible nose-up
+  // Body axes: head (+Y) along the path, back (-Z) = the reference rolled by the bank (+ = right wing down).
+  const left0 = vd.clone().cross(suit.ref.clone().negate()); // body +X with wings level
+  const backV = suit.ref.clone().multiplyScalar(Math.cos(suit.bank)).addScaledVector(left0, -Math.sin(suit.bank));
+  const zB = backV.negate(), xB = vd.clone().cross(zB);
+  f.target = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(xB, vd, zB))
+    .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -aoa)); // head toward the back = nose up
+
+  // Aircraft pitch: hands down = nose up. Body moves opposite to the input.
+  // Pitch is a body-axis g command (pull = lift along the back), so roll + pull = tight turn.
+  // Released: hold level flight. A partial pull stops at ±cruisePitchMaxDeg.
+  // Full pull, wings level (or inverted over the top): no limit, the suit loops.
+  const maxGamma = DEG * (suit.vClimb ? 88 : cfg.cruisePitchMaxDeg);
+  let pull = p >= 0 ? shape(p, cfg.pullInnerG, cfg.pullMaxG) : Math.max(shape(p, cfg.pullInnerG, cfg.pullMaxG), -cfg.pushMaxG);
+  // Ease the pull out over the last 10 deg before the path limit instead of cutting it.
+  if (!suit.looping) pull *= clamp((maxGamma - (pull > 0 ? gamma : -gamma)) / (10 * DEG), 0, 1);
+  if (pull > 0) pull *= Math.min(1, (V / cfg.cornerSpeed) ** 2); // less g at low speed, like real lift
+  // g builds at gOnset (no snap into the turn); easing off is immediate so the path limit is not overshot.
+  suit.pullG = Math.abs(pull) > Math.abs(suit.pullG) ? suit.pullG + clamp(pull - suit.pullG, -cfg.gOnset * dt, cfg.gOnset * dt) : pull;
+  const hold = suit.vClimb && Math.abs(p) < 0.1 ? cfg.climbGain * V * (88 * DEG - gamma) : p === 0 && !(upright && gamma > (cfg.vClimbDeg - 3) * DEG) ? cfg.climbGain * V * -gamma : 0; // steep release holds the path (vertical climb entry)
+  const aLift = clamp((g * Math.cos(gamma) * Math.cos(suit.bank)) / Math.max(Math.cos(suit.bank) ** 2, 0.0625) + suit.pullG * g + hold, -cfg.pushMaxG * g, cfg.liftMaxG * g)
+    * Math.min(1, (V / cfg.cruiseEnterSpeed) ** 2);
+  // Lift is perpendicular to velocity: it turns the flight path but adds or removes no speed.
+  const back = new Vector3(0, 0, -1).applyQuaternion(suit.q);
+  back.addScaledVector(vd, -back.dot(vd));
+  if (back.lengthSq() > 1e-6) back.normalize();
+  const lift = back.clone().multiplyScalar(aLift);
+  // Level-turn assist: steep bank + pull, the lift past what holds the altitude goes into the turn.
+  const w = cfg.levelTurnAssist * clamp((Math.abs(Math.sin(suit.bank)) - 0.707) / 0.259, 0, 1) * (Math.cos(suit.bank) > 0 && suit.pullG > 0 ? 1 : 0);
+  if (w > 0) {
+    const upP = Y.clone().addScaledVector(vd, -vd.y).normalize();
+    const h = back.clone().addScaledVector(upP, -back.dot(upP));
+    const lv = g * Math.cos(gamma);
+    if (h.lengthSq() > 1e-6 && aLift > lv) lift.lerp(upP.multiplyScalar(lv).addScaledVector(h.normalize(), Math.sqrt(aLift * aLift - lv * lv)), w);
+  }
+  if (suit.gcas) lift.copy(Y).addScaledVector(vd, -vd.y).normalize().multiplyScalar(Math.min(pullOut(), cfg.liftMaxG) * g);
+  force.addScaledVector(lift, m);
+  // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
+  suit.throttle = suit.rollArmed ? 0 : armThrottle(xL, xR); // the barrel-roll inward pull is no airbrake
+  suit.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(suit.throttle, 0));
+  // Vertical climb (and the second before it): the feet carry the weight and the drag, so the speed holds hands-off;
+  // arms in brake it slowly (airbrake), arms out still accelerate.
+  if (suit.vClimb || suit.climbT > 0) suit.thrust += m * (g * Math.sin(gamma) + Math.min(cfg.dragCruise * V, (cfg.maxDecelG * g) / V) * V - cfg.cruiseIdleAccel);
+  const c = cfg.dragCruise * (1 + cfg.airbrake * Math.max(-suit.throttle, 0));
+  force.addScaledVector(suit.vel, -m * Math.min(c * V, (cfg.maxDecelG * g) / V));
+  // Arms follow the sticks (visual/telemetry only; thrust is carried by the feet term).
+  // Body frame in cruise: +Z = chest (ground), -Y = feet (aft). Stick down = exhaust toward the ground.
+  const hand = (x: number, y: number) =>
+    new Vector3(x, 0, y).multiplyScalar(m * cfg.handAccel).applyQuaternion(suit.q).addScaledVector(u, suit.thrust * 0.1);
+  suit.FL.copy(hand(xL, yL));
+  suit.FR.copy(hand(xR, yR));
+}
