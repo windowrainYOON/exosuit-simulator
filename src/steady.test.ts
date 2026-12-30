@@ -66,7 +66,6 @@ describe('modes stay on with shaky thumbs', () => {
     for (const r of [1, -1]) expect(players((h) => { const s = cruise(); run(s, () => h({ ly: r, ry: -r }), 0.4); run(s, () => h({ ly: r, ry: -r, lx: 0.9, rx: -0.9 }), 2.4); return s.mode === 'cruise'; })).toBeGreaterThanOrEqual(N - 1);
   });
   it('bank by opposite hands, then a pull with one hand: a thumb that swings in an arc keeps the turn', () => {
-    expect(cfg.diagArc).toBeGreaterThan(0);
     const s = cruise(); run(s, () => ({ ly: 0.9, ry: -0.9 }), 0.8); expect(s.bank).toBeGreaterThan(0.6);
     run(s, () => ({ ry: -0.95, rx: 0.4 }), 1.5); expect(s.bank).toBeGreaterThan(0.4); // 23 deg off straight down: still the pull, not weight to the left
   });

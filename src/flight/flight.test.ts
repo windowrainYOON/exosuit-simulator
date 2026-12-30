@@ -235,14 +235,12 @@ describe('cruise', () => {
     expect(Math.abs(s.bank)).toBeLessThan(2 * Math.PI / 180);
     expect(s.vel.x).toBeGreaterThan(0);
   });
-  it('right stick pushed diagonally banks left (weight shift) and turns left', () => {
-    const s = run(cruising(), { rx: 1, ry: -0.5 }, 3);
-    expect(s.bank).toBeLessThan(0);
-    expect(s.vel.x).toBeGreaterThan(0);
+  it('a thumb swinging off to the side never throws the roll over to the other side', () => {
+    let was = 90; for (let a = 0; a <= 80; a += 5) for (const k of [1, -1]) { const s = run(cruising(), { rx: k * Math.sin(a * Math.PI / 180), ry: -Math.cos(a * Math.PI / 180) }, 1.5), b = s.bank * 180 / Math.PI; expect(b).toBeGreaterThan(-0.5); expect(b).toBeLessThan(was + 0.5); if (k < 0) was = b; }
   });
 
-  it('full roll reaches 70 deg bank within 0.5 s', () => {
-    const s = run(cruising(), { lx: 1, ly: -0.35, rx: 1, ry: -0.35 }, 0.5); // diagonal = bank
+  it('full roll reaches 70 deg bank in about half a second', () => {
+    const s = run(cruising(), { ly: 1, ry: -1 }, 0.55); // the hands all the way round
     const back = new Vector3(0, 0, -1).applyQuaternion(s.q); // lift axis tilts toward the turn
     expect(Math.acos(back.y) * 180 / Math.PI).toBeGreaterThan(70);
   });
@@ -251,11 +249,11 @@ describe('cruise', () => {
     const turn = (pull: number) => {
       const s = run(cruising(), TUCK, 3); // ~80 m/s
       const h0 = Math.atan2(s.vel.x, s.vel.z);
-      run(s, { lx: 1, rx: -0.0001, ly: -Math.max(pull, 0.35), ry: -pull }, 2); // left stick diagonal = bank left, and pull
+      run(s, { ly: -0.9, ry: 0.9 }, 0.5); run(s, pull ? { ly: -1, ry: -1 } : { ly: -0.5, ry: 0.5 }, 2); // roll left, then pull or go on turning
       return Math.abs(Math.atan2(s.vel.x, s.vel.z) - h0);
     };
     const rollOnly = turn(0), rollPull = turn(1);
-    expect(rollPull).toBeGreaterThan(rollOnly * 1.5);
+    expect(rollPull).toBeGreaterThan(rollOnly * 1.3);
     expect(rollPull).toBeGreaterThan(60 * Math.PI / 180); // > 60 deg in 2 s at speed
   });
 
@@ -303,10 +301,17 @@ describe('cruise answers the hands (user rules)', () => {
     const n = go(at(), () => ({ ly: -0.35, ry: -0.35 }), 0.6); expect(angle(n)).toBeGreaterThan(2); expect(Math.abs(angle(go(n, () => ({}), 2.5)))).toBeLessThan(1);
     expect(Math.abs(angle(go(go(at(), () => ({ ly: 0.5, ry: 0.5 }), 1.5), () => ({}), 3)))).toBeLessThan(1);
   });
-  it('a bank stays while a hand is on a stick, is rolled back by the other hand and levels with both off', () => {
-    const s = go(at(), () => ({ ly: 0.6, ry: -0.6 }), 0.7), b = s.bank; expect(b).toBeGreaterThan(50 * D);
-    for (const p of [{ ry: -0.2 }, { lx: -0.8, rx: 0.8 }, { ly: -0.6, ry: -0.6 }]) { go(s, () => p, 1); expect(s.bank).toBeGreaterThan(b - 0.02); }
-    go(s, () => ({ ly: -0.25, ry: 0.25 }), 0.3); expect(s.bank).toBeLessThan(b - 10 * D); expect(s.bank).toBeGreaterThan(0); go(s, () => ({}), 1); expect(Math.abs(s.bank)).toBeLessThan(2 * D);
+  it('the bank is where the hands hold the wheel; it stays while both pull or spread together and levels with both off', () => {
+    const s = go(at(), () => ({ ly: 0.6, ry: -0.6 }), 0.7), b = s.bank; expect(b).toBeGreaterThan(48 * D);
+    for (const p of [{ lx: -0.8, rx: 0.8 }, { ly: -0.6, ry: -0.6 }, { ly: -0.7, ry: -0.6 }]) { go(s, () => p, 1); expect(s.bank).toBeGreaterThan(b - 0.02); }
+    go(s, () => ({ ry: -0.4 }), 1); expect(s.bank / D).toBeGreaterThan(12); expect(s.bank / D).toBeLessThan(20); go(s, () => ({}), 1); expect(Math.abs(s.bank)).toBeLessThan(2 * D);
+  });
+  it('handles: the bank grows with the gap in a straight line, the same at every speed, and swings over no faster than a body rolls', () => {
+    for (const v of [30, 60, 90]) for (const k of [1, -1]) for (const d of [0.2, 0.4, 0.6, 0.8, 1]) { const s = go(at(v), () => ({ ly: k * d, ry: -k * d }), 1.5); expect(Math.abs((k * s.bank) / D - 90 * d), `${v} ${d}`).toBeLessThan(5); }
+    const s = at(60); let b = 0, most = 0; go(s, (t) => { most = Math.max(most, Math.abs(s.bank - b)); b = s.bank; const k = t % 1 < 0.5 ? 1 : -1; return { ly: k, ry: -k }; }, 4); expect(most / DT / D).toBeLessThan(265);
+  });
+  it('hands apart when a vertical climb begins are never taken for the middle of the wheel', () => {
+    const s = new Suit(); s.pos.y = 40; go(s, () => ({ lx: -1, rx: 1, ly: 0.7, ry: -0.7 }), 3); go(s, () => ({ lx: -0.2, rx: 0.2 }), 1); go(s, () => ({ ly: 0.6, ry: 0.6 }), 3); expect(s.mode).toBe('cruise'); expect(Math.abs(s.bank)).toBeLessThan(2 * D); expect(s.vClimb).toBe(false);
   });
   it('two hands meant together but landing and lifting a moment apart do not turn the suit', () => {
     for (const late of [0.03, 0.08, 0.15]) for (const k of [1, -1]) {
@@ -408,9 +413,9 @@ describe('feel fixes', () => {
     run(s, ZERO_INPUT, 1.5);
     expect(Math.abs(s.bank)).toBeLessThan(0.05); // all released: back to level
   });
-  it('cruise: stick left banks right, then pulling (sticks down) turns right; pitch sign unchanged', () => {
+  it('cruise: hands turned right bank right, then pulling (sticks down) turns right; pitch sign unchanged', () => {
     const s = cruiseAt(70); s.pos.y = 400;
-    run(s, { rx: -1, ry: -0.4 }, 0.5);
+    run(s, { ly: 0.9, ry: -0.9 }, 0.5);
     const h0 = s.heading, y0 = s.pos.y;
     run(s, { ly: -0.7, ry: -0.7 }, 1);
     expect(h0 - s.heading).toBeGreaterThan(Math.PI / 3); // > 60 deg right
@@ -423,7 +428,7 @@ describe('feel fixes', () => {
     expect(s.rollArmed).toBe(false);
     expect(s.bank).toBeGreaterThan(80 * Math.PI / 180);
     expect(s.bank).toBeLessThan(92 * Math.PI / 180);
-    expect(run(s, { ly: 0.2, ry: -0.2 }, 1).bank).toBeGreaterThan(80 * Math.PI / 180); // less gap, hands still on: nothing levels it
+    const back = run(s, { ly: 0.2, ry: -0.2 }, 1).bank * 180 / Math.PI; expect(back).toBeGreaterThan(12); expect(back).toBeLessThan(20); // turned back: the bank comes back with the hands
     expect(Math.abs(run(s, ZERO_INPUT, 1).bank)).toBeLessThan(3 * Math.PI / 180); // both hands off: level
     const a = run(s, { ly: 0.2, ry: -0.2 }, 0.8).bank; run(s, ZERO_INPUT, 1); expect(run(s, { ly: 0.4, ry: -0.4 }, 0.8).bank).toBeGreaterThan(a * 1.3); // more gap, more bank
     expect(run(s, { ly: -0.5, ry: 0.5 }, 0.6).bank).toBeLessThan(-30 * Math.PI / 180); // rocked the other way
@@ -454,8 +459,8 @@ describe('feel fixes', () => {
       const s = run(cruiseAt(60), inp, 0.5), b = new Vector3(0, 0, -1).applyQuaternion(s.q);
       return Math.acos(Math.min(1, b.y)); // body tilt from belly-down level
     };
-    const accel = bankAfter({ lx: -1, ly: -0.4, rx: 0.6, ry: -0.4 }); // throttle 0.6, diagonal x -0.4
-    const cruise = bankAfter({ lx: -0.4, ly: -0.4, ry: -0.4 }); // same diagonal x, no throttle
+    const accel = bankAfter({ lx: -1, rx: 1, ly: 0.2, ry: -0.2 });
+    const cruise = bankAfter({ ly: 0.2, ry: -0.2 }); // same gap, no throttle
     expect(accel).toBeLessThan(cruise * 0.7);
   });
   it('thumb mismatch while pulling does not roll', () => {

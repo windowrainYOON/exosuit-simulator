@@ -67,10 +67,9 @@ export const cfg = {
   turnMax: 75, // deg/s: no held bank turns faster, however slow the flight
   turnGapDz: 0.03, // half-gap between the hands that still means straight on
   turnGapPull: 0.25, // ...and this much more with both hands pulled far down (a hard pull is never quite even)
-  bankMeant: 0.3, // s the hands must ask for such a bank before it stays
   pairTime: 0.2, // s after one hand lands or lifts in which the difference between the hands does not count yet
   evenX: 0.3, evenY: 0.25, // arms spread or pulled in: this share of it may be uneven sideways / up and down without turning, rolling or tipping the suit
-  bankKeep: 25, // deg: a bank past this stays while a hand is on a stick; it levels only with both hands off
+  bankKeep: 25, // deg: a bank past this stays while both hands pull, push or spread together
   bankTrim: 15, bankBack: 260, // deg/s: rolling it back with the gap the other way round, from a hair of gap to all of it
   yawExpo: 1.8, // sideways: the turn grows with this power of the throw
   yawArc: 0.35, // share of a stick's y throw that its x may swing along without turning the path
@@ -104,6 +103,7 @@ export const cfg = {
   diffBankMaxDeg: 90, // cruise: differential y alone banks like a steering wheel, up to this at the full gap
   diffBankDz: 0.05, // ...past this half-gap
   diffBankFollow: 12, // ...following the sticks at this rate (1/s)
+  wheelIn: 260, wheelOut: 170, // ...but no faster than this, rolling in or back (deg/s)
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing
   aoaPerG: 2, // deg of visible nose-up per pull g (body leads the flight path)

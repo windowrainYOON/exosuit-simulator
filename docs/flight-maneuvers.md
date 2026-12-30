@@ -58,12 +58,12 @@ Body moves opposite to the input.
 
 ### Turning
 - **Sideways alone** (both sticks or one stick, no y): no roll. The reaction turns the path flat (`cruiseYawRate` 1.2 rad/s). Stick right = left turn.
-- **Diagonal stick** (x and y both past `diagDz` 0.3, and x past `diagArc` 0.5 × y, so a thumb that swings a little while pulling down stays a pull): weight shift, banks by that stick's x (right = bank left, trim curve to `maxBankDeg` 75°).
-- **Roll + pull = turn.** Bank with opposite hands, then let go of the raised hand only and keep the lowered one down: the suit stays banked and pulls round. Lowering both hands lets go of the wheel bank (about 34° of turn). The bank holds while pulling. Past 45° bank, `levelTurnAssist` turns the spare lift sideways (level turn).
+- **Diagonal stick**: only its y counts for the bank; the more it swings sideways, the less it banks, never over to the other side.
+- **Roll + pull = turn.** Bank with opposite hands, then pull both down: the bank stays while both pull and the suit comes round tightly. One hand alone down = half the bank (45°) and a turn.
 - All sticks neutral: rolls back to level.
 
 ### Barrel roll
-- Wheel first: `diff` alone banks like a steering wheel. The bank follows `diff` in proportion (full gap = `diffBankMaxDeg` 90°, dead zone `diffBankDz` 0.05, following at `diffBankFollow` 12/s), rocks with the sticks and returns to center with them. It never becomes a barrel roll.
+- Wheel first: `diff` alone banks like a steering wheel: the bank is the gap times `diffBankMaxDeg` (90°), at every speed, no faster than `wheelIn` / `wheelOut`, and comes back with the hands. It never becomes a barrel roll.
 - Barrel roll: hold `diff` past `rollDiffMin` (0.7), then pull both sticks inward past `rollInStick` (0.6). Held = continuous roll, at half to full `rollRateMax` (11.55 rad/s, about 0.54 s per turn) as the inward pull goes to full. While it is held, the inward pull is no airbrake and no thrust cut. The roll angle it leaves holds while pulling.
 - Outside a barrel roll the bank (wheel + diagonal + held roll) stops at `rollLimitDeg` (90°) from level, or from inverted over the top, so a pull always lifts the nose. A barrel roll's leftover angle past 90° is cut back to 90° when it ends.
 - Direction (user choice, reversed): left up + right down = roll right.

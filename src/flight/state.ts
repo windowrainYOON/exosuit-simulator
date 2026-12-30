@@ -91,7 +91,6 @@ export class State {
   lowT = 0; // last time hands-up input was <= 0.3
   rollArmed = false; rollThrow = 0; // barrel roll: y apart + both sticks pulled in (held); roll command, + = right
   handOn = [0, 0]; handOff = [9, 9]; // cruise: s each hand has been on its stick / away from it
-  rollT = 0; // cruise: s the hands have asked for a real bank
   path = 0; climbOn = false; // cruise: path angle the hands have asked for (rad), and whether it stays when they let go
   wheelBank = 0; // cruise: bank from differential y alone (steering wheel), rad
 
@@ -118,7 +117,7 @@ export class State {
     this.launchLatch = false;
     this.launchHoldT = 0;
     this.altHold = this.holdY = null;
-    this.vert = this.vertK = this.vertOff = this.rollOff = this.vcT = this.climbT = this.wheelBank = this.path = this.rollT = 0; this.climbOn = false; this.handOn = [0, 0]; this.handOff = [9, 9];
+    this.vert = this.vertK = this.vertOff = this.rollOff = this.vcT = this.climbT = this.wheelBank = this.path = 0; this.climbOn = false; this.handOn = [0, 0]; this.handOff = [9, 9];
     this.launchAge = 9; this.standUp = false;
     this.looping = this.vcLoop = this.vcOut = this.rollArmed = this.running = this.jumping = this.fallLatch = this.groundLatch = false;
     this.inv = this.bank = 0;

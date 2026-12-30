@@ -5,6 +5,8 @@ import type { Frame, State } from './state';
 import { Vector3 } from 'three';
 import { groundAt } from './world';
 
+/** The part of the throw both hands share (0 when they are apart). */
+export const both = (l: number, r: number) => (l * r > 0 ? (l + r) / 2 : 0);
 /** The hands less what is only left over from a change just made (vertical climb entry, emergency stop). */
 export function settled(suit: State, inp: Input, dt: number): Input {
   // Vertical climb entry re-centers the sticks: the held position reads as neutral until the stick comes back.
@@ -12,8 +14,12 @@ export function settled(suit: State, inp: Input, dt: number): Input {
   // new pull); between it and the center the thumb gives nothing, so easing off is neither a pull nor a push.
   const ease = (an: number, y: number) => (an * y <= 0 || Math.abs(y) < 0.1 ? (Math.abs(an) < 0.05 ? 0 : an * Math.exp(-dt / 0.12)) : an + (y - an) * Math.min(1, dt / (Math.abs(y) > Math.abs(an) ? 1.2 : 0.8)));
   const past = (an: number, y: number) => (!an || an * y < 0 ? y : Math.sign(an) * Math.max(0, Math.abs(y) - Math.abs(an)));
-  suit.anchorL = ease(suit.anchorL, inp.ly); suit.anchorR = ease(suit.anchorR, inp.ry);
-  if (suit.anchorL || suit.anchorR) inp = { ...inp, ly: past(suit.anchorL, inp.ly), ry: past(suit.anchorR, inp.ry) };
+  // Only what both hands do together: the gap between them is the steering wheel, that is never read as neutral. Out of the vertical climb: raw hands again.
+  const c = both(inp.ly, inp.ry); suit.anchorL = suit.anchorR = suit.mode === 'cruise' && !suit.vClimb ? 0 : Math.abs(inp.ly) < 0.1 !== Math.abs(inp.ry) < 0.1 && suit.anchorL ? suit.anchorL * Math.exp(-dt / 0.5) : ease(suit.anchorL, c); // one thumb slipped off for a moment: kept, fading
+  if (suit.anchorL) {
+    const one = Math.abs(inp.ly) < 0.1 !== Math.abs(inp.ry) < 0.1, off = one ? 0 : c - past(suit.anchorL, c);
+    inp = one ? { ...inp, ly: past(suit.anchorL, inp.ly), ry: past(suit.anchorL, inp.ry) } : { ...inp, ly: inp.ly - off, ry: inp.ry - off };
+  }
   if (suit.stopLatch) { if (Math.max(inp.ly, inp.ry) < 0.12 || suit.mode !== 'hover') suit.stopLatch = false; else inp = { ...inp, ly: Math.min(inp.ly, 0), ry: Math.min(inp.ry, 0) }; }
   return inp;
 }
@@ -88,6 +94,6 @@ export function change(suit: State, { inp, ask, sy, u, hq }: Frame, cut: boolean
     suit.ref.set(0, 0, 0);
     suit.vClimb = true;
     suit.vcT = 0;
-    suit.anchorL = yL; suit.anchorR = yR; // the thumbs as they are now read as neutral
+    suit.anchorL = suit.anchorR = both(yL, yR); // the thumbs as they are now read as neutral
   }
 }
