@@ -61,7 +61,7 @@ for i in range(4): put('capsule', 470, 1000 + i * 18); put('tank', 500, 1000 + i
 put('hangar', 60, 1380, 0); put('hangar', 100, 1380, 0); put('hangar', 140, 1380, 0); put('shell8', 330, 1420, 0); put('shell2', -60, 1450, 1); put('school', 240, 920, 2); put('mast', -420, 1480); put('mast', 480, 1500); put('mast', 640, -600)
 for i in range(16): put('container', g.uniform(-160, 520), g.uniform(1190, 1530), g.integers(0, 2))
 # up the slope behind the town: small houses along two lanes
-for x, z in ((-140, -570), (-196, -600), (-138, -640), (-196, -668), (356, -570), (300, -596), (358, -640), (300, -668), (356, -712), (-655, 800), (-725, 900), (-655, 1010), (-725, 1120)): put(['shell7', 'shell4', 'shell5'][g.integers(0, 3)], x, z, g.integers(0, 4))
+for x, z in ((-140, -570), (-196, -600), (-138, -640), (-196, -668), (362, -570), (290, -600), (364, -650), (364, -730), (-655, 800), (-725, 900), (-655, 1010), (-725, 1120)): put(['shell7', 'shell4', 'shell5'][g.integers(0, 3)], x, z, g.integers(0, 4))
 put('mast', -430, -760, force=True)
 # the bridge to the island: gone in the middle
 BY = 7.; z = 1400.
