@@ -280,8 +280,14 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     carX = 1e9;
   }).catch((e) => console.error('cars:', e));
   // ---- the lights of all streets from afar, made when it first gets dark
+  /** Lamps along the ways of the parks, about one every 45 m, wherever the map is green. */
+  function parkLamps() {
+    const out: number[] = [], [x0, z0, sx, sz] = input.rect, d = 45;
+    for (let x = x0; x < x0 + sx; x += d) for (let z = z0; z < z0 + sz; z += d) { const px = x + Math.random() * d, pz = z + Math.random() * d, i = Math.floor(((px - x0) / sx) * input.mw), j = Math.floor(((pz - z0) / sz) * input.mh); if (i >= 0 && j >= 0 && i < input.mw && j < input.mh && (input.mask[j * input.mw + i] & 3) === 1) out.push(px, pz); }
+    return Float32Array.from(out);
+  }
   let night: ReturnType<typeof nightLights> | null = null;
-  function nightOn() { const on = lit(); if (on && !night) { night = nightLights({ x: input.nodeX, z: input.nodeZ, edges: input.edges }, U, quality === 'low' ? 60000 : 110000); night.points.userData.flat = true; root.add(night.points); } if (night) night.points.visible = on; }
+  function nightOn() { const on = lit(); if (on && !night) { night = nightLights({ x: input.nodeX, z: input.nodeZ, edges: input.edges }, U, quality === 'low' ? 100000 : 160000, parkLamps()); night.points.userData.flat = true; root.add(night.points); } if (night) night.points.visible = on; }
   // How far the pavement lifts what stands at (x, z); eased, as one steps up a kerb.
   let lift = 0;
   function step(x: number, z: number, dt: number) {

@@ -34,19 +34,20 @@ export function stretches({ x, z, edges }: Roads, bend = 3): Float32Array {
   return Float32Array.from(out);
 }
 
-/** Lamps and cars on the stretches: from, to (4) | share of the way, share per second (0: a lamp), metres to the right, kind + own number (0 lamp, 1 car one way or the other). At most `room`. */
-export function lightsOn(s: Float32Array, room: number, random = Math.random) {
+/** Lamps and cars on the stretches: from, to (4) | share of the way, share per second (0: a lamp), metres to the right, kind + own number (0 lamp, 1 car one way or the other). About `room` of them, and those of the parks. */
+export function lightsOn(s: Float32Array, room: number, random = Math.random, park: Float32Array = new Float32Array(0)) {
   const A: number[] = [], K: number[] = []; let lamps = 0, cars = 0;
-  for (let i = 0; i < s.length; i += 4) { const l = Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]); lamps += l > 45 ? l / 42 : 0; cars += l > 160 ? l / 38 : 0; }
+  for (let i = 0; i < s.length; i += 4) { const l = Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]); lamps += l / 42; cars += l > 160 ? l / 24 : 0; }
   const k = Math.min(1, room / Math.max(1, lamps + cars));
   for (let i = 0; i < s.length; i += 4) {
     const a = [s[i], s[i + 1], s[i + 2], s[i + 3]], l = Math.hypot(a[2] - a[0], a[3] - a[1]), add = (t: number, v: number, right: number, kind: number) => { A.push(...a); K.push(t, v, right, kind + random() * 0.98); };
-    if (l > 45) for (let d = 12 + random() * 20, side = 1; d < l; d += 42 / k, side = -side) add(d / l, 0, side * 6.5, 0);
+    for (let d = random() * 42 / k, side = random() < 0.5 ? 1 : -1; d < l; d += 42 / k, side = -side) add(d / l, 0, side * (l > 45 ? 6.5 : 2.5), 0); // (short bits: bends, and the paths of the parks)
     if (l > 160) { // most streets are one way; the cars come in bunches, as the lights let them
-      const oneWay = random() < 0.65, back = random() < 0.5, busy = (0.4 + random() * 1.2) * k, v = (7 + random() * 5) / l;
-      for (let d = 0; d < l; d += 260) for (let n = Math.round((busy * Math.min(260, l - d)) / 38 + random() - 0.5); n > 0; n--) { const rev = oneWay ? back : random() < 0.5; add((d + random() ** 1.6 * 170) / l, (rev ? -1 : 1) * v, (rev ? -1 : 1) * (1.8 + 3.2 * Math.floor(random() * 2)), 1); }
+      const oneWay = random() < 0.65, back = random() < 0.5, busy = (0.25 + random() * (l > 700 ? 2.1 : 1)) * k, v = (7 + random() * 5) / l;
+      for (let d = 0; d < l; d += 260) for (let n = Math.round((busy * Math.min(260, l - d)) / 24 + random() - 0.5); n > 0; n--) { const rev = oneWay ? back : random() < 0.5; add((d + random() ** 1.6 * 170) / l, (rev ? -1 : 1) * v, (rev ? -1 : 1) * (1.8 + 3.2 * Math.floor(random() * 2)), 1); }
     }
   }
+  for (let i = 0; i < park.length; i += 2) { A.push(park[i], park[i + 1], park[i] + 1, park[i + 1]); K.push(0, 0, 0, 0.1 + 0.5 * random()); } // the lamps of the parks (x, z): warm
   return { way: Float32Array.from(A), own: Float32Array.from(K), count: K.length / 4 };
 }
 
@@ -62,10 +63,10 @@ void main() {
   else keep *= (1.0 - tileFade(p)) * step(0.04, own);
   if (keep < 0.02 || far > 6500.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
   // a car: white towards us, red from behind
-  float front = smoothstep(-0.15, 0.15, dot(dir * sign(aOwn.y), to.xz / max(length(to.xz), 1.0))); vec3 lamp = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.88, 0.72), step(0.7, own)), c = car > 0.5 ? mix(vec3(1.0, 0.09, 0.045), vec3(1.0, 0.95, 0.84), front) : lamp;
+  float front = smoothstep(-0.15, 0.15, dot(dir * sign(aOwn.y), to.xz / max(length(to.xz), 1.0))); vec3 lamp = mix(vec3(1.0, 0.63, 0.3), vec3(1.0, 0.92, 0.8), step(0.55, own)), c = car > 0.5 ? mix(vec3(1.0, 0.09, 0.045), vec3(1.0, 0.95, 0.84), front) : lamp;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   float size = (car > 0.5 ? 4.6 : 5.0) * projectionMatrix[1][1] * uHigh * 0.5 / gl_Position.w, least = max(2.0, uHigh * 0.0046); gl_PointSize = clamp(size, least, 22.0);
-  vC = vec4(c, keep * mix(0.5, 1.15, clamp(size / least, 0.0, 1.0)) * (0.65 + 0.5 * own));
+  vC = vec4(c, keep * mix(0.5, 1.15, clamp(size / least, 0.0, 1.0)) * (0.55 + 0.9 * own * own) * (car > 0.5 ? 0.85 : 1.1));
   gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w * 0.995)) * logDepthBufFC - 1.0) * gl_Position.w;
 }`;
 const FRAG = /* glsl */ `
@@ -73,8 +74,8 @@ varying vec4 vC;
 void main() { float r = length(gl_PointCoord - 0.5) * 2.0, a = (smoothstep(1.0, 0.0, r) * 0.55 + smoothstep(0.5, 0.15, r)) * vC.a; gl_FragColor = vec4(vC.rgb * a, min(a * 0.45, 0.8)); }`;
 
 /** U: the city's shared uniforms. */
-export function nightLights(roads: Roads, U: Record<string, THREE.IUniform>, room: number) {
-  const l = lightsOn(stretches(roads), room), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(l.count * 3), 3)); g.setAttribute('aWay', new THREE.BufferAttribute(l.way, 4)); g.setAttribute('aOwn', new THREE.BufferAttribute(l.own, 4));
+export function nightLights(roads: Roads, U: Record<string, THREE.IUniform>, room: number, park: Float32Array) {
+  const l = lightsOn(stretches(roads), room, Math.random, park), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(l.count * 3), 3)); g.setAttribute('aWay', new THREE.BufferAttribute(l.way, 4)); g.setAttribute('aOwn', new THREE.BufferAttribute(l.own, 4));
   const m = new THREE.ShaderMaterial({ name: 'city-nightlights', vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...U, uHigh: { value: 800 } }, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
   const points = new THREE.Points(g, m); points.frustumCulled = false; points.renderOrder = 7; return { points, count: l.count, high: (h: number) => { m.uniforms.uHigh.value = h; } };
 }

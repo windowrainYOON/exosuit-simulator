@@ -41,9 +41,9 @@ export const HOURS: Record<Hour, Light> = {
   },
   // a clear night: a cold moon, the city lit from below and from its windows
   night: {
-    name: '밤', sun: dir(38, 0.55, -0.83), sunCol: [0.085, 0.11, 0.165], skyCol: [0.03, 0.037, 0.062], bounce: [0.036, 0.034, 0.034], haze: 1 / 7000, lights: 1, lamp: [0.36, 0.305, 0.245],
-    gain: [1.0, 1.0, 1.04], contrast: 1.07, sat: 0.92, expose: 1.45, disc: { col: [0.95, 1.0, 1.1], size: 0.34 },
-    sky: { top: [0.0035, 0.006, 0.017], mid: [0.011, 0.014, 0.027], low: [0.052, 0.042, 0.042], glow: [0.075, 0.052, 0.04], cloud: [0.034, 0.028, 0.03], clouds: 0.35, stars: 1 },
+    name: '밤', sun: dir(38, 0.55, -0.83), sunCol: [0.085, 0.11, 0.165], skyCol: [0.03, 0.037, 0.062], bounce: [0.036, 0.034, 0.034], haze: 1 / 12000, lights: 1, lamp: [0.36, 0.305, 0.245],
+    gain: [1.0, 1.0, 1.04], contrast: 1.07, sat: 1.02, expose: 1.45, disc: { col: [0.95, 1.0, 1.1], size: 0.34 },
+    sky: { top: [0.0028, 0.0048, 0.0125], mid: [0.0065, 0.0085, 0.017], low: [0.021, 0.0195, 0.024], glow: [0.034, 0.026, 0.024], cloud: [0.017, 0.0155, 0.02], clouds: 0.35, stars: 0.6 },
     suit: { sun: [0.62, 0.78, 1], sunMin: 0.18, sunAdd: 0.85, sky: [0.3, 0.38, 0.62], ground: [0.6, 0.38, 0.2], hemiMin: 0.34, hemiAdd: 0, env: 0.95 },
   },
 };

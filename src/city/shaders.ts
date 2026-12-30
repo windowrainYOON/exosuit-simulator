@@ -330,9 +330,15 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     ${detail ? 'if (fac < 0) ' : ''}albedo = mix(albedo, frameCol, inWin * frame);
     if (door) { interior *= 0.5; frame = max(frame, inWin * box(fx, 0.5 - 0.04 / cellW, 0.5 + 0.04 / cellW, wx)); pane = inWin * (1.0 - frame); }
     float day = (1.0 - 0.94 * uLights) * (shop ? 0.32 : cat > 4.5 ? 0.07 : 0.14), share2 = mix(0.14, cat > 2.5 ? (hash12(vec2(row, sid) + 51.0) < 0.3 ? 0.85 : 0.22) : 0.36, uLights) * (row > 0.5 || !shop ? 1.0 : 4.0);
-    float on = mix(step(1.0 - share2, hash12(room + 23.0)), min(share2, 1.0) * uLights, far);
+    float on = mix(step(1.0 - share2, hash12(room + 23.0)), 0.0, far);
     vec3 bulb = cat > 2.5 && !shop ? mix(vec3(1.0, 0.78, 0.5), vec3(0.8, 0.9, 0.95), pow(hash12(vec2(row, sid) + 5.0), 1.5)) : mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.8, 0.54), rh); // homes warm, offices whiter
     bulb *= 0.4 + 0.8 * hash12(room + 71.0);
+    if (far > 0.0 && uLights > 0.0) { // too far for single windows: groups of them, as big as a pixel, a few bright and most dark, so that a building still glitters
+      vec2 lod = max(log2(max(vec2(wx, wy) * 1.25, 1.0)), 0.0), at = vec2(mod(sid, 61.0) * 17.0, mod(sid, 53.0) * 13.0); float glit = 0.0, k = fract(max(lod.x, lod.y)); // (two sizes, one fading into the other)
+      for (int i = 0; i < 2; i++) { vec2 e = exp2(floor(lod + (lod.x > lod.y ? vec2(0.0, lod.x - lod.y) : vec2(lod.y - lod.x, 0.0)) * 0.6) + float(i)); float hs = hash12(floor(vec2(u, fyAll) / e) + at + e * 3.0), h4 = hs * hs * hs * hs; glit += h4 * h4 * (i == 0 ? 1.0 - k : k); }
+      on += far * min(share2, 1.0) * uLights * (0.1 + 8.0 * glit) * (0.6 + 0.8 * fract(seed * 23.7)); float h2 = fract(seed * 61.3 + 0.35 * hash12(floor(vec2(u, fyAll) / 4.0) + at)); bulb = mix(bulb, h2 < 0.6 ? vec3(1.0, 0.6, 0.27) : h2 < 0.85 ? vec3(1.0, 0.8, 0.52) : vec3(0.85, 0.94, 1.0), far);
+    }
+    on *= 1.0 + 1.1 * uLights * smoothstep(120.0, 700.0, distance(cameraPosition, vPos));
 #if DETAIL > 0
     if (fac > 2) { interior = ft.rgb * mix(5.0, 7.0, uLights); day = 0.3 * (1.0 - 0.94 * uLights); }
 #endif
@@ -384,7 +390,9 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
   vec2 l = lightAt(vPos, gN);
   l.x *= ${detail ? 'suitShadow(vPos)' : '1.0'};
   if (kind < 0.5) l.y *= mix(0.5, 1.0, smoothstep(-0.2, 2.6, v)); // the corner of wall and pavement
-  vec3 c = lit(albedo * (1.0 - pane), n, l) * headShade;
+  float afar = uLights * smoothstep(120.0, 700.0, distance(cameraPosition, vPos)); // at night from the air: dark walls, lit from the street below
+  vec3 c = lit(albedo * (1.0 - pane), n, l) * headShade * (1.0 - 0.45 * afar);
+  if (kind < 0.5) c += albedo * vec3(1.0, 0.68, 0.36) * afar * (0.9 * exp(-v / 5.0) + 0.2 * exp(-v / 22.0));
 #if DETAIL > 0
   c += albedo * (1.0 - pane) * lampLight(vPos, n);
 #endif
@@ -394,6 +402,7 @@ ${detail ? '  #include <logdepthbuf_fragment>' : ''}
     float graze = pow(1.0 - max(-dot(V, paneN), 0.0), 4.0);
     vec3 mirror = textureLod(uEnv, R, farK * 2.5).rgb, F = mix(glassTint, vec3(1.0), graze * 0.85);
     float open = mix(l.y * l.y, 1.0, smoothstep(0.0, 0.5, R.y));
+    mirror *= 1.0 - 0.7 * uLights * smoothstep(120.0, 700.0, distance(cameraPosition, vPos));
     c += pane * (mirror * F * mix(0.35, 1.0, open) * headShade + emis * mix(mix(0.5, 1.0, l.y), 1.0, uLights));
 #if DETAIL > 0
     { // dust on the pane: heavier at the foot, wiped here and there
@@ -543,7 +552,7 @@ void main() {
         paving(1.0, 2.0, p, dFdx(p), dFdy(p), k, vec3(0.19, 0.187, 0.18), a, t, r); vec3 nn = normalize(n + vec3(t.x, 0.0, t.y)); c = lit(a, nn, l) + gloss(nn, V, r, 0.04, l, k);
       }
     } else c = lit(a, normalize(n + vec3(tn.x, 0.0, tn.y)), l);
-    c += road * uLights * vec3(1.0, 0.72, 0.44) * (0.07 + 0.09 * vnoise(p * 0.03)) * smoothstep(60.0, 500.0, d);
+    c += road * uLights * vec3(1.0, 0.72, 0.44) * (0.1 + 0.2 * vnoise(p * 0.03)) * smoothstep(60.0, 500.0, d);
   }
   if (water > 0.01) {
     float t = uTime, e = 0.12, amp = 0.05 * clamp(190.0 / d - 0.06, 0.0, 1.0);
