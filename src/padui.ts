@@ -25,7 +25,7 @@ const MAP: [Id[], string][][] = [
 
 type Hooks = { paused: () => boolean; pause: (v: boolean) => void; reset: () => void; listOpen: () => boolean; list: (v: boolean) => void; mission: () => { again: () => void; next: () => void; course: () => void; all: () => void } | null;
   plain: boolean; // no lessons on this map
-  board: () => HTMLElement | null; race: { on: () => boolean; show: () => void; again: () => void; stop: () => void } | null; // time attack: its board while open
+  board: () => HTMLElement | null; race: { on: () => boolean; show: () => void; again: () => void; stop: () => void }; // the missions: their board while open
   settings: { open: boolean; show: (v: boolean, resume?: boolean) => void; box: HTMLElement } };
 export class PadUI {
   kind: Pad | null = null;
@@ -54,7 +54,7 @@ export class PadUI {
     const add = (t: string, f: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', f); this.el.querySelector('.btns')!.append(b); return b; };
     const go = add('계속', () => this.h.pause(false)), m = this.h.mission();
     if (m) { add('다시', () => { this.h.pause(false); m.again(); }); add('다음', () => { this.h.pause(false); m.next(); }); add('과정 스킵', () => { this.h.pause(false); m.course(); }); add('전체 스킵', () => { this.h.pause(false); m.all(); }); }
-    const r = this.h.race; if (r?.on()) { add('다시 도전', () => r.again()); add('그만', () => { this.h.pause(false); r.stop(); }); } else if (r) add('타임어택', () => r.show());
+    const r = this.h.race; if (r.on()) { add('다시 도전', () => r.again()); add('그만', () => { this.h.pause(false); r.stop(); }); } else add('미션', () => r.show());
     if (!this.h.plain) add('튜토리얼 목록', () => this.h.list(true)); add('설정', () => this.h.settings.show(true));
     go.focus({ preventScroll: true });
   }

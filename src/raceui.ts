@@ -1,14 +1,16 @@
-// Time attack on the screen: the board (medals, best time, result), the count, the clock with the gap to the best run, two buttons.
+// Time attack on the screen: the list of the missions of all maps, the board (medals, best time, result), the count, the clock with the gap to the best run, two buttons.
 import { type Input, type Suit, ZERO_INPUT } from './flight';
 import type { Mission, Start } from './missions';
-import { type Best, clock, type Course, COURSES, delta, medal, MEDALS, PENALTY, readBest, Run } from './race';
+import { type Best, clock, type Course, courseOf, COURSES, delta, medal, MEDALS, PENALTY, readBest, Run } from './race';
 
 export type RaceHooks = {
   suit: Suit; stage: (m: Mission, st: Start) => void; paused: () => boolean; pause: (v: boolean) => void; say: (t: string) => void;
   begin: () => void; end: () => void; // the targets and the tutorial go / come back
+  map: string; go: (c: Course) => void; // the map being flown; a mission of another one: there
   tone: (f: number, long?: boolean) => void; buzz: () => void; store: { get(k: string): string | null; set(k: string, v: string): void };
 };
 const HOLD = 3.2; // s of counting
+const PLACES: [Course['map'], string][] = [['manhattan', '뉴욕'], ['canyon', '협곡']];
 const E = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
 
 export class RaceUI {
@@ -25,13 +27,32 @@ export class RaceUI {
   get on() { return !!this.run; }
   get way() { return this.run && !this.run.done ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
 
+  /** The missions of every map; one of them opens its board, in its own map. */
+  list(v = true) {
+    if (!v) { this.close(); return; }
+    const card = this.sheet('미션 고르기'); let first: HTMLElement | null = null;
+    for (const [map, name] of PLACES) {
+      const box = E(card, 'div', 'set'); E(box, 'h3', '', map === this.h.map ? `${name} (지금 맵)` : name);
+      for (const c of COURSES.filter((q) => q.map === map)) {
+        const best = readBest(this.h.store.get(`race.${c.id}`), c), md = best && medal(c, best.t), e = E(box, 'button', 'pick'); e.type = 'button'; if (map === this.h.map) first ??= e; if (md !== null) e.classList.add(`m${md}`, 'got');
+        E(e, 'i', ''); E(e, 'b', '', c.name); E(e, 'span', '', best ? `${md === null ? '' : `${MEDALS[md]} · `}${clock(best.t)}` : '기록 없음');
+        e.addEventListener('click', () => { if (map === this.h.map) this.show(true, null, c); else this.h.go(c); });
+      }
+    }
+    const btns = E(card, 'div', 'btns'), x = E(btns, 'button', '', '닫기'); x.type = 'button'; x.addEventListener('click', () => this.close());
+    (first ?? x).focus({ preventScroll: true });
+  }
+  /** Opens a mission by its name (after a change of map). */
+  openId(id: string | null) { const c = courseOf(id); if (c && c.map === this.h.map) this.show(true, null, c); }
+  private sheet(title: string) {
+    if (!this.open) { this.open = true; this.was = this.h.paused(); } this.board.hidden = false; this.h.pause(true); this.board.textContent = ''; this.board.scrollTop = 0;
+    const card = E(this.board, 'div', 'card'); E(card, 'h2', '', title); return card;
+  }
+  private close() { if (!this.open) return; this.open = false; this.board.hidden = true; this.h.pause(this.was); }
   /** The board: what the mission is, or how it went. */
-  show(v: boolean, done: Run | null = null) {
-    if (v === this.open) return; this.open = v; this.board.hidden = !v;
-    if (!v) { this.h.pause(this.was); return; }
-    this.was = done ? false : this.h.paused(); this.h.pause(true); const c = (this.c = done?.c ?? COURSES[0]), old = this.best = readBest(this.h.store.get(`race.${c.id}`), c), B = this.board; B.textContent = '';
-    const card = E(B, 'div', 'card'), won = done && medal(c, done.t), rec = !!done && (!old || done.t < old.t);
-    E(card, 'h2', '', c.name);
+  show(v: boolean, done: Run | null = null, of: Course = this.c) {
+    if (!v) { this.close(); return; }
+    const c = (this.c = done?.c ?? of), old = this.best = readBest(this.h.store.get(`race.${c.id}`), c), card = this.sheet(c.name), won = done && medal(c, done.t), rec = !!done && (!old || done.t < old.t); if (done) this.was = false;
     if (done) {
       E(card, 'div', `time${won === null ? '' : ` m${won}`}`, clock(done.t));
       E(card, 'p', 'note', [won === null ? '메달 없음' : `${MEDALS[won!]}메달`, rec ? (old ? `새 기록 ${delta(done.t - old.t)}초` : '첫 기록') : `최고 기록과 ${delta(done.t - old!.t)}초`, done.missed ? `놓친 고리 ${done.missed}개 (+${done.missed * PENALTY}초)` : '', done.crashes ? `충돌 ${done.crashes}번` : ''].filter(Boolean).join(' · '));
@@ -42,7 +63,7 @@ export class RaceUI {
     { const d = E(row, 'div', 'best'); E(d, 'b', '', '최고 기록'); E(d, 'span', '', this.best ? clock(this.best.t) : '없음'); }
     if (!done) E(card, 'p', 'tip', '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
     const btns = E(card, 'div', 'btns'), b = (cls: string, text: string, f: () => void) => { const e = E(btns, 'button', cls, text); e.type = 'button'; e.addEventListener('click', f); return e; };
-    const go = b('go', done ? '다시 도전' : '시작', () => { this.was = false; this.show(false); this.start(); }); b('', done ? '자유 비행' : '닫기', () => this.show(false)); go.focus({ preventScroll: true });
+    const go = b('go', done ? '다시 도전' : '시작', () => { this.was = false; this.show(false); this.start(); }); b('', '다른 미션', () => this.list()); b('', done ? '자유 비행' : '닫기', () => this.show(false)); go.focus({ preventScroll: true });
   }
   start() {
     this.best = readBest(this.h.store.get(`race.${this.c.id}`), this.c); this.h.pause(false); this.h.begin(); this.h.stage(this.c.m, this.c.m.start); this.run = new Run(this.c, this.h.suit); this.wait = HOLD; this.tick0 = 9; this.gapT = this.endT = 0;

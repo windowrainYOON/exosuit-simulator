@@ -15,7 +15,7 @@ button:focus-visible { outline: 2px solid var(--on); }
 #bar { position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; z-index: 3; }
 #hud { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 8px; background: rgba(0, 0, 0, 0.35); border-radius: 6px; }
 #hud[hidden] { display: none; }
-#gear { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; touch-action: manipulation; background: rgba(10, 16, 24, 0.38); }
+#gear, #mis { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; touch-action: manipulation; background: rgba(10, 16, 24, 0.38); }
 #show { position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); display: none; z-index: 3; }
 body.nohud #ui { display: none; }
 body.nohud #show { display: block; }
@@ -216,6 +216,11 @@ body.racing #obc, body.painting #rc { display: none; }
 #rcb .medals { display: flex; gap: 8px; margin: 10px 0; } #rcb .medals div { flex: 1; display: grid; grid-template-columns: auto 1fr; column-gap: 7px; align-items: center; padding: 7px 9px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.18); font-size: 14px; } #rcb .medals .best { flex: 1.5; grid-template-columns: 1fr; border-color: rgba(127, 255, 159, 0.5); }
 #rcb .medals span { grid-column: 1 / -1; font-size: 17px; font-variant-numeric: tabular-nums; } #rcb .medals i { width: 16px; height: 16px; border-radius: 50%; background: var(--k); opacity: 0.4; } #rcb .medals .got { border-color: var(--k); background: rgba(255, 255, 255, 0.07); } #rcb .medals .got i { opacity: 1; box-shadow: 0 0 8px var(--k); }
 #rcb .m0 { --k: #ffcf40; } #rcb .m1 { --k: #cfd8e0; } #rcb .m2 { --k: #d98d52; } #rcb .time.m0, #rcb .time.m1, #rcb .time.m2 { color: var(--k); }
+body.racing #mis { display: none; }
+#rcb .set { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; } #rcb h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; font-weight: 600; opacity: 0.8; }
+#rcb .pick { display: grid; grid-template-columns: auto 1fr; column-gap: 9px; align-items: center; text-align: left; padding: 9px 12px; min-height: 56px; font-family: inherit; touch-action: pan-y; } #rcb .pick i { grid-row: 1 / 3; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.35); }
+#rcb .pick.got i { border-color: var(--k); background: var(--k); } #rcb .pick b { font-size: 16px; } #rcb .pick span { font-size: 14px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) { #rcb .set { grid-template-columns: 1fr; } }
 #rcb .btns { display: flex; gap: 10px; margin-top: 10px; } #rcb .btns button { flex: 1; min-height: 48px; font-family: inherit; font-size: 16px; touch-action: manipulation; } #rcb .go { background: #1f6f45; border-color: #7fff9f; }
 .pad #rcb button:focus { outline: 3px solid #ffd24a; outline-offset: 2px; }
 @media (max-height: 430px) { #rcb .tip { display: none; } #rcb .time { font-size: 42px; } }

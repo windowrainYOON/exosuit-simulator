@@ -1397,7 +1397,7 @@ const training: Training = new Training({
 
 // Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons, no slow motion.
 const race: RaceUI = new RaceUI({
-  suit, store, say, stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
+  suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
   begin: () => { training.end(); setDrill('calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
@@ -1420,7 +1420,7 @@ function paintView() {
 }
 const settings = new Settings(() => [
   { name: '비행', rows: [
-    ...(mapName === 'manhattan' ? [{ kind: 'do' as const, name: '미션: 도심 타임어택', stay: true, act: () => { settings.show(false, true); race.show(true); } }] : []),
+    { kind: 'do' as const, name: '미션 고르기', stay: true, act: () => { settings.show(false, true); race.list(); } },
     ...(land ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: land ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
     { kind: 'pick', name: '맵', key: 'M', get: () => mapName, set: (v) => { if (v !== mapName) reopen((u) => toMap(u, v)); }, of: MAPS },
     { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
@@ -1440,8 +1440,9 @@ const settings = new Settings(() => [
   ] },
 ], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
+document.getElementById('mis')!.addEventListener('click', () => race.list());
 hud.hidden = !store.get('stats');
-const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, plain: !!land, board: () => (race.open ? race.board : null), race: mapName === 'manhattan' ? { on: () => race.on, show: () => race.show(true), again: () => race.start(), stop: () => race.stop() } : null, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
+const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, plain: !!land, board: () => (race.open ? race.board : null), race: { on: () => race.on, show: () => race.list(), again: () => race.start(), stop: () => race.stop() }, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -2355,4 +2356,5 @@ function frame(now: number) {
     hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' AIM' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps | ${STEPS[gfxStep].look} x${pixels().toFixed(2)}${city ? ` near ${Math.round(city.stats().share * 100)}%` : ''}`;
   }
 }
+{ const id = params.get('mission'); if (id) { const u = new URL(location.href); u.searchParams.delete('mission'); history.replaceState(null, '', u); race.openId(id); } } // a mission picked on another map
 requestAnimationFrame(frame);
