@@ -7,6 +7,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
+import { RaceUI } from './raceui';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
@@ -17,7 +18,7 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './flight/config';
 import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
-import { type Drill, type Kind, stage } from './missions';
+import { type Drill, type Kind, type Mission, stage, type Start } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
@@ -535,7 +536,7 @@ function moveEnemies(dt: number) {
   const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z); const ray = aimRay(); star.rise = ray.y / Math.max(0.2, Math.hypot(ray.x, ray.z));
   enemies.forEach((e, i) => {
     if (!alive(i)) return;
-    if (drones.isFilm(i) && training.now && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
+    if (drones.isFilm(i) && (training.now || race.on) && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
     drones.step(i, e, star, dt, easy[i] < 1);
     const d = Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z);
     if (drill !== 'defend' && d > (drones.isFilm(i) ? 900 : 5000) && (!drones.isFilm(i) || suit.vel.length() < 40)) respawnEnemy(i); // a film drone left behind catches up once he is slower
@@ -877,7 +878,7 @@ function updateMissiles(dt: number) {
   if (chestBeam.state !== 'idle') chestBeam.aim(chestPos(), chestTo, chestBeam.state !== 'charge' && chestHit);
   chestPose = chestT > 0 ? 1 : Math.max(0, chestPose - dt / 0.6); // braced pose through the charge, 0.6 s after
   const now = performance.now();
-  enemies.forEach((_, i) => { if (respawnAt[i] && now > respawnAt[i]) { if (drones.isFilm(i) && training.now && drill !== 'hunt') { respawnAt[i] = now + 3000; return; } respawnEnemy(i); respawnAt[i] = 0; } });
+  enemies.forEach((_, i) => { if (respawnAt[i] && now > respawnAt[i]) { if (drones.isFilm(i) && (training.now || race.on) && drill !== 'hunt') { respawnAt[i] = now + 3000; return; } respawnEnemy(i); respawnAt[i] = 0; } });
   moveEnemies(dt);
   enemyDots.visible = !drones.renderer;
   if (enemyDots.visible) enemyGeo.setFromPoints(enemies);
@@ -1194,7 +1195,7 @@ function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
 }
 /** The next ring or place in the view: a diamond with its distance; off the screen an arrow at the edge points to it. */
 function drawGoal(c: CanvasRenderingContext2D, W: number, H: number) {
-  const way = training.way, g = way && way.gates[way.at]?.kind !== 'do' ? way.gates[way.at] : null, b = training.base; if (!g && !b) return;
+  const way = goals(), g = way && way.gates[way.at]?.kind !== 'do' ? way.gates[way.at] : null, b = training.base; if (!g && !b) return;
   const p = g ? new THREE.Vector3(g.x, g.kind === 'spot' ? 6 : g.y, g.z) : new THREE.Vector3(b!.x, 14, b!.z), d = p.distanceTo(suit.pos), v = p.clone().applyMatrix4(camera.matrixWorldInverse), q = p.clone().project(camera), col = g ? '#8dffb0' : '#7cc9ff';
   const on = v.z < 0 && Math.abs(q.x) < 0.94 && Math.abs(q.y) < 0.86, t = `${Math.round(d)} m`; c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.5; c.textAlign = 'center';
   if (on) { const x = ((q.x + 1) / 2) * W, y = ((1 - q.y) / 2) * H; c.beginPath(); c.moveTo(x, y - 9); c.lineTo(x + 8, y); c.lineTo(x, y + 9); c.lineTo(x - 8, y); c.closePath(); c.stroke(); c.fillText(g ? t : `기지 ${t}`, x, y + 23); return; }
@@ -1307,7 +1308,7 @@ function drawTargets() {
   c.setLineDash([3, 4]); c.beginPath(); c.arc(cx, cy, R / 2, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
   c.beginPath(); c.moveTo(cx, cy - 5); c.lineTo(cx - 4, cy + 4); c.lineTo(cx + 4, cy + 4); c.closePath(); c.stroke();
   { // the next ring or place, or the place to defend: a diamond, on the rim when further away
-    const way = training.way, g = way?.gates.slice(way.at).find((q) => q.kind !== 'do') ?? training.base;
+    const way = goals(), g = way?.gates.slice(way.at).find((q) => q.kind !== 'do') ?? training.base;
     if (g) {
       const dx = g.x - suit.pos.x, dz = g.z - suit.pos.z, fw = dx * Math.sin(ang) + dz * Math.cos(ang), rt = -dx * Math.cos(ang) + dz * Math.sin(ang), r = Math.min(1, Math.hypot(fw, rt) / range), a = Math.atan2(rt, fw), x = cx + Math.sin(a) * r * R, y = cy - Math.cos(a) * r * R;
       c.fillStyle = training.base ? '#6fc4ff' : '#eafff0'; c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 5, y); c.lineTo(x, y + 6); c.lineTo(x - 5, y); c.closePath(); c.fill();
@@ -1333,6 +1334,10 @@ function bearing(p: THREE.Vector3, shoot = false) { // shoot: from the aim point
   const f = shoot ? aimRay() : camera.getWorldDirection(new THREE.Vector3()), o = shoot ? camera.position : suit.pos, dx = p.x - o.x, dz = p.z - o.z;
   return { d: p.distanceTo(suit.pos), up: p.y - suit.pos.y, right: Math.atan2(-dx * f.z + dz * f.x, dx * f.x + dz * f.z) };
 }
+/** Puts the suit where a mission begins or goes on, the camera behind it. */
+let stageAt = (_m: Mission, _st: Start) => {};
+/** The rings and places to fly to: of the time attack, or of the training. */
+const goals = () => race.way ?? training.way;
 const training: Training = new Training({
   suit, input: () => simInput, store, calm: calmMotion,
   device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
@@ -1361,7 +1366,7 @@ const training: Training = new Training({
     return v > st.v! * 0.75 && v < st.v! * 1.5 && Math.abs(suit.vel.y) < 0.2 * v && Math.abs(suit.bank) < 0.3 && !suit.looping && !suit.vClimb && !suit.gcas
       && [-60, 0, 60].every((a) => clearLine(suit.pos, suit.pos.clone().add(suit.vel.clone().setLength(900).applyAxisAngle(Y, a / 400))));
   },
-  stage: (m, st) => { // over Sheep Meadow, the park's 3 km ahead of a cruise and of far targets; or above the closest good roof
+  stage: (stageAt = (m, st) => { // over Sheep Meadow, the park's 3 km ahead of a cruise and of far targets; or above the closest good roof
     resetAll();
     roof ??= roofs();
     const top = st.spot === 'roof' ? roof : undefined, far = st.mode === 'cruise' || st.mode === 'fall' || !!m.shoot || st.y > 60, hd = st.at ? st.at[2] : far && mapName === 'manhattan' ? Math.PI : 0;
@@ -1369,13 +1374,19 @@ const training: Training = new Training({
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); suit.water = waterAt(suit.pos.x, suit.pos.z);
     camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
     aims.length = 0; chestT = 0; chestFired = false; reload.rocket = reload.chest = 0; recenterTouch();
-  },
+  }),
   drill: setDrill, pad: () => padKind() ?? 'ps',
   pause: (v) => (paused = v),
 });
 
-/** The reset button: back to the start, and the training from its first mission, nothing checked. */
-function startOver() { paused = false; resetAll(); shot = look = null; training.restart(); }
+// Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons, no slow motion.
+const race: RaceUI = new RaceUI({
+  suit, store, say, stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
+  begin: () => { training.end(); setDrill('calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
+  tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
+});
+/** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
+function startOver() { if (race.on) { race.start(); return; } paused = false; resetAll(); shot = look = null; training.restart(); }
 const course = new CourseView(scene);
 // The settings panel (the gear at the top left). Letter keys do the same.
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
@@ -1393,7 +1404,8 @@ function paintView() {
 }
 const settings = new Settings(() => [
   { name: '비행', rows: [
-    { kind: 'do', name: '튜토리얼 목록', act: () => training.show(true) }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
+    ...(mapName === 'manhattan' ? [{ kind: 'do' as const, name: '미션: 도심 타임어택', stay: true, act: () => { settings.show(false, true); race.show(true); } }] : []),
+    { kind: 'do', name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
     { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
     { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
     { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audioRole(); audio?.mute(!v); } },
@@ -1413,7 +1425,7 @@ const settings = new Settings(() => [
 ], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 hud.hidden = !store.get('stats');
-const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open, list: (v) => training.show(v), settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
+const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, board: () => (race.open ? race.board : null), race: mapName === 'manhattan' ? { on: () => race.on, show: () => race.show(true), again: () => race.start(), stop: () => race.stop() } : null, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -1458,7 +1470,7 @@ function frame(now: number) {
   if (!padTold && source === 'pad' && mobile && sound.on && !audio) { padTold = true; say('화면을 한 번 누르면 소리가 켜집니다'); } // a pad press may not start sound
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
-  const inp = { ...training.hands(readInput(real), real) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
+  const inp = { ...race.hands(training.hands(readInput(real), real)) }; // copy: the cruise sniper remaps it (readInput can return the shared ZERO_INPUT)
   realDt = real;
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
@@ -1536,7 +1548,7 @@ function frame(now: number) {
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
-      training.tick();
+      training.tick(); race.tick();
       if (suit.jumped) perform('jump', 'Jump_Start', { rate: 1.6, fast: suit.running }); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) audio?.play('land', { g: 0.7, r: 1.08 }), perform('jumpLand', 'Jump_Land'), body.beat('land', 0.6);
       if (suit.launched) { // sprung off the ground (clip from the take-off: run = into cruise, on the move = into hover, standing = soft lift); in the air: launch kick
@@ -1566,7 +1578,7 @@ function frame(now: number) {
   }
 
   if (!paused) for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].t -= real * ts) <= 0) queue.splice(i, 1)[0].f();
-  simInput = inp; training.update(real, paused);
+  simInput = inp; training.update(real, paused); race.update(real, paused); if (race.on) slow = false;
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   if (!paused) {
     updateSpray(real * ts);
@@ -2303,7 +2315,7 @@ function frame(now: number) {
     lampLights.forEach((l, i) => { const v = city!.lampAt[i]; l.position.set(v.x, v.y, v.z); l.intensity = v.w * 22; });
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
-  course.update(paused ? 0 : real, training.way, training.base, calmMotion);
+  course.update(paused ? 0 : real, goals(), training.base, calmMotion);
   drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (city && post) {
     // the eye: how sunny is it where one looks?

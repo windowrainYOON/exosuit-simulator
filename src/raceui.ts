@@ -1,0 +1,77 @@
+// Time attack on the screen: the board (medals, best time, result), the count, the clock with the gap to the best run, two buttons.
+import { type Input, type Suit, ZERO_INPUT } from './flight';
+import type { Mission, Start } from './missions';
+import { type Best, clock, type Course, COURSES, delta, medal, MEDALS, PENALTY, readBest, Run } from './race';
+
+export type RaceHooks = {
+  suit: Suit; stage: (m: Mission, st: Start) => void; paused: () => boolean; pause: (v: boolean) => void; say: (t: string) => void;
+  begin: () => void; end: () => void; // the targets and the tutorial go / come back
+  tone: (f: number, long?: boolean) => void; buzz: () => void; store: { get(k: string): string | null; set(k: string, v: string): void };
+};
+const HOLD = 3.2; // s of counting
+const E = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
+
+export class RaceUI {
+  open = false; run: Run | null = null; private c: Course = COURSES[0]; private wait = 0; private tick0 = 9; private gapT = 0; private endT = 0; private best: Best | null = null; private was = false;
+  readonly board = document.createElement('div'); private bar = document.createElement('div'); private big = document.createElement('div'); private n: HTMLElement; private t: HTMLElement; private g: HTMLElement;
+  constructor(private h: RaceHooks) {
+    this.board.id = 'rcb'; this.board.hidden = true; this.board.setAttribute('role', 'dialog'); this.board.setAttribute('aria-label', '미션');
+    this.bar.id = 'rc'; this.bar.hidden = true; this.big.id = 'rcn'; this.big.hidden = true; this.big.setAttribute('aria-hidden', 'true'); document.body.append(this.bar, this.big, this.board);
+    const again = E(this.bar, 'button', '', '다시'), m = E(this.bar, 'div', 'm'); this.t = E(m, 'b', 't', '0:00.00'); this.n = E(m, 'span', 'n'); this.g = E(m, 'span', 'g'); this.g.setAttribute('role', 'status'); const out = E(this.bar, 'button', '', '그만');
+    again.type = out.type = 'button'; again.addEventListener('click', () => this.start()); out.addEventListener('click', () => { this.stop(); this.h.say('자유 비행'); });
+    addEventListener('keydown', (e) => { if (this.open && e.code === 'Escape') this.show(false); });
+  }
+  /** In a run: the count, the flight or the last seconds after it. */
+  get on() { return !!this.run; }
+  get way() { return this.run && !this.run.done ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
+
+  /** The board: what the mission is, or how it went. */
+  show(v: boolean, done: Run | null = null) {
+    if (v === this.open) return; this.open = v; this.board.hidden = !v;
+    if (!v) { this.h.pause(this.was); return; }
+    this.was = done ? false : this.h.paused(); this.h.pause(true); const c = (this.c = done?.c ?? COURSES[0]), old = this.best = readBest(this.h.store.get(`race.${c.id}`), c), B = this.board; B.textContent = '';
+    const card = E(B, 'div', 'card'), won = done && medal(c, done.t), rec = !!done && (!old || done.t < old.t);
+    E(card, 'h2', '', c.name);
+    if (done) {
+      E(card, 'div', `time${won === null ? '' : ` m${won}`}`, clock(done.t));
+      E(card, 'p', 'note', [won === null ? '메달 없음' : `${MEDALS[won!]}메달`, rec ? (old ? `새 기록 ${delta(done.t - old.t)}초` : '첫 기록') : `최고 기록과 ${delta(done.t - old!.t)}초`, done.missed ? `놓친 고리 ${done.missed}개 (+${done.missed * PENALTY}초)` : '', done.crashes ? `충돌 ${done.crashes}번` : ''].filter(Boolean).join(' · '));
+      if (rec) this.best = { t: done.t, at: done.at.slice() }, this.h.store.set(`race.${c.id}`, JSON.stringify(this.best));
+    } else E(card, 'p', 'about', `${c.about} 고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`);
+    const row = E(card, 'div', 'medals'), top = this.best ? medal(c, this.best.t) : null;
+    c.medals.forEach((s, i) => { const d = E(row, 'div', `m${i}${top !== null && top <= i ? ' got' : ''}`); E(d, 'i', ''); E(d, 'b', '', MEDALS[i]); E(d, 'span', '', clock(s).slice(0, -3)); });
+    { const d = E(row, 'div', 'best'); E(d, 'b', '', '최고 기록'); E(d, 'span', '', this.best ? clock(this.best.t) : '없음'); }
+    if (!done) E(card, 'p', 'tip', '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
+    const btns = E(card, 'div', 'btns'), b = (cls: string, text: string, f: () => void) => { const e = E(btns, 'button', cls, text); e.type = 'button'; e.addEventListener('click', f); return e; };
+    const go = b('go', done ? '다시 도전' : '시작', () => { this.was = false; this.show(false); this.start(); }); b('', done ? '자유 비행' : '닫기', () => this.show(false)); go.focus({ preventScroll: true });
+  }
+  start() {
+    this.best = readBest(this.h.store.get(`race.${this.c.id}`), this.c); this.h.pause(false); this.h.begin(); this.h.stage(this.c.m, this.c.m.start); this.run = new Run(this.c, this.h.suit); this.wait = HOLD; this.tick0 = 9; this.gapT = this.endT = 0;
+    this.bar.hidden = false; document.body.classList.add('racing', 'quiet'); this.put(this.g, ''); this.draw(); (document.activeElement as HTMLElement | null)?.blur?.();
+  }
+  stop() { if (!this.run) return; this.run = null; this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.end(); }
+  /** During the count the hands do nothing; they may be held ready. */
+  hands(inp: Input): Input { return this.run && this.wait > 0 ? { ...ZERO_INPUT } : inp; }
+  /** After every physics step. */
+  tick() {
+    const r = this.run; if (!r || this.wait > 0 || r.done) return;
+    const e = r.tick(); if (!e) return;
+    if (e === 'back') { const p = r.place(); this.h.stage(r.c.m, p); r.placed(); return; }
+    const i = r.gate - 1, d = this.best ? r.at[i] - this.best.at[i] : null; this.gapT = 2.2; this.g.className = `g ${e === 'miss' || (d !== null && d > 0) ? 'late' : 'early'}`;
+    this.put(this.g, `${e === 'miss' ? `놓침 +${PENALTY}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
+    if (r.done) { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, '완주!'); }
+  }
+  /** Once per drawn frame. */
+  update(dt: number, paused: boolean) {
+    const r = this.run; if (!r || paused) return;
+    if (this.wait > 0) {
+      this.wait -= dt; const n = Math.ceil(this.wait - 0.2);
+      if (n !== this.tick0) { this.tick0 = n; this.big.hidden = false; this.big.className = ''; void this.big.offsetWidth; this.big.className = n > 0 ? 'on' : 'on go'; this.put(this.big, n > 0 ? String(n) : '출발!'); if (n > 0) this.h.tone(440); }
+      if (this.wait <= 0) { this.h.tone(880, true); this.gapT = 0.8; }
+    } else if (this.gapT > 0 && (this.gapT -= dt) <= 0) this.put(this.g, '');
+    if (this.wait <= 0 && !r.done && this.gapT <= 0 && !this.big.hidden) this.big.hidden = true;
+    if (this.wait <= 0 && !r.done && r.gate > 0) this.big.hidden = true;
+    this.draw(); if (r.done && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
+  }
+  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, `고리 ${Math.min(r.gate + 1, n)}/${n}`); }
+  private put(e: HTMLElement, s: string) { if (e.textContent !== s) e.textContent = s; }
+}

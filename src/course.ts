@@ -37,7 +37,7 @@ export class CourseView {
       const g = it.gate!, done = i === way!.at - 1 && this.gone > 0, now = i === next; it.root.visible = g.kind !== 'do' && (done || (i >= way!.at && i <= next + 2));
       if (!it.root.visible) return;
       const c = now || done ? NEXT : LATER, [a, b] = it.mats; a.color.copy(c); b.color.copy(c);
-      if (g.kind === 'ring') { a.opacity = done ? this.gone : now ? 0.95 : 0.4; b.opacity = done ? 0.3 * this.gone : now ? 0.07 + 0.07 * beat : 0.015; it.root.scale.setScalar(g.r * (done ? 1 + 0.5 * (1 - this.gone) : 1)); }
+      if (g.kind === 'ring') { a.opacity = done ? this.gone : now ? 0.95 : 0.4; b.opacity = done ? 0.05 * this.gone : now ? 0.07 + 0.07 * beat : 0.015; it.root.scale.setScalar(g.r * (done ? 1 + 0.5 * (1 - this.gone) : 1)); }
       else { if (now || done) a.color.copy(PALE); a.opacity = done ? 0.6 * this.gone : now ? 0.42 + 0.2 * beat : 0.14; b.opacity = done ? this.gone : now ? 1 : 0.35; }
     });
     this.base.root.visible = !!base; if (base) { this.base.root.position.set(base.x, 0, base.z); this.base.mats[0].color.copy(SHORE); this.base.mats[1].color.copy(BASE); this.base.mats[0].opacity = 0.4 + 0.15 * beat; }

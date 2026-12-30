@@ -59,17 +59,17 @@ const barrel = (r: 1 | -1): Mission => ({
 });
 
 /** Rings one after another, each turned from the one before it to the one after it. */
-function way(from: [number, number, number], pts: [x: number, y: number, z: number, flat?: 1][], r: number): Gate[] {
+export function way(from: [number, number, number], pts: [x: number, y: number, z: number, flat?: 1][], r: number): Gate[] {
   return pts.map(([x, y, z, flat], i) => { const a = i ? pts[i - 1] : from, b = pts[i + 1] ?? [2 * x - a[0], y, 2 * z - a[2]]; return { kind: 'ring', x, y, z, r, flat: !!flat, yaw: Math.atan2(b[0] - a[0], b[2] - a[2]) }; });
 }
 const spot = (x: number, z: number, r: number, mode: Mode, text?: string): Gate => ({ kind: 'spot', x, y: 0, z, r, yaw: 0, mode, text });
 const todo = (text: string, pose: Pose, when: Gate['when']): Gate => ({ kind: 'do', x: 0, y: 0, z: 0, r: 0, yaw: 0, text, pose, when });
 /** A mission flown along a way. */
-const run = (m: Omit<Mission, 'art' | 'demo' | 'now' | 'res' | 'need' | 'text' | 'task' | 'phase'> & { course: Gate[]; text: string }, unit: string): Mission => ({
+export const run = (m: Omit<Mission, 'art' | 'demo' | 'now' | 'res' | 'need' | 'text' | 'task' | 'phase'> & { course: Gate[]; text: string }, unit: string): Mission => ({
   ...m, art: 'hunt', res: '', need: 0.8, task: true, demo: m.course.map((g) => [3, g.pose ?? {}]), say: m.course.map((g) => g.text ?? m.text), phase: (l) => Math.min(l.gate, m.course.length - 1),
   now: (l) => [l.gate, m.course.length, `${unit} ${Math.min(l.gate + (l.gate < m.course.length ? 1 : 0), m.course.length)}/${m.course.length}`],
 });
-const EVERY: Mode[] = ['hover', 'cruise', 'fall', 'flip', 'ground'];
+export const EVERY: Mode[] = ['hover', 'cruise', 'fall', 'flip', 'ground'];
 
 export const MISSIONS: Mission[] = [
   // Hover

@@ -197,3 +197,25 @@ body.painting #ui, body.painting #hudc, body.painting #ob, body.painting #obc, b
 #paint .btns { display: flex; gap: 10px; } #paint .btns button { flex: 1; min-height: 46px; font-family: inherit; font-size: 15px; touch-action: manipulation; } #paint .go { background: #1f6f45; border-color: #7fff9f; }
 #paint .seg { display: flex; width: 100%; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px; overflow: hidden; } #paint .seg button { flex: 1; min-height: 42px; border: 0; border-radius: 0; background: none; color: #fff; font-family: inherit; font-size: 14px; touch-action: manipulation; } #paint .seg button[aria-pressed="true"] { background: #2f8f5b; }
 @media (max-height: 430px) { #paint .panel { gap: 10px; } #paint .one { gap: 5px; } #paint .disc { max-width: 136px; } #paint input { height: 38px; } #paint .btns button { min-height: 42px; } }
+/* Time attack (raceui.ts) */
+#rc { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 10px; border: 1px solid rgba(255, 210, 74, 0.7); background: rgba(4, 16, 12, 0.72); color: #fff; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; white-space: nowrap; }
+#rc[hidden], #rcn[hidden], #rcb[hidden], body.nohud #rc { display: none; }
+#rc .m { display: grid; grid-template-columns: auto auto; column-gap: 12px; align-items: baseline; min-width: 178px; justify-content: center; position: relative; }
+#rc .t { font-size: 24px; font-variant-numeric: tabular-nums; min-width: 98px; text-align: right; } #rc .n { font-size: 14px; color: #ffd24a; font-variant-numeric: tabular-nums; }
+#rc .g { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px #000, 0 1px 2px #000; } #rc .early { color: #7fff9f; } #rc .late { color: #ff9a8a; }
+#rc button { pointer-events: auto; min-width: 48px; min-height: 42px; font-family: inherit; font-size: 14px; touch-action: manipulation; }
+body.racing #obc, body.painting #rc { display: none; }
+#rcn { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 4; pointer-events: none; font: 800 96px/1 system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color: #fff; text-shadow: 0 0 18px rgba(0, 0, 0, 0.7), 0 2px 6px #000; white-space: nowrap; }
+#rcn.on { animation: rcn 0.9s ease-out both; } #rcn.go, #rcn.end { color: #7fff9f; font-size: 72px; }
+@keyframes rcn { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } 25% { transform: translate(-50%, -50%) scale(1); opacity: 1; } to { opacity: 0.75; } }
+@media (prefers-reduced-motion: reduce) { #rcn.on { animation: none; } }
+#rcb { position: fixed; inset: 0; z-index: 7; display: flex; overflow-y: auto; background: rgba(2, 10, 8, 0.72); padding: 10px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); color: #fff; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; touch-action: pan-y; }
+#rcb .card { margin: auto; width: min(560px, 100%); box-sizing: border-box; padding: 14px 18px 16px; border-radius: 14px; border: 1px solid rgba(255, 210, 74, 0.6); background: rgba(6, 22, 17, 0.96); }
+#rcb h2 { margin: 0; font-size: 19px; color: #ffd24a; } #rcb p { margin: 6px 0; font-size: 15px; line-height: 1.45; word-break: keep-all; } #rcb .tip { font-size: 14px; opacity: 0.8; }
+#rcb .time { font-size: 52px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; } #rcb .note { font-size: 16px; }
+#rcb .medals { display: flex; gap: 8px; margin: 10px 0; } #rcb .medals div { flex: 1; display: grid; grid-template-columns: auto 1fr; column-gap: 7px; align-items: center; padding: 7px 9px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.18); font-size: 14px; } #rcb .medals .best { flex: 1.5; grid-template-columns: 1fr; border-color: rgba(127, 255, 159, 0.5); }
+#rcb .medals span { grid-column: 1 / -1; font-size: 17px; font-variant-numeric: tabular-nums; } #rcb .medals i { width: 16px; height: 16px; border-radius: 50%; background: var(--k); opacity: 0.4; } #rcb .medals .got { border-color: var(--k); background: rgba(255, 255, 255, 0.07); } #rcb .medals .got i { opacity: 1; box-shadow: 0 0 8px var(--k); }
+#rcb .m0 { --k: #ffcf40; } #rcb .m1 { --k: #cfd8e0; } #rcb .m2 { --k: #d98d52; } #rcb .time.m0, #rcb .time.m1, #rcb .time.m2 { color: var(--k); }
+#rcb .btns { display: flex; gap: 10px; margin-top: 10px; } #rcb .btns button { flex: 1; min-height: 48px; font-family: inherit; font-size: 16px; touch-action: manipulation; } #rcb .go { background: #1f6f45; border-color: #7fff9f; }
+.pad #rcb button:focus { outline: 3px solid #ffd24a; outline-offset: 2px; }
+@media (max-height: 430px) { #rcb .tip { display: none; } #rcb .time { font-size: 42px; } }
