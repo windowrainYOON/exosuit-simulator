@@ -47,7 +47,7 @@ SOFTWARE.
 
 ## Cars and street furniture
 
-- **"Generic passenger car pack"** by Comrade1280 (https://skfb.ly/6sUFy), licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/): five of its cars in `public/city/things.bin` and `cars*.webp`. Changed (`scripts/city/street-things.*`): scaled, simplified, repainted in colours of our own, pictures made smaller, a cab's roof light added.
+- **"Generic passenger car pack"** by Comrade1280 (https://skfb.ly/6sUFy), licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/): five of its cars in `public/city/things.bin` and `cars*.webp`. Changed (`scripts/city/street-things.*`): scaled, simplified, repainted in colours of our own, pictures made smaller, wheels replaced by our own, a cab's roof light added.
 - `public/city/things.bin`, `things-*.webp`: Poly Haven fire hydrant, metal trash can, trash bags, utility box, concrete road barrier and street_lamp_01 (https://polyhaven.com), CC0 1.0, simplified.
 
 ## Drone models

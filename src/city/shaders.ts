@@ -75,7 +75,18 @@ float suitShadow(vec3 p) {
   if (uSuit.w <= 0.0) return 1.0;
   vec4 q = uSuitMat * vec4(p, 1.0);
   if (any(greaterThan(abs(q.xy), vec2(1.0))) || dot(p - uSuit.xyz, uSun) > 0.0) return 1.0;
-  return 1.0 - uSuit.w * texture2D(uSuitMap, q.xy * 0.5 + 0.5).a;
+  // softer the further the shadow has fallen
+  vec2 uv = q.xy * 0.5 + 0.5, e = vec2(clamp(distance(p, uSuit.xyz) * 0.0045, 0.003, 0.03), 0.0); vec4 b = vec4(texture2D(uSuitMap, uv + e).a, texture2D(uSuitMap, uv - e).a, texture2D(uSuitMap, uv + e.yx).a, texture2D(uSuitMap, uv - e.yx).a); e *= 0.7;
+  float s = texture2D(uSuitMap, uv).a * 2.0 + dot(b, vec4(1.0)) + texture2D(uSuitMap, uv + e.xx).a + texture2D(uSuitMap, uv - e.xx).a + texture2D(uSuitMap, uv + vec2(e.x, -e.x)).a + texture2D(uSuitMap, uv + vec2(-e.x, e.x)).a;
+  return 1.0 - uSuit.w * s * 0.1;
+}
+uniform vec4 uFeet[2]; // where the soles are
+// What the suit takes from the light of the sky on the ground: also there in the shade, darkest where the feet touch.
+float suitTouch(vec3 p) {
+  if (uSuit.w <= 0.0) return 1.0;
+  vec2 q = p.xz - uSuit.xz; float a = 1.0 - 0.42 * exp(-dot(q, q) * 1.7) * clamp(1.8 - (uSuit.y - p.y), 0.0, 1.0);
+  for (int i = 0; i < 2; i++) { vec3 v = p - uFeet[i].xyz; float h = max(-v.y, 0.0); a *= 1.0 - 0.85 * exp(-dot(v.xz, v.xz) / (0.035 + h * 0.12)) * exp(-h * 5.0); }
+  return a;
 }
 vec3 lit(vec3 albedo, vec3 n, vec2 l) {
   vec3 amb = (uSkyCol * (0.55 + 0.45 * n.y) + uBounce * (0.5 - 0.35 * n.y)) * l.y;
@@ -386,7 +397,8 @@ vec3 gloss(vec3 n, vec3 V, float r, float f0, vec2 l, float ao) {
   float D = a2 / pow(nh * nh * (a2 - 1.0) + 1.0, 2.0), F = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, -V), 0.0), 5.0), g = r * r * 0.5;
   vec3 c = uSunCol * l.x * min(D, 60.0) * F * nl * 0.25 / ((nl * (1.0 - g) + g) * (nv * (1.0 - g) + g));
   float E = f0 + (max(1.0 - r, f0) - f0) * pow(1.0 - nv, 5.0);
-  return (c + textureLod(uEnv, vec3(R.x, max(R.y, 0.03), R.z), 1.0 + r * 5.0).rgb * E * l.y) * ao;
+  vec3 road = (uSunCol * max(uSun.y, 0.0) * l.x + uSkyCol * l.y) * 0.1; // below the horizon the street is mirrored
+  return (c + mix(road, textureLod(uEnv, vec3(R.x, max(R.y, 0.03), R.z), 1.0 + r * 5.0).rgb * l.y, smoothstep(-0.12 - 0.3 * r, 0.06 + 0.2 * r, R.y)) * E) * ao;
 }
 `;
 // ---------------------------------------------------------------- the ground seen from close by
@@ -470,7 +482,7 @@ void main() {
     vec3 a = mix(pave, grass, park);
     a = mix(a, asphalt(p, near), road);
     vec2 tn = (mix(tp.rg, tg.rg, park) * 2.0 - 1.0) * 0.5 * near;
-    l.x *= suitShadow(vPos);
+    l *= vec2(suitShadow(vPos), suitTouch(vPos));
     gLow *= mix(0.55, 0.06, park) + road * 0.7;
     float k = uClose * (1.0 - smoothstep(45.0, 80.0, d)) * (1.0 - road);
     if (k > 0.0) {
@@ -567,7 +579,7 @@ void main() {
 #ifdef MAPPED
   if (side) { n = vec3(sin(vUv2.y), 0.0, cos(vUv2.y)); p = vec2(dot(vPos.xz, vec2(n.z, -n.x)), vPos.y); dx = dFdx(p); dy = dFdy(p); a *= 0.75 + 0.25 * smoothstep(0.0, 0.12, vPos.y); }
 #endif
-  vec2 l = lightAt(vPos, n); l.x *= suitShadow(vPos);
+  vec2 l = lightAt(vPos, n); float touch = suitTouch(vPos); l *= vec2(suitShadow(vPos), touch); a *= 0.45 + 0.55 * touch; // (under the lamps too)
   float K = uClose * (1.0 - smoothstep(45.0, 80.0, d)), g = pow(1.0 - max(-V.y, 0.0), 5.0), r = 0.7, f0 = 0.04; vec3 c = vec3(0.0);
   if (K > 0.0) {
     vec2 t = vec2(0.0);
@@ -738,7 +750,7 @@ void main() {
 }`;
 export const CAR_FRAG = /* glsl */ `
 #include <common>
-${LIGHT}${GLOSS}
+${NOISE}${LIGHT}${GLOSS}
 uniform sampler2DArray uCarTex;
 varying vec3 vPos, vN, vL; varying vec2 vU; flat varying vec4 vPaint; varying float vWell; flat varying float vPart, vPic, vMove, vShow;
 void main() {
@@ -748,11 +760,12 @@ void main() {
 #else
   if (ig >= vShow) discard;
 #endif
-  vec4 t = texture(uCarTex, vec3(vU, vPic)); vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0), V = normalize(vPos - cameraPosition), a = pow(t.rgb, vec3(2.2)), glow = vec3(0.0); vec2 l = lightAt(vPos, vec3(0.0));
+  vec4 t = texture(uCarTex, vec3(vU, vPic)); vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0), V = normalize(vPos - cameraPosition), a = pow(t.rgb, vec3(2.2)), glow = vec3(0.0); vec2 l = lightAt(vPos, vec3(0.0)); l.x *= suitShadow(vPos);
   float r = 0.72, f0 = 0.04, ao = mix(0.45, 1.0, smoothstep(0.05, 0.65, vPos.y));
   if (vPart < 2.5) { // paint under clear lacquer, chrome, rubber and plastic
     float paint = clamp(1.6 - abs(t.a - 0.5) * 5.0, 0.0, 1.0), chrome = smoothstep(0.72, 0.95, t.a);
     a = mix(a, vPaint.rgb * a.r * 2.0, paint); float alloy = step(0.5, vPart); r = mix(mix(r, 0.3, paint), 0.26 + 0.2 * alloy, chrome); f0 = mix(mix(f0, 0.055, paint), 0.6 - 0.38 * alloy, chrome); a *= 1.0 - (0.6 - 0.35 * alloy) * chrome;
+    float dirt = (0.55 * smoothstep(0.75, 0.2, vPos.y) + 0.12) * (0.35 + 0.9 * vnoise(vL.zy * vec2(2.3, 5.0) + vPaint.w * 9.0) * vnoise(vL.zy * 11.0 + 3.0)) * (alloy > 0.5 ? 0.35 : 1.0); a = mix(a, vec3(0.13, 0.115, 0.095), dirt * 0.55); r = mix(r, 0.8, dirt * 0.8); // dust of the road
     float well = smoothstep(0.2, 0.7, vWell); a = mix(a, vec3(0.012), well); r = mix(r, 0.95, well); f0 = mix(f0, 0.015, well); ao *= 1.0 - 0.6 * well;
   } else if (vPart < 3.5) { a = vec3(0.01, 0.012, 0.013); r = 0.1; f0 = 0.07; }
   else if (vPart < 4.5) {
@@ -786,9 +799,11 @@ void main() {
   if (${DITHER} < vShow) discard;
   vec4 t = texture(uThingA, vec3(vU, vPic)); vec3 b = texture(uThingB, vec3(vU, vPic)).rgb, n = normalize(vN), V = normalize(vPos - cameraPosition), a = pow(t.rgb, vec3(2.2)) * (0.85 + 0.3 * vOwn);
   // bumps: which way u and v run on the surface
-  vec3 px = dFdx(vPos), py = dFdy(vPos); vec2 ux = dFdx(vU), uy = dFdy(vU); vec3 q1 = cross(py, n), q0 = cross(n, px), T = q1 * ux.x + q0 * uy.x, B = q1 * ux.y + q0 * uy.y; float k = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-20)); vec2 m = b.xy * 2.0 - 1.0;
+  vec3 px = dFdx(vPos), py = dFdy(vPos); vec2 ux = dFdx(vU), uy = dFdy(vU); vec3 q1 = cross(py, n), q0 = cross(n, px), T = q1 * ux.x + q0 * uy.x, B = q1 * ux.y + q0 * uy.y; float k = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-20)); vec2 m = (b.xy * 2.0 - 1.0) * (vPic > 1.5 && vPic < 2.5 ? 0.4 : 1.0);
   n = normalize(n + (T * m.x - B * m.y) * k * (gl_FrontFacing ? 1.0 : 1.0));
-  vec2 l = lightAt(vPos, vec3(0.0)); float ao = mix(0.5, 1.0, smoothstep(0.0, 0.35, vPos.y)), metal = b.z * (vPic > 4.5 ? 0.25 : 0.8), r = clamp(t.a + (vPic > 4.5 ? 0.2 : 0.08), 0.2, 1.0), f0 = mix(0.04, 0.45, metal);
+  bool bag = vPic > 1.5 && vPic < 2.5; if (bag) a = a * 0.5 + 0.006;
+  vec2 l = lightAt(vPos, vec3(0.0)); l.x *= suitShadow(vPos); float ao = mix(0.5, 1.0, smoothstep(0.0, 0.35, vPos.y)), metal = b.z * (vPic > 4.5 ? 0.25 : 0.5), r = clamp(t.a + (vPic > 4.5 ? 0.2 : 0.16), 0.2, 1.0), f0 = mix(0.04, 0.45, metal);
+  if (bag) { r = 0.42; f0 = 0.035; }
   vec3 c = lit(a * (1.0 - 0.6 * metal), n, l) * ao + gloss(n, V, r, f0, l, ao);
   if (vPic > 4.5) c += uLights * vec3(1.0, 0.66, 0.32) * (vBulb * 14.0 + 0.5 * smoothstep(3.0, 3.3, vPos.y / ${f(LAMP_SCALE)}) * step(vPos.y / ${f(LAMP_SCALE)}, 3.56));
   gl_FragColor = vec4(hazed(c, vPos), 1.0);
@@ -850,12 +865,14 @@ void main() {
 #elif defined(THING)
   float e = length(vec2(vQ.x, vQ.y - clamp(vQ.y, 0.0, vS.y))) - vS.x; dark = 1.0 - smoothstep(-0.03, 0.02 + 0.1 * clamp(vQ.y / 2.0, 0.0, 1.0), e); ao = 0.75 * (1.0 - smoothstep(-0.05, 0.3, length(vQ) - vS.x));
 #else
-  float d = 9.0; for (int i = 0; i < 5; i++) d = min(d, body(vQ - vS.xy * float(i) * 0.25) + float(i) * 0.09);
-  dark = 1.0 - smoothstep(-0.05, 0.3, d); ao = 0.85 * (1.0 - smoothstep(-0.2, 0.8, body(vQ)));
+  // the car in slices from the ground to the roof: narrower and shorter above the doors, softer the higher
+  dark = 0.0; for (int i = 0; i < 7; i++) { float h = float(i) / 6.0, up = smoothstep(0.55, 0.85, h), e = 0.03 + 0.16 * h; vec2 q = abs(vQ - vS.xy * h + vec2(0.0, 0.25 * up)) - mix(vec2(0.86, 2.15), vec2(0.62, 1.15), up); dark = max(dark, 1.0 - smoothstep(-e, e, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0))); }
+  float o = body(vQ); ao = 0.9 * (1.0 - smoothstep(-0.45, 0.12, o)) + 0.28 * (1.0 - smoothstep(0.0, 0.9, o)) * smoothstep(-0.45, 0.12, o);
 #endif
   vec2 l = lightAt(vPos, vec3(0.0, 1.0, 0.0));
-  float sun = dot(uSunCol, vec3(0.333)) * max(uSun.y, 0.0) * l.x, amb = dot(uSkyCol, vec3(0.333)) * l.y;
-  gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - (1.0 - dark * sun / (sun + amb)) * (1.0 - ao * amb / (sun + amb) - ao * 0.12)) * vKeep);
+  // How much of the light is left here, colour by colour (what remains is the blue of the sky), as the screen shows it: multiplied onto the ground.
+  vec3 full = lit(vec3(1.0), vec3(0.0, 1.0, 0.0), l), left = lit(vec3(1.0), vec3(0.0, 1.0, 0.0), l * vec2(1.0 - dark, 1.0 - ao)) * (1.0 - 0.35 * ao);
+  gl_FragColor = vec4(mix(vec3(1.0), pow(left / max(full, vec3(1e-4)), vec3(uTone.x / 2.2)), vKeep), 1.0);
 }`;
 
 // ---------------------------------------------------------------- street lamps: the post, its pool of light on the ground, the glare of its head

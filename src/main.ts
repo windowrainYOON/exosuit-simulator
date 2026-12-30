@@ -55,7 +55,7 @@ const pixels = () => Math.min(devicePixelRatio, fixedPx ? 2 : tuner.px);
 // --- Scene ---
 // Log depth: with a 0.1 m near plane the plain depth buffer could not separate the map from the base ground 0.3 m below
 // (or overlapping building boxes) past ~700 m, so they flickered.
-const renderer = new THREE.WebGLRenderer({ antialias: !mobile, logarithmicDepthBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: !mobile || STEPS[gfxStep].look === 'low', logarithmicDepthBuffer: true });
 renderer.setPixelRatio(pixels());
 if (!old) softToneMapping(renderer); // rolls off the sun and its glints, leaves other colors as they are
 renderer.setSize(innerWidth, innerHeight);
@@ -70,7 +70,13 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x445544, 2.5);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(100, 200, 50);
-scene.add(sun);
+scene.add(sun, sun.target);
+/** The suit's shadow on itself (arms on the body, one leg on the other): the light goes with it, only the suit takes part. On the city: city.ts. */
+function selfShadow() {
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.002; sun.shadow.normalBias = 0.012; sun.shadow.radius = 2;
+  const c = sun.shadow.camera; c.left = c.bottom = -1.5; c.right = c.top = 1.5; c.near = 1; c.far = 20; c.updateProjectionMatrix();
+  suitObj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.castShadow = o.receiveShadow = true; });
+}
 // Studio reflections for the suit's metal (Lambert world materials ignore it).
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.add(camera); // camera children (speed streaks) render
@@ -146,7 +152,7 @@ if (mapName === 'manhattan') {
     renderer.toneMapping = THREE.NoToneMapping;
     sky.set(0x9fb4c8); scene.background = sky; (scene.fog as THREE.Fog).near = plain.near; (scene.fog as THREE.Fog).far = plain.far;
     scene.environment = plain.env; scene.environmentIntensity = 1;
-    sun.position.set(100, 200, 50); sun.color.set(0xffffff); sun.intensity = 1.5; hemi.color.set(0xffffff); hemi.groundColor.set(0x445544); hemi.intensity = 2.5;
+    sun.castShadow = false; sun.position.set(100, 200, 50); sun.target.position.set(0, 0, 0); sun.color.set(0xffffff); sun.intensity = 1.5; hemi.color.set(0xffffff); hemi.groundColor.set(0x445544); hemi.intensity = 2.5;
   };
   const input: CityInput = { buildings, tiles, nodeX: Float32Array.from(road.x), nodeZ: Float32Array.from(road.z), edges: ed.slice(), image: tex, rect: [-5000, -15000, 10000, 26000], mask, mw: MW, mh: MH };
   buildCity = async () => { // (again after a lost graphics context, or for another level)
@@ -257,7 +263,7 @@ const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: numb
 const rig = buildRig();
 suitObj.add(rig.root);
 const animsP = loadAnims();
-loadSuit(rig, animsP);
+void loadSuit(rig, animsP).then(() => { if (!old) selfShadow(); });
 const head = rig.head;
 // Thrust: one nozzle (effect pack) per hand and foot; the flame leaves the bone's -Y from y below it. set(length m).
 const nozzles: Nozzle[] = [];
@@ -2262,9 +2268,11 @@ function frame(now: number) {
     // Sun on the suit: dimmed in the shadow of a building, over ~0.15 s.
     const lit = city.sunAt(suit.pos);
     sunK += (lit - sunK) * Math.min(1, real * 7);
-    const l = city.suit; sun.intensity = l.sunMin + l.sunAdd * sunK; hemi.intensity = l.hemiMin + l.hemiAdd * sunK;
+    const l = city.suit; sun.intensity = l.sunMin + l.sunAdd * sunK; hemi.intensity = (l.hemiMin + l.hemiAdd * sunK) * (0.75 + 0.25 * sunK); scene.environmentIntensity = l.env * (0.6 + 0.4 * sunK); // in the shade also less to mirror
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
     if (suit.pos.y < 8) suitObj.position.y += city.step(suit.pos.x, suit.pos.z, real) * (1 - THREE.MathUtils.smoothstep(suit.pos.y - cfg.comHeight, 0.4, 2.5)); // up on the pavement
+    sun.target.position.copy(suitObj.position); sun.position.copy(city.sunDir).multiplyScalar(10).add(suitObj.position); sun.target.updateMatrixWorld();
+    for (const i of [0, 1]) { const k = legs[i].knee; k.updateWorldMatrix(true, false); k.localToWorld(tmp.set(0, -RIG.shin, 0)); city.feet[i].set(tmp.x, tmp.y, tmp.z, 0); }
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
   course.update(paused ? 0 : real, training.way, training.base, calmMotion);

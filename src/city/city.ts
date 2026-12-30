@@ -150,13 +150,13 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   }
 
   // ---------------------------------------------------------------- materials
-  const suitCam = new THREE.OrthographicCamera(-2.4, 2.4, 2.4, -2.4, 0.1, 40), blob = blobTexture();
-  const suitRT = quality === 'high' ? new THREE.WebGLRenderTarget(256, 256, { generateMipmaps: false }) : null;
+  const suitCam = new THREE.OrthographicCamera(-2.4, 2.4, 2.4, -2.4, 0.1, 40);
+  const suitRT = new THREE.WebGLRenderTarget(256, 256, { generateMipmaps: false }), feet = [new THREE.Vector4(0, -99, 0, 0), new THREE.Vector4(0, -99, 0, 0)];
   const U = {
     uSun: { value: sunDir }, uSunCol: { value: new THREE.Vector3() }, uSkyCol: { value: new THREE.Vector3() }, uBounce: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLights: { value: 0 }, ...grade,
     uEnv: { value: skyRT.texture as THREE.Texture }, uSky: { value: skyRT.texture as THREE.Texture }, uShade: { value: shade as THREE.Texture }, uShadeRect: { value: new THREE.Vector4(0, 0, 1, 0) },
     uHaze: { value: 0 }, uTiles: { value: tilesTex }, uTime: { value: 0 }, uSurf: { value: surf }, uFac: { value: facades.a }, uFacN: { value: facades.b }, uCells: { value: quality === 'low' ? 3 : 6 },
-    uSuitMap: { value: suitRT ? suitRT.texture : blob }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSuitMap: { value: suitRT.texture }, uFeet: { value: feet }, uSuitMat: { value: new THREE.Matrix4() }, uSuit: { value: new THREE.Vector4(0, 0, 0, 0) },
     uMask: { value: maskRT.texture }, uMaskRect: { value: new THREE.Vector4(...input.rect) },
     uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars }, uCarNear: { value: 0 }, uThings: { value: 0 }, uCarTex: { value: null as THREE.Texture | null }, uThingA: { value: null as THREE.Texture | null }, uThingB: { value: null as THREE.Texture | null }, uTreeNear: { value: new THREE.Vector2() }, uClose: { value: 0 }, uGA: { value: groundA }, uGB: { value: groundB }, uPA: { value: paveA }, uPB: { value: paveB }, uTreeTex: { value: treeNearTex },
     uPaint: { value: PAINT.map((c) => new THREE.Color(c)) },
@@ -223,7 +223,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   setHour(hour);
 
   // ---------------------------------------------------------------- pools: trees and cars of all near tiles in one mesh per model
-  const castMat = (tree: boolean) => mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...(tree ? { defines: { TREE: 1 } } : {}) });
+  const castMat = (tree: boolean) => mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, ...(tree ? { defines: { TREE: 1 } } : {}) });
   const pool = (geo: THREE.BufferGeometry, m: THREE.Material, name: string, extras: { m: THREE.Material; order: number; when?: () => boolean }[], lead = 0) => {
     const g = new THREE.InstancedBufferGeometry();
     if (geo.index) g.setIndex(geo.index);
@@ -272,7 +272,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
       else if (m.level === 0) { const k = new Copies(m.geo, carMat(m.axle, true), ['iCar', 'iMove'], 40); carNear.push(k); root.add(k.mesh); }
       else { const k = new Copies(m.geo, mat('city-things', S.THING_VERT, S.THING_FRAG, { side: THREE.DoubleSide }), ['iThing'], 64); stands.push(k); root.add(k.mesh); }
     }
-    standFlat = new Copies(new THREE.PlaneGeometry(2, 2), mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, defines: { THING: 1 } }), ['iThing'], 200, 5); root.add(standFlat.mesh);
+    standFlat = new Copies(new THREE.PlaneGeometry(2, 2), mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, defines: { THING: 1 } }), ['iThing'], 200, 5); root.add(standFlat.mesh);
     carX = 1e9;
   }).catch((e) => console.error('cars:', e));
   // How far the pavement lifts what stands at (x, z); eased, as one steps up a kerb.
@@ -475,12 +475,14 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     U.uSuit.value.set(suit.pos.x, suit.pos.y - 0.7, suit.pos.z, s);
     if (s > 0) {
       suitCam.position.set(suit.pos.x, suit.pos.y - 0.6, suit.pos.z).addScaledVector(sunDir, 15); suitCam.up.set(0, 1, 0); suitCam.lookAt(suit.pos.x, suit.pos.y - 0.6, suit.pos.z); suitCam.updateMatrixWorld();
-      if (suitRT && model) {
+      if (model) {
         const old = renderer.getRenderTarget(), a = renderer.getClearAlpha(); renderer.getClearColor(clear);
         renderer.setRenderTarget(suitRT); renderer.setClearColor(0, 0); renderer.clear();
         const swaps: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
         model.traverseVisible((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) { swaps.push([o as THREE.Mesh, (o as THREE.Mesh).material]); (o as THREE.Mesh).material = flat; } });
+        const auto = renderer.autoClear; renderer.autoClear = false; // the suit is several meshes: one must not wipe out the last
         for (const [m] of swaps) renderer.render(m, suitCam);
+        renderer.autoClear = auto;
         for (const [m, o] of swaps) m.material = o;
         renderer.setRenderTarget(old); renderer.setClearColor(clear, a);
       }
@@ -491,17 +493,20 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   function* treesOf() { for (const t of near.values()) yield t.trees; }
   function* lampsOf() { for (const t of near.values()) yield t.lamps; }
   function* carsOf() { for (const t of near.values()) yield t.cars; }
-  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, treeNearTex, groundA, groundB, paveA, paveB, blob, maskRT, skyRT, envRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); pmRT?.dispose(); });
+  undo.push(() => { [tilesTex, shade, surf, facades.a, facades.b, treeTex, treeNTex, treeNearTex, groundA, groundB, paveA, paveB, maskRT, skyRT, envRT, suitRT].forEach((t) => t?.dispose()); flat.dispose(); pmRT?.dispose(); });
   /** Last resort before the old look: a short reach, few trees and cars, little detail close by. */
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
     U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9; share = Math.min(share, 0.25);
   }
   return {
+    /** Where the soles of the suit are, for the dark under them. */
+    feet,
     lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, sunDir,
     get environment() { return pmRT!.texture; }, get suit() { return T.suit; },
     step,
     setHour(h: Hour) { setHour(h); trees.lights(); lamps.lights(); carFlat.lights(); },
+    parkedNear: (x: number, z: number) => [...carsOf()].flatMap((a) => Array.from({ length: a.length / 4 }, (_, i) => [...a.subarray(i * 4, i * 4 + 4)])).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z)).slice(0, 5),
     /** For tests and the tuning panel. */
     stats: () => ({ cars: carPools.map((p) => p.mesh.geometry.instanceCount), far: far.reduce((a, t) => a + (t.m.visible ? t.m.geometry.instanceCount * 6 : 0), 0), farMeshes: far.filter((t) => t.m.visible).length, near: near.size, moving: traffic.cars.length, close: gate, share, closeTris: forest?.tris() ?? 0, treeR: U.uTreeNear.value.toArray(), carNear: carNear.map((k) => k.count), carR: U.uCarNear.value, things: stands.map((k) => k.count), asked: asked.size, queued: ready.length, tris: [...near.values()].reduce((a, t) => a + t.tris, 0), trees: trees.mesh.geometry.instanceCount, error: err }),
     /** Is the tile at (x, z) drawn in detail? (tests) */
@@ -539,14 +544,6 @@ function radial(stops: [number, string][], n = 128, sy = 1) {
   const t = new THREE.CanvasTexture(c); return t;
 }
 const sunTexture = () => radial([[0, 'rgba(255,255,255,1)'], [0.045, 'rgba(255,255,255,1)'], [0.075, 'rgba(255,240,220,.45)'], [0.25, 'rgba(255,220,180,.13)'], [0.6, 'rgba(255,200,150,.035)'], [1, 'rgba(255,190,140,0)']], 256);
-/** Stand-in for the suit's shadow on low quality: an upright soft oval. */
-function blobTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d')!; g.translate(32, 32); g.scale(0.36, 0.8);
-  const r = g.createRadialGradient(0, 0, 0, 0, 0, 14); r.addColorStop(0, 'rgba(0,0,0,.95)'); r.addColorStop(0.6, 'rgba(0,0,0,.75)'); r.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = r; g.fillRect(-90, -40, 180, 80);
-  return new THREE.CanvasTexture(c);
-}
 
 // ---------------------------------------------------------------- colours of the cars
 const PAINT = [0xc9c9c5, 0xc9c9c5, 0x141518, 0x141518, 0x9a9da1, 0x9a9da1, 0x63686e, 0x1f3a6e, 0x7c1a1a, 0xb0a27c, 0xe0a010];
