@@ -90,4 +90,16 @@ save('servo', fade(mix(D, (x, 1, 0), (bp(I('impact-metal-light-000'), 1200, 5000
 save('flaps', fade(mix(.7, (lp(O(S2, 'sfx100v2-air-01')[:int(.6 * SR)], 2600), .12, 0), (I('impact-metal-medium-000'), .3, .02), (speed(I('impact-metal-light-001'), .8), .25, .09), (lp(nz(.5), 900) * env(.5, (0, 0), (.08, 1), (.5, 0)), .5, .04)), b=.25), kb=64)
 save('ring', fade(room(mix(2.2, (O(B25, 'cannon-02'), .5, 0), (boom(1.2, 110, 28, .3, .08), 1., 0), (lp(O(S2, 'sfx100v2-thunder-01')[int(1.2 * SR):], 500), .6, .05)), 2.2, .4, 1500), b=1.), kb=80)
 t = T(.11); save('lock', fade(np.sin(2 * np.pi * 1320 * t) * np.exp(-t / .03) + np.r_[np.zeros(int(.045 * SR)), np.sin(2 * np.pi * 1980 * t[:len(t) - int(.045 * SR)]) * np.exp(-t[:len(t) - int(.045 * SR)] / .025)], b=.02), kb=64, peak=.5)
+# --- rain: a real one; drops on the armour, dense and small, now and then one that rings; a foot in water (at the end: the noise of the others stays the same)
+w = rd(f'{BLANKET}/data/resources/sounds/rain.ogg', 2)[:, int(66 * SR):int(81 * SR)]; lvl = np.sqrt(lp((w ** 2).mean(0), .6) + 1e-9)
+save('rain', seam(np.stack([hp(c, 90) for c in np.clip(w / np.maximum(lvl, np.median(lvl) * .7), -5, 5)]), 13, 1.2), True, kb=112)
+def drops(d, rate, tone, k):
+    x = np.zeros(int((d + .2) * SR))
+    for t in rng.uniform(0, d, int(d * rate)):
+        i = int(t * SR); y = tone() * min(rng.pareto(2.2) + .15, 5) * k; x[i:i + len(y)] += y[:len(x) - i]
+    return x[:int(d * SR)]
+def tick(): n = int(.03 * SR); f = rng.uniform(1500, 5200); t = np.arange(n) / SR; return (np.sin(2 * np.pi * f * (t + 1.5 * t * t)) * .5 + rng.standard_normal(n) * .5) * np.exp(-t / rng.uniform(.0015, .006))
+metal = [hp(speed(I(f'impact-metal-light-00{i}'), 2.1), 1600)[:int(.12 * SR)] for i in range(5)]
+save('patter', seam(np.stack([mix(8.2, (drops(8.2, 90, tick, .1), 1, 0), (drops(8.2, 5, lambda: fade(metal[rng.integers(5)], 0, .06) * .5, .12), 1, 0), (hp(nz(8.2), 3500), .035, 0)) for _ in 'LR']), 7), True)
+D = .34; x = mix(D, (bp(nz(D), 700, 5200) * env(D, (0, 0), (.012, 1), (.06, .35), (.11, .5), (D, 0)), .7, 0), (hp(nz(D), 3000) * env(D, (0, 0), (.03, .5), (.12, .25), (D, 0)), .4, 0), (boom(.16, 240, 110, .03), .5, 0), (drops(D, 60, tick, .2), .6, .05)); save('splash', fade(x, .002, .1), kb=64)
 json.dump(meta, open(f'{OUT}/loops.json', 'w')); print(sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) // 1024, 'KB')

@@ -11,5 +11,6 @@ Made for this game by `scripts/sounds.py`: the recordings below cut, layered, fi
 | [25 CC0 bang / firework SFX](https://opengameart.org/content/25-cc0-bang-firework-sfx) | rubberduck | CC0 1.0 | shots, explosions |
 | [Wind](https://freesound.org/people/felix.blume/sounds/217506/) (edit by Porrumentzio for Blanket) | felix.blume | CC0 1.0 | `wind.mp3` |
 | [City](https://freesound.org/people/gezortenplotz/sounds/44796/) (edit by Porrumentzio for Blanket) | gezortenplotz | CC BY | `city.mp3`: cut and turned into a loop |
+| [Rain](https://freesound.org/people/alex36917/sounds/524605/) (edit by Porrumentzio for Blanket) | alex36917 | CC BY | `rain.mp3`: cut, evened out and turned into a loop |
 
 The licences are the ones stated by the packs' pages and by [Blanket's list](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md).

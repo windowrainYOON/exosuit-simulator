@@ -2,6 +2,7 @@
 //   engines   thrust (fire and torn air) + reactor + turbine: loudness, pitch and brightness follow the thrust, a little behind it
 //   air       a wind when slow, the rush of speed when fast; in a free fall only this is left
 //   city      hum and traffic: loud in the streets, dull and far from above, gone behind the engines
+//   rain      the street in the rain (softer from high up), and drops on the armour: a patter that turns into a hail with speed
 //   weapons   a charge that climbs, the shot (snap, body, push, the street answering), the beam's sizzle
 // What happens further off comes later, softer and duller. Works on a live or an offline context (at = its own time).
 export type SoundState = {
@@ -11,13 +12,14 @@ export type SoundState = {
   charge: [number, number]; chest: number; rocket: number; // 0..1, 0 = off (hands: left, right)
   beam: number; // 0..1: the chest beam burns
   slow: number; // 1 = real time
+  rain: number; // 0..1
 };
-export const LOOPS = ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'charge', 'sizzle'] as const;
-export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'servo', 'flaps', 'ring', 'lock'] as const;
+export const LOOPS = ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'charge', 'sizzle', 'rain', 'patter'] as const;
+export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'servo', 'flaps', 'ring', 'lock', 'splash'] as const;
 type Loop = (typeof LOOPS)[number]; export type Shot = (typeof SHOTS)[number];
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), up = (x: number, a: number, b: number) => { const q = cl((x - a) / (b - a)); return q * q * (3 - 2 * q); };
 /** Mix: everything against the engines at full thrust = 1. */
-export const MIX = { master: 0.85, engine: 0.62, air: 0.6, city: 0.85, shot: 0.95, charge: 0.95 };
+export const MIX = { master: 0.85, engine: 0.62, air: 0.6, city: 0.85, shot: 0.95, charge: 0.95, rain: 0.46 };
 
 /** Loudness, pitch and brightness of every layer in one state. spool = thrust in g as heard (lags the real one). */
 export function layers(s: SoundState, spool: number) {
@@ -32,7 +34,9 @@ export function layers(s: SoundState, spool: number) {
     rush: { g: MIX.air * 1.15 * up(v, 14, 110) * (1 + 0.5 * s.flaps), r: 0.72 + 0.55 * up(v, 20, 180) - 0.12 * s.flaps, f: 500 + 26 * v },
     city: { g: MIX.city * (0.16 + 0.84 * low) * (0.35 + 0.65 * s.built) * duck, r: 1, f: 350 + 9000 * low ** 2 },
     traffic: { g: MIX.city * 0.75 * (1 - up(s.height, 2, 90)) * s.built * duck, r: 1, f: 500 + 8000 * (1 - up(s.height, 0, 70)) },
-  } as Record<'thrust' | 'reactor' | 'turbine' | 'wind' | 'rush' | 'city' | 'traffic', { g: number; r: number; f: number }>;
+    rain: { g: MIX.rain * s.rain * (0.4 + 0.6 * low) * (1 - 0.35 * engines), r: 1, f: 2600 + 11000 * low },
+    patter: { g: MIX.rain * s.rain * (0.34 + 0.75 * up(v, 6, 70)) * (1 - 0.15 * engines), r: 0.94 + 0.5 * up(v, 8, 120), f: 5200 + 90 * v },
+  } as Record<'thrust' | 'reactor' | 'turbine' | 'wind' | 'rush' | 'city' | 'traffic' | 'rain' | 'patter', { g: number; r: number; f: number }>;
 }
 /** A sound d m away: how much softer, how much later (s), and how dull (Hz). */
 export const away = (d: number) => ({ g: 1 / (1 + (d / 45) ** 1.15), t: Math.min(d / 343, 1.6), f: 16000 / (1 + (d / 120) ** 1.3) + 260 });
@@ -56,7 +60,7 @@ export class Sound {
       src.buffer = b; src.loop = true; src.loopStart = a; src.loopEnd = z; gain.gain.value = 0; tone.type = 'lowpass'; tone.frequency.value = 800; tone.Q.value = 0.4;
       src.connect(tone).connect(gain).connect(to); src.start(0, a + offset); this.loops.set(key, { src, gain, tone });
     };
-    for (const n of ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic'] as const) add(n, n, this.bed);
+    for (const n of ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'rain', 'patter'] as const) add(n, n, this.bed);
     for (const [k, off] of [['chargeL', 0], ['chargeR', 1.3], ['chargeC', 2.1], ['chargeK', 0.7]] as const) add(k, 'charge', this.sfx, off);
     add('sizzle', 'sizzle', this.sfx); this.ready = true;
   }
@@ -92,8 +96,8 @@ export class Sound {
   turn(set: 'palm' | 'boom' | 'step', o: Parameters<Sound['play']>[1] = {}) { const i = (this.n[set] = (this.n[set] ?? 0) % 3 + 1); this.play(`${set}${i}` as Shot, o); }
   private strideAt = -9; private strideN = 0;
   /** A foot has landed: the step, then one motor carries the other leg over. It lasts just short of a step, so walk = low and slow, run = short and high. */
-  stride(run: number, at = this.ctx.currentTime) {
-    const since = at - this.strideAt, T = cl(since < 1 ? since : 0.56 - 0.22 * run, 0.26, 0.75); this.strideAt = at; this.turn('step', { g: 0.32 + 0.4 * run, at });
+  stride(run: number, at = this.ctx.currentTime, wet = 0) {
+    const since = at - this.strideAt, T = cl(since < 1 ? since : 0.56 - 0.22 * run, 0.26, 0.75); this.strideAt = at; this.turn('step', { g: 0.32 + 0.4 * run, at }); if (wet > 0) this.play('splash', { g: wet * (0.2 + 0.3 * run), r: 1.1 - 0.2 * run, at });
     if (run > 0.08 && since > 0.2) this.motor(T, run, at + 0.05);
   }
   /** One leg's motor, for a step of T s. */

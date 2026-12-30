@@ -57,4 +57,4 @@ SOFTWARE.
 
 ## Sounds
 
-- `public/sounds/`: made from recordings by Kenney, rubberduck and felix.blume (CC0 1.0) and gezortenplotz (`city.mp3`, Creative Commons Attribution). List with links: `public/sounds/CREDITS.md`.
+- `public/sounds/`: made from recordings by Kenney, rubberduck and felix.blume (CC0 1.0) and gezortenplotz (`city.mp3`) and alex36917 (`rain.mp3`), both Creative Commons Attribution. List with links: `public/sounds/CREDITS.md`.

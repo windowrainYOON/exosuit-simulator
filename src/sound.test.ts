@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { away, layers, LOOPS, SHOTS, Sound, type SoundState } from './sound';
-const S = (o: Partial<SoundState> = {}): SoundState => ({ ratio: 1, speed: 0, paused: false, mode: 'hover', onGround: false, height: 100, built: 1, flaps: 0, charge: [0, 0], chest: 0, rocket: 0, beam: 0, slow: 1, ...o });
+const S = (o: Partial<SoundState> = {}): SoundState => ({ ratio: 1, speed: 0, paused: false, mode: 'hover', onGround: false, height: 100, built: 1, flaps: 0, charge: [0, 0], chest: 0, rocket: 0, beam: 0, slow: 1, rain: 0, ...o });
 describe('sound', () => {
   it('has a file for everything, and a loop for every loop', () => {
     const loops = JSON.parse(readFileSync('public/sounds/loops.json', 'utf8'));
@@ -24,5 +24,11 @@ describe('sound', () => {
     q.length = 0; for (let k = 0; k < 6; k++) s.stride(1, 20 + k * 0.31); const run = q.filter((x) => x[0] === 'servo');
     expect(run[3][1].r!).toBeGreaterThan(walk[3][1].r! * 1.3); // the same pair of legs
     for (const [set, T] of [[walk, 0.52], [run, 0.31]] as const) expect(0.05 + 0.46 / set[3][1].r!).toBeLessThan(T + 0.06);
+  });
+});
+describe('rain', () => {
+  it('is heard only when it rains; the drops on the armour get louder with speed, the street softer from high up', () => {
+    const g = (o: Partial<SoundState>) => layers(S(o), 1); expect(g({}).rain.g + g({}).patter.g).toBe(0);
+    expect(g({ rain: 1, speed: 60 }).patter.g).toBeGreaterThan(g({ rain: 1 }).patter.g * 1.8); expect(g({ rain: 1, height: 0 }).rain.g).toBeGreaterThan(g({ rain: 1, height: 400 }).rain.g * 1.5);
   });
 });
