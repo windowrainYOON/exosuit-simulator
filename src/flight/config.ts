@@ -41,7 +41,7 @@ export const cfg = {
   cruiseEnterSpeed: 15, // m/s horizontal
   cruiseEnterTiltDeg: 60,
   cruiseExitSpeed: 8,
-  brakeHoverTime: 1, brakeHoverSpeed: Infinity, // the brake held this long (s) goes over into hover, at whatever speed (m/s: or only below one). Below landHeight it lands instead
+  brakeHoverTime: 2, brakeHoverSpeed: Infinity, // the brake held this long (s) goes over into hover, at whatever speed (m/s: or only below one). Below landHeight it lands instead
   brakeLead: 1, // it counts as the brake while the arms are pulled in at least this many times as far as up, down or apart: a loop, a roll, a turn with the thumbs swinging in is none
 
   standTiltDeg: 40, // out of cruise the suit stands up this far (deg from upright) before a lean can take it back in: still lying flat and fast, a hair of forward stick used to throw it straight back
