@@ -14,9 +14,9 @@ type Mode = Suit['mode'];
 /** Where a mission begins. spot: over the park (open), low over it, or above a roof. y: feet above that floor. */
 export type Start = { mode: 'hover' | 'ground' | 'cruise' | 'fall'; y: number; v?: number; up?: boolean; spot?: 'park' | 'roof'; at?: [x: number, z: number, heading: number] };
 /** One stage of a mission's way: a ring to fly through (flat: lying, for straight up and down), a spot to reach (mode: and to be in there), or something to do. */
-export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose };
+export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose; foes?: number }; // foes: a place where so many drones have to be shot down
 /** Practice targets: for one attack, moving ones for it, a wave on its way to a place, or free ones. */
-export type Drill = Kind | 'mbeam' | 'mmissile' | 'defend' | 'hunt' | 'calm'; // calm: none at all
+export type Drill = Kind | 'mbeam' | 'mmissile' | 'defend' | 'hunt' | 'calm' | 'call'; // calm: none at all; call: only those of an alarm (race.ts)
 
 /** What the missions look at. Filled by Track; `kills` by the host. */
 export type Look = {
@@ -261,6 +261,7 @@ export class Track {
   private pass(g: Gate) {
     const l = this.l, s = l.suit, a = this.at, b = s.pos;
     if (g.kind === 'do') { if (g.when!(s, l)) l.gate++; return; }
+    if (g.foes) { if (l.kills >= g.foes) { l.gate++; l.kills = 0; } return; }
     if (g.kind === 'spot') { if (Math.hypot(b.x - g.x, b.z - g.z) <= g.r && (!g.mode || s.mode === g.mode) && (g.mode === 'ground' || Math.abs(b.y - g.y) <= g.r)) l.gate++; return; }
     const n = g.flat ? [0, 1, 0] : [Math.sin(g.yaw), 0, Math.cos(g.yaw)], side = (p: Vector3) => (p.x - g.x) * n[0] + (p.y - g.y) * n[1] + (p.z - g.z) * n[2], u = side(a), w = side(b);
     if (u === w || Math.sign(u) === Math.sign(w)) return;

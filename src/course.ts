@@ -24,12 +24,24 @@ export class CourseView {
     const root = new THREE.Group(), a = flat({ opacity: 0.95, blending: THREE.NormalBlending }), b = flat({ opacity: 0.08 }), rim = new THREE.Mesh(this.torus[g.r > 12 ? 1 : 0], a), pane = new THREE.Mesh(this.disc, b);
     root.position.set(g.x, g.y, g.z); if (g.flat) root.rotation.x = Math.PI / 2; else root.rotation.y = g.yaw; root.scale.setScalar(g.r); root.add(rim, pane); return { root, mats: [a, b], rim, gate: g };
   }
+  private grid: THREE.LineSegments | null = null;
+  /** The height that must not be passed: a red grid around the suit, the clearer the closer he is. null: none. */
+  lid(y: number | null, at: THREE.Vector3) {
+    if (y === null) { if (this.grid) this.grid.visible = false; return; }
+    if (!this.grid) {
+      const N = 9, S = 14, p: number[] = [], c: number[] = [], f = (a: number, b: number) => Math.max(0, 1 - Math.hypot(a, b) / N) ** 1.4;
+      for (let i = -N; i <= N; i++) for (let k = -N; k < N; k++) { p.push(i * S, 0, k * S, i * S, 0, (k + 1) * S, k * S, 0, i * S, (k + 1) * S, 0, i * S); for (const v of [f(i, k), f(i, k + 1), f(k, i), f(k + 1, i)]) c.push(v, v * 0.16, v * 0.1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+      this.grid = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending })); this.grid.frustumCulled = false; this.root.add(this.grid);
+    }
+    const near = Math.max(0, 1 - Math.max(0, y - at.y) / 40); this.grid.visible = near > 0.02; this.grid.position.set(Math.round(at.x / 14) * 14, y, Math.round(at.z / 14) * 14); (this.grid.material as THREE.LineBasicMaterial).opacity = 0.15 + 0.85 * near;
+  }
   /** Once per frame. */
   update(dt: number, way: { gates: Gate[]; at: number } | null, base: { x: number; z: number } | null, calm: boolean) {
     this.t += dt; this.gone = Math.max(0, this.gone - dt / 0.6);
     if ((way?.gates ?? null) !== this.of) {
       this.of = way?.gates ?? null; for (const i of this.items) { this.root.remove(i.root); i.mats.forEach((m) => m.dispose()); } this.gone = 0; this.was = way?.at ?? 0;
-      this.items = (way?.gates ?? []).map((g) => { const i = g.kind === 'spot' ? this.column(g.r, 60) : this.ring(g); if (g.kind === 'spot') i.root.position.set(g.x, 0, g.z); i.gate = g; this.root.add(i.root); return i; });
+      this.items = (way?.gates ?? []).map((g) => { const i = g.kind === 'spot' ? this.column(g.r * (g.foes ? 0.35 : 1), g.foes ? g.y + 40 : 60) : this.ring(g); if (g.kind === 'spot') i.root.position.set(g.x, g.foes ? 0 : g.y, g.z); i.gate = g; this.root.add(i.root); return i; });
     }
     if (way && way.at !== this.was) { this.gone = way.at > this.was ? 1 : 0; this.was = way.at; }
     const beat = calm ? 0.5 : 0.5 + 0.5 * Math.sin(this.t * 5), next = way ? way.gates.findIndex((g, i) => i >= way.at && g.kind !== 'do') : -1;

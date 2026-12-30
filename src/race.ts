@@ -2,14 +2,15 @@
 // real houses); raceui.ts shows it. The rings are the ones of the training missions (missions.ts), so is the tracking.
 import { DT } from './flight/config';
 import type { Suit } from './flight';
-import { EVERY, type Mission, resume, run, type Start, Track, way } from './missions';
+import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
 
 /** s added for a ring flown past; s from a crash to going on at the last ring (the clock runs). */
-export const PENALTY = 3, BACK = 1.1;
+export const PENALTY = 3, BACK = 1.1, SEEN = 1.8; // SEEN: s above the lid until he is found out
 export const MEDALS = ['금', '은', '동'] as const;
 /** A course belongs to one map. */
 export type RaceMap = 'manhattan' | 'canyon';
-export type Course = { id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
+/** An alarm: places to land at, drones to shoot down. A low run: under `lid` m above the line of the rings, or he is seen. */
+export type Course = { kind?: 'alarm' | 'low'; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
 /** Best run: the time and the clock at every ring. */
 export type Best = { t: number; at: number[] };
 
@@ -31,12 +32,21 @@ const CREEK0: [number, number, number] = [1430, 440, -2285];
 const CREEK: [number, number, number][] = [[1268, 350, -2240], [1122, 285, -2222], [996, 262, -2219], [882, 238, -2176], [820, 218, -2064], [842, 203, -1950], [872, 186, -1836], [780, 167, -1767], [693, 160, -1679], [661, 148, -1570], [563, 131, -1500], [462, 120, -1445], [386, 115, -1344], [327, 111, -1230], [270, 104, -1116], [201, 96, -1014], [148, 90, -900], [88, 85, -786], [38, 81, -672], [30, 78, -546], [30, 75, -420], [52, 78, -310], [82, 80, -205], [78, 76, -100], [10, 66, -30], [-85, 56, -10], [-165, 49, -20], [-245, 45, -62], [-342, 42, -120], [-440, 40, -195], [-560, 40, -262]];
 const course = (map: RaceMap, id: string, name: string, about: string, medals: Course['medals'], from: [number, number, number], pts: [number, number, number][], r: number): Course => ({ id, map, name, about, medals,
   m: run({ id, title: name, start: { mode: 'hover', y: from[1], at: [from[0], from[2], Math.atan2(pts[0][0] - from[0], pts[0][2] - from[2])] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: way(from, pts, r) }, '고리') });
+const call = (x: number, y: number, z: number, foes: number): Gate => ({ kind: 'spot', x, y, z, r: 40, yaw: 0, foes, text: '드론을 격추하세요' }), land = (x: number, z: number, r: number): Gate => ({ kind: 'spot', x, y: 0, z, r, yaw: 0, mode: 'ground', text: '빛기둥 안에 착지하세요' });
+// Columbus Circle, Times Square, Bryant Park, 42nd Street, above Park Avenue, Grand Army Plaza, Sheep Meadow.
+const ALARM: Gate[] = [call(-250, 90, 520, 2), land(-46, 1640, 20), call(330, 75, 2060, 3), land(645, 1993, 20), call(860, 330, 1690, 3), land(500, 600, 22), call(0, 90, 0, 4)];
+// Down the river from the east, then up the side canyon to flat ground.
+const LOW: [number, number, number][] = [[3672, 39, 1084], [3270, 39, 884], [2910, 38, 632], [2544, 38, 373], [2178, 37, 115], [1860, 37, -60], [1507, 38, -214], [1092, 38, -320], [648, 38, -347], [300, 42, -98], [190, 62, -72], [122, 95, -128], [84, 92, -215], [36, 80, -400], [38, 78, -600]];
 export const COURSES: Course[] = [
   course('manhattan', 'midtown', '도심 타임어택', '센트럴파크에서 7번가, 타임스스퀘어, 42번가, 5번가를 돌아 공원으로. 고리 21개, 4.3 km.', [80, 95, 120], START, MIDTOWN, 11.5),
   course('manhattan', 'skyline', '마천루 타임어택', '지붕 위 240 m. 공원에서 초고층 건물 사이를 지나 크라이슬러 빌딩을 돌아옵니다. 고리 24개, 3.8 km.', [85, 97, 120], SKY0, SKYLINE, 14),
   course('canyon', 'river', '강과 절벽 타임어택', '강 위를 낮게 날다가 골짜기를 빠져나와 붉은 절벽 위로 솟구칩니다. 고리 22개, 4.8 km.', [97, 112, 140], RIVER0, RIVER, 16),
   course('canyon', 'creek', '골짜기 내려가기', '고원에서 뛰어들어 굽이진 옆 골짜기를 따라 강까지 내려갑니다. 고리 31개, 3.8 km.', [87, 98, 118], CREEK0, CREEK, 15),
+  { id: 'alarm', kind: 'alarm', map: 'manhattan', name: '긴급 출동', about: '도시 곳곳에서 신호가 일곱 번 뜹니다. 빛기둥이 선 곳의 드론을 격추하거나 그 자리에 착지하세요. 드론은 멀리서 미사일로 맞혀도 됩니다.', medals: [210, 270, 360],
+    m: run({ id: 'alarm', title: '긴급 출동', start: { mode: 'hover', y: 60, at: [60, -260, -0.38] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: ALARM }, '신호') },
+  { ...course('canyon', 'low', '저공 침투', '강을 따라 낮게 숨어 들어가 옆 골짜기의 빛기둥에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 5.0 km.', [115, 140, 180], [3888, 40, 1147], LOW, 20), kind: 'low', lid: 38 },
 ];
+{ const c = COURSES[COURSES.length - 1]; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
 export const courseOf = (id: string | null) => COURSES.find((c) => c.id === id) ?? null;
 
 export type Medal = 0 | 1 | 2 | null;
@@ -50,23 +60,34 @@ export function readBest(raw: string | null, c: Course): Best | null {
 
 /** One run, watched step by step. */
 export class Run {
-  t = 0; at: number[] = []; crashes = 0; back = 0; readonly track: Track;
+  t = 0; at: number[] = []; crashes = 0; back = 0; seen = 0; caught = 0; // seen: 0..1, how far he is found out; caught: how often
+  readonly track: Track;
   constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); this.track.begin(c.m); }
   get gate() { return this.track.l.gate; }
   get missed() { return this.track.l.missed; }
   get done() { return this.gate >= this.c.m.course!.length; }
+  /** A low run: the height not to pass here, on the line between the last ring and the next. */
+  get lid(): number | null {
+    const c = this.c, w = c.m.course!, b = w[Math.min(this.gate, w.length - 1)], p = this.suit.pos; if (!c.lid) return null;
+    const a = this.gate ? w[this.gate - 1] : { x: c.m.start.at![0], y: c.m.start.y, z: c.m.start.at![1] }, dx = b.x - a.x, dz = b.z - a.z, u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+    return a.y + (b.kind === 'spot' ? 0 : b.y - a.y) * u + c.lid; // on the way down to the landing: as at the last ring
+  }
+  /** What to do now, in words. */
+  get hint() { const g = this.c.m.course![this.gate]; return !g ? '' : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
   /** After every physics step. 'ring' / 'miss': one more behind; 'back': put the suit at `place()`. */
-  tick(): 'ring' | 'miss' | 'back' | null {
+  tick(): 'ring' | 'miss' | 'back' | 'seen' | null {
     if (this.done) return null;
     this.t += DT; const g = this.gate, m = this.missed, s = this.suit;
     if (this.back > 0) { this.back -= DT; if (this.back > 0) return null; this.back = 0; return 'back'; }
-    if (s.crashed || s.hardLanded) { this.crashes++; this.back = BACK; return null; }
+    if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm')) { // where he has to land, a hard landing is one
+      this.crashes++; this.back = BACK; return null; }
+    const lid = this.lid; if (lid !== null) { this.seen = Math.max(0, this.seen + (s.pos.y > lid ? DT / SEEN : -DT / 3)); if (this.seen >= 1) { this.seen = 0; this.caught++; this.back = BACK; return 'seen'; } }
     this.track.tick(); if (this.gate === g) return null;
     const miss = this.missed > m; if (miss) this.t += PENALTY;
     this.at.push(this.t); return miss ? 'miss' : 'ring';
   }
   /** Where the run goes on after a crash: flying, at the last ring, towards the next. */
-  place(): Start { const g = this.gate; return g ? { ...resume(this.c.m, g).start, mode: 'cruise', v: 40 } : this.c.m.start; }
+  place(): Start { const g = this.gate, w = this.c.m.course!, a = w[g - 1], b = w[g]; if (a?.kind === 'spot') return { mode: 'hover', y: Math.max(a.y, 25), at: [a.x, a.z, b ? Math.atan2(b.x - a.x, b.z - a.z) : 0] }; return g ? { ...resume(this.c.m, g).start, mode: 'cruise', v: 40 } : this.c.m.start; }
   /** After the suit was put somewhere: the jump is no flight through a ring. */
-  placed() { const { gate, missed } = this; this.track.begin(this.c.m); this.track.l.gate = gate; this.track.l.missed = missed; }
+  placed() { const { gate, missed } = this, k = this.track.l.kills; this.track.begin(this.c.m); this.track.l.gate = gate; this.track.l.missed = missed; this.track.l.kills = k; }
 }

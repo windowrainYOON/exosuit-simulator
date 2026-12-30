@@ -19,7 +19,7 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { cfg, DT } from './flight/config';
 import { fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
 import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
-import { type Drill, type Kind, type Mission, stage, type Start } from './missions';
+import { type Drill, type Gate, type Kind, type Mission, stage, type Start } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
@@ -464,7 +464,7 @@ function respawnEnemy(i: number) {
 // Practice targets of the flight training: the first DRILL_N hostiles stand near the aim, at the range of the attack to learn, in
 // plain sight; the first ones still, later ones drifting. Out of sight or left behind, they come back in front. All others are
 // away while one attack is taught; in the free practice ('hunt') they are back, the first few still easy.
-const DRILL_N = 6, DRILL = { beam: [120, 190, 3], missile: [650, 950, 3], chest: [110, 130, 3], rocket: [800, 1200, 1], hunt: [130, 260, 4], mbeam: [120, 200, 3], mmissile: [650, 950, 3], defend: [330, 380, 6], calm: [0, 0, 0] } as const; // m from, to, how many
+const DRILL_N = 6, DRILL = { beam: [120, 190, 3], missile: [650, 950, 3], chest: [110, 130, 3], rocket: [800, 1200, 1], hunt: [130, 260, 4], mbeam: [120, 200, 3], mmissile: [650, 950, 3], defend: [330, 380, 6], calm: [0, 0, 0], call: [0, 0, 0] } as const; // m from, to, how many
 const EASY_HUNT = 4; // of the 8 in the last mission
 let drill: Drill | null = null, drillKills = 0, drillN = 0; // drillN: placed so far
 const wave = { sent: 0, wait: 0, leaks: 0 }; // defence: drones sent so far, s to the next group, those that got through
@@ -493,6 +493,15 @@ function tendRaid(dt: number) {
   if (wave.sent >= b.n || wave.wait > 9) return;
   const free = [0, 1, 2, 3, 4, 5].filter((i) => !alive(i)), n = Math.min(b.n - wave.sent, wave.sent < 4 ? 2 : 3, free.length); if (!n) return;
   for (let k = 0; k < n; k++) { wave.sent++; placeRaider(free[k]); respawnAt[free[k]] = 0; } wave.wait = 11;
+}
+/** An alarm: its drones circle the place, in sight from afar. */
+let callAt: Gate | null = null;
+function placeCall(g: Gate) {
+  callAt = g; for (let k = 0; k < g.foes!; k++) { const a = (k / g.foes!) * Math.PI * 2; enemies[k].set(g.x + Math.sin(a) * 26, g.y + (k % 2 ? 5 : -3), g.z + Math.cos(a) * 26); respawnAt[k] = 0; easy[k] = 0.25; drones.place(k, enemies[k], star, k % 3 === 2 ? 'lifter' : 'quad'); drones.list[k].easy = 0.25; }
+}
+function tendCall() {
+  const g = callAt; if (!g) return;
+  for (let k = 0; k < (g.foes ?? 0); k++) { if (!alive(k)) continue; const d = drones.list[k], x = d.pos.x - g.x, z = d.pos.z - g.z, r = Math.hypot(x, z) || 1; d.face = Math.atan2(x, z) + Math.PI / 2 + Math.max(-1, Math.min(1, (r - 26) / 12)); }
 }
 function placeTarget(i: number) {
   if (drill === 'defend') return false;
@@ -529,7 +538,7 @@ function setDrill(k: Drill | null) {
 }
 /** Lost targets come back in front: behind the view, out of range or hidden for 3 s. A press for the sniper shot brings its target to the zoomed view. */
 function tendDrill(dt: number) {
-  if (drill === 'defend') { tendRaid(dt); return; }
+  if (drill === 'defend') { tendRaid(dt); return; } if (drill === 'call') { tendCall(); return; }
   if (!drill || drill === 'hunt') return;
   const f = camera.getWorldDirection(new THREE.Vector3()), [d0, d1, n] = DRILL[drill], aim = aimRay();
   for (let i = 0; i < n; i++) {
@@ -551,7 +560,7 @@ function moveEnemies(dt: number) {
     if (drones.isFilm(i) && (training.now || race.on) && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
     drones.step(i, e, star, dt, easy[i] < 1);
     const d = Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z);
-    if (drill !== 'defend' && d > (drones.isFilm(i) ? 900 : 5000) && (!drones.isFilm(i) || suit.vel.length() < 40)) respawnEnemy(i); // a film drone left behind catches up once he is slower
+    if (drill !== 'defend' && drill !== 'call' && d > (drones.isFilm(i) ? 900 : 5000) && (!drones.isFilm(i) || suit.vel.length() < 40)) respawnEnemy(i); // a film drone left behind catches up once he is slower
   });
 }
 const enemyGeo = new THREE.BufferGeometry().setFromPoints(enemies);
@@ -693,12 +702,12 @@ function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
   if (by === 'missile' || by === 'rocket') buzz(0.25 + 0.6 * Math.max(0, near), 0.4, 160); // the beams' own kick is felt already
   const at = enemies[i].clone();
-  training.hit(by); if (drill) drillKills++;
+  training.hit(by); race.hit(); if (drill) drillKills++;
   const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
   if (by !== 'missile' && by !== 'rocket' && wreck) audio?.turn('boom', { ...heard(at), g: 0.6, r: 1.35 }); // burnt through: a smaller, sharper burst
   if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
   if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
-  respawnAt[i] = drill === 'defend' ? Infinity : performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
+  respawnAt[i] = drill === 'defend' || drill === 'call' ? Infinity : performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
 /** The lock closest to the aim within `range` m, `not` left out. */
@@ -1212,7 +1221,7 @@ function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
 /** The next ring or place in the view: a diamond with its distance; off the screen an arrow at the edge points to it. */
 function drawGoal(c: CanvasRenderingContext2D, W: number, H: number) {
   const way = goals(), g = way && way.gates[way.at]?.kind !== 'do' ? way.gates[way.at] : null, b = training.base; if (!g && !b) return;
-  const p = g ? new THREE.Vector3(g.x, g.kind === 'spot' ? 6 : g.y, g.z) : new THREE.Vector3(b!.x, 14, b!.z), d = p.distanceTo(suit.pos), v = p.clone().applyMatrix4(camera.matrixWorldInverse), q = p.clone().project(camera), col = g ? '#8dffb0' : '#7cc9ff';
+  const p = g ? new THREE.Vector3(g.x, g.kind === 'spot' ? Math.max(6, g.y) : g.y, g.z) : new THREE.Vector3(b!.x, 14, b!.z), d = p.distanceTo(suit.pos), v = p.clone().applyMatrix4(camera.matrixWorldInverse), q = p.clone().project(camera), col = g ? '#8dffb0' : '#7cc9ff';
   const on = v.z < 0 && Math.abs(q.x) < 0.94 && Math.abs(q.y) < 0.86, t = `${Math.round(d)} m`; c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.5; c.textAlign = 'center';
   if (on) { const x = ((q.x + 1) / 2) * W, y = ((1 - q.y) / 2) * H; c.beginPath(); c.moveTo(x, y - 9); c.lineTo(x + 8, y); c.lineTo(x, y + 9); c.lineTo(x - 8, y); c.closePath(); c.stroke(); c.fillText(g ? t : `기지 ${t}`, x, y + 23); return; }
   const a = Math.atan2(-v.y, v.x), rx = W * 0.3, ry = H * 0.27, x = W / 2 + Math.cos(a) * rx, y = H * 0.48 + Math.sin(a) * ry; c.save(); c.translate(x, y); c.rotate(a);
@@ -1398,7 +1407,7 @@ const training: Training = new Training({
 // Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons, no slow motion.
 const race: RaceUI = new RaceUI({
   suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
-  begin: () => { training.end(); setDrill('calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
+  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(c.kind === 'alarm' ? 'call' : 'calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
@@ -2332,7 +2341,7 @@ function frame(now: number) {
     lampLights.forEach((l, i) => { const v = city!.lampAt[i]; l.position.set(v.x, v.y, v.z); l.intensity = v.w * 22; });
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
-  course.update(paused ? 0 : real, goals(), training.base, calmMotion);
+  course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion);
   drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (city && post) {
     // the eye: how sunny is it where one looks?
