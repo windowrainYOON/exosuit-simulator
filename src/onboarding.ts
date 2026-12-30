@@ -217,7 +217,7 @@ export class Training {
     }
     if (paused) return;
     const inp = this.h.input();
-    if (this.state === 'sum') { if ((this.stateT -= dt) <= 0) this.end(); else this.draw(dt, inp); return; }
+    if (this.state === 'sum') { if ((this.stateT -= dt) <= 0) { if (this.nextChapter()) this.skipCourse(); else this.end(); } else this.draw(dt, inp); return; }
     const m = this.now!, l = this.track.l, task = !!m.task;
     if (this.state === 'done') { if ((this.stateT -= dt) <= 0) this.next(); else this.draw(dt, inp); return; }
     if (this.state === 'lost') { if ((this.stateT -= dt) <= 0) { const k = l.kills, over = l.missed > (m.miss ?? Infinity) || (m.defend && l.leaks >= m.defend.leaks); this.go(m.id, true, over ? 0 : l.gate, over ? 0 : this.time); if (!over) l.kills = k; } return; }

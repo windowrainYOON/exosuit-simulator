@@ -1465,7 +1465,7 @@ const settings = new Settings(() => [
     { kind: 'flag', name: '힘 화살표', key: 'J', get: () => dbgGroup.visible, set: (v) => (dbgGroup.visible = v) }, { kind: 'do', name: '세부 값 조정 (튜닝)', key: 'G', act: () => { if (!gui) toggleGui(); } },
   ] },
 ], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
-const pcUI: PcUI = new PcUI({ on: () => pcOn() && !mobile, paused: () => paused, pause: (v) => (paused = v), panel: () => settings.open || training.open || race.open || paintUI.open || padUI.menu || !!gui, settings: () => settings.show(true), missions: () => race.list(), say }, renderer.domElement);
+const pcUI: PcUI = new PcUI({ on: () => pcOn() && !mobile, paused: () => paused, pause: (v) => (paused = v), panel: () => settings.open || training.open || race.open || paintUI.open || padUI.menu || !!gui, settings: () => settings.show(true), missions: () => race.list(), lessons: wild ? null : () => { race.stop(); training.show(true); }, say }, renderer.domElement);
 if (pcOn() && !mobile && !params.has('nocard')) pcUI.show();
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 document.getElementById('mis')!.addEventListener('click', () => race.list());
