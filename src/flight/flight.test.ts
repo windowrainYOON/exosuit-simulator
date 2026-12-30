@@ -321,11 +321,15 @@ describe('feel fixes', () => {
     for (const r of [a, b, c]) { expect(r.g).toBeLessThan(cfg.stopMaxG + 0.05); expect(r.v).toBeLessThan(1); expect(r.dy).toBeLessThan(2); }
     expect(b.g).toBeGreaterThan(8); expect(a.d).toBeLessThan(b.d); expect(b.d).toBeLessThan(80); expect(c.d).toBeGreaterThan(300);
   });
-  it('the brake held up high goes over into hover near 60 km/h, keeps its height and stops; a tap does not', () => {
-    const s = cruiseAt(50), y0 = s.pos.y; let v = 0; for (let i = 0; i < 1200 && s.mode === 'cruise'; i++) { v = s.vel.length(); s.step({ ...ZERO_INPUT, lx: 0.7, rx: -0.7 }); }
-    expect(s.mode).toBe('hover'); expect(v * 3.6).toBeGreaterThan(56); expect(v * 3.6).toBeLessThan(73);
-    run(s, { lx: 0.7, rx: -0.7 }, 3); expect(s.mode).toBe('hover'); expect(s.vel.length()).toBeLessThan(1); expect(Math.abs(s.pos.y - y0)).toBeLessThan(3);
-    const t = cruiseAt(17); run(t, { lx: 0.7, rx: -0.7 }, 0.25); expect(t.mode).toBe('cruise');
+  it('the brake held for a second high up goes over into hover at any speed, keeps its height and stops; a shorter one does not', () => {
+    for (const V of [90, 50, 30]) {
+      const s = cruiseAt(V), y0 = s.pos.y; run(s, { lx: 0.7, rx: -0.7 }, 0.9); expect(s.mode).toBe('cruise'); run(s, { lx: 0.7, rx: -0.7 }, 0.2); expect(s.mode).toBe('hover');
+      run(s, { lx: 0.7, rx: -0.7 }, 4); expect(s.mode).toBe('hover'); expect(s.vel.length()).toBeLessThan(1); expect(Math.abs(s.pos.y - y0)).toBeLessThan(2);
+      const t = cruiseAt(V); for (let k = 0; k < 4; k++) { run(t, { lx: 0.7, rx: -0.7 }, 0.8); run(t, { lx: -0.7, rx: 0.7 }, 0.8); } expect(t.mode).toBe('cruise');
+    }
+  });
+  it('a loop, a turn and a barrel roll with the thumbs swinging inward are no brake', () => {
+    for (const h of [{ ly: -1, ry: -1, lx: 0.4, rx: -0.4 }, { ly: 1, ry: -1, lx: 0.8, rx: -0.8 }, { ry: -0.85, lx: 0.2, rx: -0.3 }]) { const s = cruiseAt(70); for (let k = 0; k < 150; k++) { s.step({ ...ZERO_INPUT, ...h }); expect(s.mode).toBe('cruise'); } }
   });
   describe('lands by itself', () => {
     const low = (h: number, v = 40) => { const s = cruiseAt(v); s.pos.y = h; return s; };

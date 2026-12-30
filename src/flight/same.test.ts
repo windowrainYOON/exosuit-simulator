@@ -3,9 +3,9 @@ import { expect, it } from 'vitest';
 import { armThrottle, cfg } from './index';
 import { fly, thumbs, type Start } from '../../archive/flight-2026-12-30/compare';
 const STARTS: Start[] = [{ mode: 'hover', y: 60, v: 0 }, { mode: 'cruise', y: 300, v: 50 }, { mode: 'cruise', y: 60, v: 40 }, { mode: 'ground', y: 1.439, v: 0 }, { mode: 'fall', y: 400, v: 30 }, { mode: 'cruise', y: 50, v: 35, town: true }, { mode: 'hover', y: 40, v: 0, town: true }, { mode: 'cruise', y: 30, v: 40, water: true }];
-const FIX = { brakePitchDz: 0, standTiltDeg: 181 }; // what was mended since: switched off, every number must agree
+const FIX = { brakePitchDz: 0, standTiltDeg: 181, brakeHoverTime: 0.4, brakeHoverSpeed: 60 / 3.6, brakeLead: 0 }; // what was mended since: switched off, every number must agree
 it('flies exactly as before', () => {
-  const now = { brakePitchDz: cfg.brakePitchDz, standTiltDeg: cfg.standTiltDeg }; Object.assign(cfg, FIX);
+  const now = Object.fromEntries(Object.keys(FIX).map((k) => [k, cfg[k as keyof typeof FIX]])); Object.assign(cfg, FIX);
   const seen: Record<string, number> = {}; let n = 0;
   for (let k = 0; k < 160; k++) { const { diff } = fly(STARTS[k % STARTS.length], 3600, 1000 + k, thumbs(), (s) => { n++; seen[s.mode] = (seen[s.mode] ?? 0) + 1; for (const f of ['vClimb', 'looping', 'rollArmed', 'stopping', 'autoLand', 'gcas', 'slam', 'launched', 'jumped', 'hardLanded', 'softLanded', 'crashed', 'wallBraking', 'running', 'rolling', 'braked'] as const) if (s[f]) seen[f] = (seen[f] ?? 0) + 1; }); expect(diff.slice(0, 1), `run ${k}`).toEqual([]); }
   Object.assign(cfg, now);

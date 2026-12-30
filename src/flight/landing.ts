@@ -39,7 +39,8 @@ export function landForce(suit: State, force: Vector3) {
 /** Watches for a slow-down that means landing, and for the hands that call the landing off. */
 export function landWatch(suit: State, inp: Input, dt: number) {
   const V = suit.vel.length(); suit.slowRate += ((V - suit.lastV) / dt - suit.slowRate) * Math.min(1, dt * 8); suit.lastV = V;
-  suit.brakeT = suit.mode === 'cruise' && !suit.vClimb && armThrottle(inp.lx, inp.rx) < -0.15 ? suit.brakeT + dt : 0;
+  const inward = -armThrottle(inp.lx, inp.rx), other = Math.max(Math.abs(inp.ly + inp.ry), Math.abs(inp.ly - inp.ry)) / 2;
+  suit.brakeT = suit.mode === 'cruise' && !suit.vClimb && inward > 0.15 && inward >= cfg.brakeLead * other && !(suit.rollArmed && cfg.brakeLead) ? suit.brakeT + dt : 0;
   const h = suit.pos.y - cfg.comHeight - floorBelow(suit);
   if (suit.water || suit.slam || suit.stun > 0 || suit.stopping || suit.onGround || (suit.mode !== 'cruise' && suit.mode !== 'hover')) { if (suit.mode !== 'hover' || !suit.onGround) suit.autoLand = false; suit.slowT = 0; suit.fromFast = false; return; }
   if (suit.autoLand) {
