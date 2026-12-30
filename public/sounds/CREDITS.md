@@ -5,12 +5,15 @@ Made for this game by `scripts/sounds.py`: the recordings below cut, layered, fi
 | Source | Author | Licence | Used in |
 | --- | --- | --- | --- |
 | [Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) | Kenney | CC0 1.0 | engines, weapons, explosions |
-| [Impact Sounds](https://kenney.nl/assets/impact-sounds) | Kenney | CC0 1.0 | steps, landings, flaps, a click in the leg motor |
+| [Impact Sounds](https://kenney.nl/assets/impact-sounds) | Kenney | CC0 1.0 | steps, landings, flaps |
 | [50 CC0 Sci-Fi SFX](https://opengameart.org/content/50-cc0-sci-fi-sfx) | rubberduck | CC0 1.0 | weapons, explosions |
 | [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2) | rubberduck | CC0 1.0 | traffic, thunder, stones, air |
 | [25 CC0 bang / firework SFX](https://opengameart.org/content/25-cc0-bang-firework-sfx) | rubberduck | CC0 1.0 | shots, explosions |
 | [Wind](https://freesound.org/people/felix.blume/sounds/217506/) (edit by Porrumentzio for Blanket) | felix.blume | CC0 1.0 | `wind.mp3` |
 | [City](https://freesound.org/people/gezortenplotz/sounds/44796/) (edit by Porrumentzio for Blanket) | gezortenplotz | CC BY | `city.mp3`: cut and turned into a loop |
 | [Rain](https://freesound.org/people/alex36917/sounds/524605/) (edit by Porrumentzio for Blanket) | alex36917 | CC BY | `rain.mp3`: cut, evened out and turned into a loop |
+| [Electric Charge + Shot](https://freesound.org/people/Teh_Bucket/sounds/518739/) (copy from [space-station-14](https://github.com/space-wizards/space-station-14)) | Teh_Bucket, from works by dylanperitz, satanicupsman, CaptainGusterd, arightwizard, BigKahuna360, michael_grinnell, weaveofkev, MichelleGrobler, Alex_John73, sandyrb (CC BY 4.0) and breo2012 | CC BY 3.0 | `charge.mp3`: the charge alone, its climb taken out, turned into a loop |
+| [Hydraulic press](https://freesound.org/people/chainsaw_dinner_party/sounds/403075/) (copy from space-station-14, extended by EmoGarbage404) | chainsaw_dinner_party | CC0 1.0 | `servo.mp3`: the leg motor |
+| [Retro Arcade Sounds Pack](http://www.themotionmonkey.co.uk/free-resources/retro-arcade-sounds/) | The Motion Monkey | CC0 1.0 | `servo.mp3`: the hiss at its end |
 
 The licences are the ones stated by the packs' pages and by [Blanket's list](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md).

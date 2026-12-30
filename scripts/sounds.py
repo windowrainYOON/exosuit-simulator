@@ -1,9 +1,10 @@
 """Bakes public/sounds/*.mp3 from free recordings, layered and shaped here (sources and licences: public/sounds/CREDITS.md).
-Usage: python3 scripts/sounds.py <atomcut-library checkout> <blanket checkout> public/sounds   (numpy, scipy, ffmpeg)
+Usage: python3 scripts/sounds.py <atomcut-library checkout> <blanket checkout> <more> public/sounds   (numpy, scipy, ffmpeg)
+<more>: a folder with hydraulic_press.ogg and charge_fire.ogg (space-station-14, Resources/Audio/Effects) and Hydraulic2.wav (Retro Arcade Sounds Pack).
 Loops carry PAD s of their own other end on both sides, so a decoder's delay cannot open a gap: loop from PAD to PAD + length."""
 import subprocess, sys, json, os, numpy as np
 from scipy.signal import butter, sosfilt, sosfiltfilt, fftconvolve
-SRC, BLANKET, OUT = sys.argv[1:4]; SR = 44100; PAD = .12; rng = np.random.default_rng(7); os.makedirs(OUT, exist_ok=True)
+SRC, BLANKET, MORE, OUT = sys.argv[1:5]; SR = 44100; PAD = .12; rng = np.random.default_rng(7); os.makedirs(OUT, exist_ok=True)
 def rd(path, ch=1):
     r = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-ac', str(ch), '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True, check=True)
     x = np.frombuffer(r.stdout, np.float32).astype(float); return x if ch == 1 else x.reshape(-1, ch).T
@@ -65,7 +66,13 @@ city = rd(f'{BLANKET}/data/resources/sounds/city.ogg', 2); save('city', seam(cit
 hw = rd(f'{SRC}/packs/opengameart-{S2}/audio/sfx100v2-loop-highway.m4a', 2); save('traffic', seam(lp(hw, 5500), hw.shape[1] / SR - .9, .8), True)
 # --- weapons. Charge: a rising loop, its pitch is played by the game; fire: snap, body, push, city tail.
 c = sum(np.sin(2 * np.pi * f * T(4)) / k for k, f in enumerate((110, 165, 220.5, 330.25, 441, 659.5), 1)); c *= 1 + .3 * np.sin(2 * np.pi * 27 * T(4))
-D = 4.; save('charge', seam(mix(5, (rep(c, 5), .55, 0), (rep(bp(K('engine-circular-001'), 300, 5000), 5), .5, 0), (crackle(5, 60), .35, 0)), 4, .5), True, kb=80)
+# The charge: the whine of a real electric charger. It climbs in the recording; played at the inverse of its own pitch it stands still, so that it loops.
+seg = rd(f'{MORE}/charge_fire.ogg')[int(.05 * SR):int(1. * SR)]; n, hop, tr = 4096, 512, []
+for i in range(0, len(seg) - n, hop):
+    P = np.abs(np.fft.rfft(seg[i:i + n] * np.hanning(n), 4 * n)); f = np.fft.rfftfreq(4 * n, 1 / SR); w = (f > (1700 if not tr else tr[-1] * .96)) & (f < (9000 if not tr else tr[-1] * 1.06)); tr.append(f[w][P[w].argmax()])
+pit = np.interp(np.arange(len(seg)), np.arange(len(tr)) * hop + n / 2, tr); at, q = [], 0.
+while q < len(seg) - 2: at.append(q); q += tr[0] / pit[int(q)]
+x = hp(np.interp(at, np.arange(len(seg)), seg), 700); x = seam(x, len(x) / SR - .32, .3)[0]; save('charge', seam(np.tile(x, 8), len(x) * 6 / SR, .05), True, 0.37)
 for i, (a, r) in enumerate((('laser-large-002', .82), ('laser-large-003', .86), ('laser-large-004', .78)), 1):
     x = mix(.9, (speed(K(a), r), .75, 0), (hp(O(B25, 'shot-02'), 500), .35, 0), (boom(.5, 210, 58, .11), .75, 0), (speed(O(SC, 'explosion-02'), 1.25), .4, .01), (crackle(.5, 220) * np.exp(-T(.5) / .12), .3, .01)); save(f'palm{i}', fade(room(sat(x, 1.6), 1.1, .30), b=.4))
 x = mix(2.6, (speed(K('laser-large-000'), .5), .7, 0), (K('low-frequency-explosion-000'), .9, 0), (speed(K('explosion-crunch-004'), .8), .6, .02), (O(B25, 'cannon-01'), .6, 0), (boom(1.4, 170, 34, .42, .16), 1., 0)); save('chest', fade(room(sat(x, 2.), 2.4, .42, 2200), b=.8), kb=112)
@@ -81,12 +88,10 @@ x = mix(2.2, (I('impact-plate-heavy-001'), .8, 0), (I('impact-metal-heavy-001'),
 x = mix(.8, (I('impact-plate-medium-000'), .7, 0), (I('impact-metal-medium-001'), .22, .003), (boom(.4, 110, 45, .09), .7, 0)); save('land', fade(sat(x, 1.4), b=.2), kb=80)
 for i, m in enumerate(('plate-light-000', 'plate-light-001', 'plate-medium-001'), 1):
     x = mix(.34, (I(f'impact-{m}'), .7, 0), (I(f'footstep-concrete-00{i - 1}'), .7, 0), (bp(I(f'impact-metal-light-00{i % 2}'), 900, 4500), .1, .012), (boom(.2, 95, 52, .05), .5, 0)); save(f'step{i}', fade(x, b=.12), kb=64)
-# one motor per stride: a geared drive that spins up, carries the leg over and runs down before the foot lands
-D = .46; t = T(D); q = t / D; r = np.interp(q, (0, .22, .7, 1), (.5, 1.1, 1.18, .62)); ph = 2 * np.pi * np.cumsum(r) / SR; wob = 1 + .16 * np.sin(ph * 31)
-gear = sum(g * np.sin(ph * f + .5 * np.sin(ph * 31)) for f, g in ((176, .5), (352, .8), (528, .45), (880, .3), (1408, .2), (2112, .12))) * wob
-real = np.interp(np.cumsum(r * 1.25) % (len(K('engine-circular-000')) - 1), np.arange(len(K('engine-circular-000'))), K('engine-circular-000'))
-x = mix(D, (gear, .62, 0), (bp(real, 350, 6000), .6, 0), (bp(nz(D), 1800, 5200) * (.6 + .4 * np.sin(ph * 88)) * r, .16, 0)) * env(D, (0, 0), (.05, .75), (.15, 1), (.32, .8), (D, 0))
-save('servo', fade(mix(D, (x, 1, 0), (bp(I('impact-metal-light-000'), 1200, 5000), .1, 0)), .004, .08), kb=80)
+# one motor per stride: a hydraulic press winds up, carries the leg over and runs down, the oil hissing as the foot lands
+D = .46; r = np.interp(T(D) / D, (0, .6, 1), (1, 1.05, .6)); press = rd(f'{MORE}/hydraulic_press.ogg')[:int(.8 * SR)]
+x = mix(D, (hp(np.interp(np.cumsum(r) % (len(press) - 1), np.arange(len(press)), press), 160), 1, 0), (hp(rd(f'{MORE}/Hydraulic2.wav')[-int(.38 * SR):], 900) * env(.38, (0, 0), (.05, .5), (.38, 0)), .18, .2)) * env(D, (0, 0), (.05, .9), (.3, 1), (D, 0))
+save('servo', fade(x, .004, .08), kb=80, peak=.85)
 save('flaps', fade(mix(.7, (lp(O(S2, 'sfx100v2-air-01')[:int(.6 * SR)], 2600), .12, 0), (I('impact-metal-medium-000'), .3, .02), (speed(I('impact-metal-light-001'), .8), .25, .09), (lp(nz(.5), 900) * env(.5, (0, 0), (.08, 1), (.5, 0)), .5, .04)), b=.25), kb=64)
 save('ring', fade(room(mix(2.2, (O(B25, 'cannon-02'), .5, 0), (boom(1.2, 110, 28, .3, .08), 1., 0), (lp(O(S2, 'sfx100v2-thunder-01')[int(1.2 * SR):], 500), .6, .05)), 2.2, .4, 1500), b=1.), kb=80)
 t = T(.11); save('lock', fade(np.sin(2 * np.pi * 1320 * t) * np.exp(-t / .03) + np.r_[np.zeros(int(.045 * SR)), np.sin(2 * np.pi * 1980 * t[:len(t) - int(.045 * SR)]) * np.exp(-t[:len(t) - int(.045 * SR)] / .025)], b=.02), kb=64, peak=.5)

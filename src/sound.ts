@@ -19,6 +19,8 @@ export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', '
 type Loop = (typeof LOOPS)[number]; export type Shot = (typeof SHOTS)[number];
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), up = (x: number, a: number, b: number) => { const q = cl((x - a) / (b - a)); return q * q * (3 - 2 * q); };
 /** Mix: everything against the engines at full thrust = 1. */
+/** The charge: how fast its loop plays from nothing to full, for the palms, the chest and the rocket; how far the filter opens (Hz). */
+export const CHARGE = { palm: [0.6, 2.4], chest: [0.4, 1.9], rocket: [0.35, 1], open: [1500, 15000] };
 export const MIX = { master: 0.85, engine: 0.62, air: 0.6, city: 0.85, shot: 0.95, charge: 0.95, rain: 0.46 };
 
 /** Loudness, pitch and brightness of every layer in one state. spool = thrust in g as heard (lags the real one). */
@@ -76,8 +78,9 @@ export class Sound {
     this.bed.gain.setTargetAtTime(s.paused ? 0 : (1 - 0.55 * Math.max(this.hush, 0.8 * Math.max(s.chest, s.rocket * 0.6, s.charge[0] * 0.7, s.charge[1] * 0.7) ** 1.5)) * (0.55 + 0.45 * s.slow), at, 0.04);
     const L = layers(s, this.spool), bend = cl((want - this.spool) * 0.06, -0.12, 0.08), pitch = 0.75 + 0.25 * s.slow;
     for (const [k, l] of Object.entries(L)) this.set(k, l.g, l.r * pitch * (k === 'thrust' || k === 'reactor' || k === 'turbine' ? 1 + bend : 1), l.f, at);
-    const ch = (key: string, c: number, lo: number, hi: number, g: number) => this.set(key, c > 0 && !s.paused ? MIX.charge * g * (0.18 + 0.82 * c ** 1.3) : 0, lo * (hi / lo) ** c, 500 + 6500 * c * c, at, c > 0 ? 0.025 : 0.018);
-    ch('chargeL', s.charge[0], 0.9, 2.5, 0.62); ch('chargeR', s.charge[1], 0.94, 2.6, 0.62); ch('chargeC', s.chest, 0.42, 1.7, 1); ch('chargeK', s.rocket, 0.7, 1.35, 0.4);
+    const ch = (key: string, c: number, lo: number, hi: number, g: number) => this.set(key, c > 0 && !s.paused ? MIX.charge * g * (0.18 + 0.82 * c ** 1.3) : 0, lo * (hi / lo) ** c, CHARGE.open[0] + CHARGE.open[1] * c * c, at, c > 0 ? 0.025 : 0.018);
+    const { palm: [p0, p1], chest: [c0, c1], rocket: [k0, k1] } = CHARGE;
+    ch('chargeL', s.charge[0], p0, p1, 0.62); ch('chargeR', s.charge[1], p0 * 1.04, p1 * 1.04, 0.62); ch('chargeC', s.chest, c0, c1, 1); ch('chargeK', s.rocket, k0, k1, 0.4);
     this.set('sizzle', s.paused ? 0 : 0.75 * s.beam, 0.85 + 0.25 * s.beam, 1200 + 7000 * s.beam, at, 0.03);
     if (s.flaps > 0.25 && this.flapsWas <= 0.25) this.play('flaps', { g: 0.4, at }); this.flapsWas = s.flaps;
   }
