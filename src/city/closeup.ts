@@ -5,7 +5,7 @@ import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 
 export const CLOSEUP = {
   fast: [15, 23], high: [55, 80], // m/s and m above the ground: on below the first, off above the second
-  low: { a: 7, b: 22, reach: 62, cars: 12, carReach: 42, things: 48 }, high_: { a: 18, b: 70, reach: 95, cars: 36, carReach: 80, things: 85 }, // trees with all their leaves, simpler ones, how far (m); detailed cars and how far; how far things on the pavement
+  low: { a: 12, b: 40, reach: 80, cars: 22, carReach: 60, things: 70 }, high_: { a: 18, b: 70, reach: 95, cars: 36, carReach: 80, things: 85 }, // trees with all their leaves, simpler ones, how far (m); detailed cars and how far; how far things on the pavement
 };
 /** Should the detail be on? Keeps its state between the two limits. */
 export const wanted = (on: boolean, speed: number, height: number) => (on ? speed < CLOSEUP.fast[1] && height < CLOSEUP.high[1] : speed < CLOSEUP.fast[0] && height < CLOSEUP.high[0]);

@@ -19,6 +19,7 @@ import { type Drill, type Kind, stage } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
+import { Eye, glowInAlpha, Post } from './city/post';
 import { nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, World } from './drones';
@@ -55,11 +56,13 @@ const pixels = () => Math.min(devicePixelRatio, fixedPx ? 2 : tuner.px);
 // --- Scene ---
 // Log depth: with a 0.1 m near plane the plain depth buffer could not separate the map from the base ground 0.3 m below
 // (or overlapping building boxes) past ~700 m, so they flickered.
-const renderer = new THREE.WebGLRenderer({ antialias: !mobile || STEPS[gfxStep].look === 'low', logarithmicDepthBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: old, logarithmicDepthBuffer: true });
 renderer.setPixelRatio(pixels());
-if (!old) softToneMapping(renderer); // rolls off the sun and its glints, leaves other colors as they are
+if (!old) { softToneMapping(renderer); glowInAlpha(); } // rolls off the sun and its glints, leaves other colors as they are
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
+/** Bright light that bleeds, the eye that gets used to it. Not for the old look. */
+const post = old ? null : new Post(renderer, 4), eye = new Eye();
 const scene = new THREE.Scene();
 /** Color of the far air: fog, and what smoke, spray and dust fade into. */
 const sky = new THREE.Color(0x9fb4c8);
@@ -71,6 +74,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(100, 200, 50);
 scene.add(sun, sun.target);
+const lampLights = old ? [] : [0, 1].map(() => { const l = new THREE.PointLight(0xffc48c, 0, 26, 2); scene.add(l); return l; }); // the two street lamps nearest to the suit
 /** The suit's shadow on itself (arms on the body, one leg on the other): the light goes with it, only the suit takes part. On the city: city.ts. */
 function selfShadow() {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.002; sun.shadow.normalBias = 0.012; sun.shadow.radius = 2;
@@ -149,7 +153,7 @@ if (mapName === 'manhattan') {
     land.position.set(0, 0, -2000);
     scene.add(land);
     plainBoxes();
-    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMapping = THREE.NoToneMapping; renderer.toneMappingExposure = 1;
     sky.set(0x9fb4c8); scene.background = sky; (scene.fog as THREE.Fog).near = plain.near; (scene.fog as THREE.Fog).far = plain.far;
     scene.environment = plain.env; scene.environmentIntensity = 1;
     sun.castShadow = false; sun.position.set(100, 200, 50); sun.target.position.set(0, 0, 0); sun.color.set(0xffffff); sun.intensity = 1.5; hemi.color.set(0xffffff); hemi.groundColor.set(0x445544); hemi.intensity = 2.5;
@@ -158,7 +162,7 @@ if (mapName === 'manhattan') {
   buildCity = async () => { // (again after a lost graphics context, or for another level)
     const { look } = STEPS[gfxStep], c = await createCity(renderer, scene, input, look === 'high' ? 'high' : 'low', hour);
     city?.dispose(); city = c;
-    if (look === 'lite') c.lite();
+    if (look === 'lite') c.lite(); if (post) post.strength = look === 'lite' ? 0 : 1;
     cityLight();
   };
   // The light on the suit and everything else that is not the city.
@@ -1403,7 +1407,7 @@ async function takeStep(i: number) {
   tuner.set(STEPS[i].px, STEPS[i].min, Math.min(devicePixelRatio, STEPS[i].max)); renderer.setPixelRatio(pixels());
   try {
     if (look === 'old') { city?.dispose(); city = null; oldLook(); }
-    else if (look === 'lite') city?.lite();
+    else if (look === 'lite') { city?.lite(); if (post) post.strength = 0; }
     else if (look !== was) await buildCity();
   } catch (e) { console.error('city:', e); city?.dispose(); city = null; oldLook(); }
   changing = false; watch.reset(); tuner.reset(4000);
@@ -2273,11 +2277,18 @@ function frame(now: number) {
     if (suit.pos.y < 8) suitObj.position.y += city.step(suit.pos.x, suit.pos.z, real) * (1 - THREE.MathUtils.smoothstep(suit.pos.y - cfg.comHeight, 0.4, 2.5)); // up on the pavement
     sun.target.position.copy(suitObj.position); sun.position.copy(city.sunDir).multiplyScalar(10).add(suitObj.position); sun.target.updateMatrixWorld();
     for (const i of [0, 1]) { const k = legs[i].knee; k.updateWorldMatrix(true, false); k.localToWorld(tmp.set(0, -RIG.shin, 0)); city.feet[i].set(tmp.x, tmp.y, tmp.z, 0); }
+    lampLights.forEach((l, i) => { const v = city!.lampAt[i]; l.position.set(v.x, v.y, v.z); l.intensity = v.w * 22; });
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
   course.update(paused ? 0 : real, training.way, training.base, calmMotion);
   drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
-  renderer.render(scene, camera);
+  if (city && post) {
+    // the eye: how sunny is it where one looks?
+    camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1); sunny += city.sunAt(tmp2); w++; }
+    const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
+    renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
+    post.render(scene, camera, now / 1000);
+  } else renderer.render(scene, camera);
 
   frames++;
   if (now - hudT > 250) {

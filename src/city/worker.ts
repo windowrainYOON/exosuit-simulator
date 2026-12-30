@@ -44,6 +44,22 @@ function prism(p: Piece): Solid {
   return { x0, x1, z0, z1, y0: p.min ? p.min - 0.4 : -1, y1: p.top + (p.roof ? 0 : 1.1), rings: p.rings };
 }
 
+/** A strip on the ground around every building, for the dark at the foot of its walls: x, share of the way out (0 at the wall), z. Three corners each. */
+function skirts(list: Piece[]) {
+  const out: number[] = [];
+  for (const p of list) {
+    if (p.min > 0.5) continue; const r = p.rings[0], n = r.length / 2, w = Math.min(2.4, 0.9 + p.top * 0.05); if (n < 3) continue;
+    let area = 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; area += r[i * 2] * r[j * 2 + 1] - r[j * 2] * r[i * 2 + 1]; }
+    const s = area > 0 ? 1 : -1, N = Array.from({ length: n }, (_, i) => { const j = (i + 1) % n, x = r[j * 2] - r[i * 2], z = r[j * 2 + 1] - r[i * 2 + 1], l = Math.hypot(x, z) || 1; return [(z / l) * s * w, (-x / l) * s * w]; });
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ax = r[i * 2], az = r[i * 2 + 1], bx = r[j * 2], bz = r[j * 2 + 1], [nx, nz] = N[i], [mx, mz] = N[j];
+      if (Math.hypot(bx - ax, bz - az) > 0.3) out.push(ax, 0, az, bx, 0, bz, bx + nx, 1, bz + nz, ax, 0, az, bx + nx, 1, bz + nz, ax + nx, 1, az + nz);
+      if ((nx * mz - nz * mx) * s > 0.05) out.push(bx, 0, bz, bx + nx, 1, bz + nz, bx + mx, 1, bz + mz); // round an outer corner
+    }
+  }
+  return Float32Array.from(out);
+}
+
 /** Buildings within r of (x, z) (a square), by tile. */
 function* around(x: number, z: number, r: number) {
   for (let i = tileOf(x - r) - 1; i <= tileOf(x + r) + 1; i++) for (let j = tileOf(z - r) - 1; j <= tileOf(z + r) + 1; j++) yield* tiles.get(tileKey(i, j)) ?? [];
@@ -93,6 +109,7 @@ async function run(data: InitMsg | TileMsg | ShadeMsg) {
     post({
       type: 'tile', tx, tz, mapped: !!t, buildings: buildingMesh([...(t ? t.pieces : []), ...(bare.get(k) ?? []).map(asPiece)], covered, data.rich), roads: t ? mappedStreets(t, cx, cz) : roadMesh(st),
       trees: wood, cars: Float32Array.from(data.cars ? cars(st, stuff) : []), lamps: posts, things: Float32Array.from(stuff, (v, i) => (i % 4 === 3 && !t ? v + 8 : v)), walks: t ? t.walks.map((w) => w.map((r) => r.slice())) : [],
+      skirt: skirts([...(t ? t.pieces : []), ...(bare.get(k) ?? []).map(asPiece)]),
       walls: t ? t.pieces.map(prism) : [], ways: data.cars ? st.map((s) => ({ half: s.half, cutA: s.cutA, cutB: s.cutB, p: Float32Array.from(s.p) })) : [],
     });
   } else {

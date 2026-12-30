@@ -2,7 +2,7 @@
 // px: canvas pixels per CSS pixel at the start of a step; within min..max it follows the frame rate, up as well as down (PixelTuner).
 export const STEPS = [
   { look: 'high', px: 2, min: 1, max: 2 }, // desktop starts here
-  { look: 'low', px: 1.5, min: 1, max: 2 }, // phones here
+  { look: 'low', px: 1.75, min: 1, max: 2.2 }, // phones here
   { look: 'lite', px: 1.25, min: 0.8, max: 2 },
   { look: 'old', px: 1, min: 1, max: 1 }, // the plain grey boxes: only when the city cannot run (slow frames never lead here)
 ] as const;

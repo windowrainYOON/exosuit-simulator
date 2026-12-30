@@ -29,6 +29,7 @@ export const step = (dt: number) => (dt > 0 ? Math.min(dt, 0.1) : 0);
 export const premultiplied = {
   transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
   blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, // (the game keeps in alpha what glows: post.ts)
 } as const;
 
 // ---- Textures (shared by all effects, freed with the last user) ----
