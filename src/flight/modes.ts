@@ -3,6 +3,7 @@ import { cfg } from './config';
 import { armThrottle, clamp, DEG, type Input } from './sticks';
 import type { Frame, State } from './state';
 import { Vector3 } from 'three';
+import { groundAt } from './world';
 
 /** The hands less what is only left over from a change just made (vertical climb entry, emergency stop). */
 export function settled(suit: State, inp: Input, dt: number): Input {
@@ -66,7 +67,7 @@ export function change(suit: State, { inp, ask, sy, u, hq }: Frame, cut: boolean
       suit.vClimb = suit.looping = suit.gcas = suit.gcasFail = false;
       suit.climbT = suit.rollAcc = suit.inv = 0;
     }
-  } else if (suit.mode === 'hover' && cut && !suit.launchLatch && !suit.slam && suit.stun <= 0 && suit.pos.y > 5) {
+  } else if (suit.mode === 'hover' && cut && !suit.launchLatch && !suit.slam && suit.stun <= 0 && suit.pos.y - groundAt(suit) > 5) {
     suit.mode = 'fall'; // hover too: arms pulled hard in cut the thrust (not in the last 5 m, so a fast descent still lands)
     suit.fallLatch = true;
     suit.altHold = null;

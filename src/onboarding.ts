@@ -14,7 +14,7 @@ export type Hooks = {
   leaks: () => number; // defence: drones that got through
   say: (t: string) => void; // a word on the screen
   pause: (v: boolean) => void;
-  store: { get(k: string): string | null; set(k: string, v: string): void }; calm: boolean;
+  store: { get(k: string): string | null; set(k: string, v: string): void }; calm: boolean; off?: boolean; // off: a map without lessons
 };
 
 const GREEN = '#7fff9f', DIM = 'rgba(200,255,215,.45)', WHITE = '#eafff0', AMBER = '#ffd24a';
@@ -152,7 +152,7 @@ export class Training {
   }
 
   private offer(text: string, once: boolean) {
-    if (this.chip) return;
+    if (this.chip || this.h.off) return;
     const c = (this.chip = document.createElement('div')); c.id = 'obc'; c.innerHTML = `<span></span><button type="button">목록</button>${once ? '<button type="button" aria-label="닫기">✕</button>' : ''}`;
     c.querySelector('span')!.textContent = text; c.dataset.once = once ? '1' : '';
     const [go, no] = c.querySelectorAll('button');

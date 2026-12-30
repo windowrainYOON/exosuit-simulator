@@ -43,6 +43,13 @@ export class World {
   }
 }
 
+/** Hills and cliffs (the canyon) instead of buildings. */
+export class LandWorld extends World {
+  constructor(private land: { raw(x: number, z: number): number }) { super(new Map()); }
+  hit(x: number, y: number, z: number, m: number) { return this.roof(x, z, m) + m > y; }
+  roof(x: number, z: number, m: number) { const L = this.land, a = m * 0.8 + 2; return Math.max(L.raw(x, z), L.raw(x + a, z), L.raw(x - a, z), L.raw(x, z + a), L.raw(x, z - a)); }
+}
+
 export interface Drone {
   model: Exclude<ModelName, 'filmHead'>; pos: THREE.Vector3; vel: THREE.Vector3; quat: THREE.Quaternion;
   yaw: number; pitch: number; bank: number; goal: THREE.Vector3; want: THREE.Vector3; think: number; wait: number; hold: boolean; /** strafes: nose kept instead of turned into the path */

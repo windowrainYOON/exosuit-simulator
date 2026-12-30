@@ -8,6 +8,7 @@ import { buildRig, loadSuit, RIG } from './suitModel';
 import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
 import { RaceUI } from './raceui';
+import { canyonLand, createCanyon, type Place } from './canyon/canyon';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
@@ -26,7 +27,7 @@ import { Eye, glowInAlpha, Post } from './city/post';
 import { isWeather, SKIES, WEATHER, type Weather } from './city/weather';
 import { LITE, nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
-import { Drones, FILMS, World } from './drones';
+import { Drones, FILMS, LandWorld, World } from './drones';
 import { PadUI } from './padui';
 import { type ArmWay, armWay, lay, type Look, lookW, mirrored, pick, toward } from './variety';
 import { MoveCam, place } from './movecam';
@@ -39,9 +40,9 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 // Look of the Manhattan map: 'lite' / 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
 // 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
 const params = new URLSearchParams(location.search);
-const mapName = params.get('map') === 'blocks' ? 'blocks' : 'manhattan';
+const mapName = (['blocks', 'canyon'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['blocks', '연습장']];
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
-const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName === 'manhattan' && !['lite', 'low', 'high', 'old'].includes(gfxAsked);
+const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName !== 'blocks' && !['lite', 'low', 'high', 'old'].includes(gfxAsked);
 let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'lite' ? LITE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep4'), Date.now()) ?? (mobile ? PHONE : 0);
 // If the browser itself died within seconds of the last two starts (out of memory on a small phone), start a step lower.
 if (gfxAuto && STEPS[gfxStep].look !== 'old') {
@@ -51,9 +52,10 @@ if (gfxAuto && STEPS[gfxStep].look !== 'old') {
   addEventListener('pagehide', () => store.set('gfxBoot', ''));
   addEventListener('visibilitychange', () => { if (document.hidden) store.set('gfxBoot', ''); });
 }
+if (mapName === 'canyon' && STEPS[gfxStep].look === 'old') gfxStep = LITE; // has no old look
 /** The old look, chosen or fallen back to. */
 let old = STEPS[gfxStep].look === 'old';
-const fixedPx = mapName === 'blocks' || gfxAsked === 'old';
+const fixedPx = mapName === 'blocks' || (gfxAsked === 'old' && mapName !== 'canyon');
 const tuner = new PixelTuner(STEPS[gfxStep].px, STEPS[gfxStep].min, Math.min(devicePixelRatio, STEPS[gfxStep].max));
 const pixels = () => Math.min(devicePixelRatio, fixedPx ? 2 : tuner.px);
 
@@ -72,7 +74,7 @@ const scene = new THREE.Scene();
 const sky = new THREE.Color(0x9fb4c8);
 scene.background = sky;
 scene.fog = new THREE.Fog(sky, 200, 1800);
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 6000); // far: sniper locks out to 5 km
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, mapName === 'canyon' ? 20000 : 6000); // far: sniper locks out to 5 km
 const hemi = new THREE.HemisphereLight(0xffffff, 0x445544, 2.5);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -107,8 +109,27 @@ let waterAt = (_x: number, _z: number) => false;
 /** Time of day: ?time=, else the one chosen last. */
 let hour: Hour = [params.get('time'), store.get('hour')].find(isHour) ?? 'gold', setHour = (_h: Hour) => {};
 let weather: Weather = [params.get('weather'), store.get('weather')].find(isWeather) ?? 'clear', setWeather = (_w: Weather) => {}, wetSkin = () => {};
-let city: Awaited<ReturnType<typeof createCity>> | null = null, buildCity = async () => {}, oldLook = () => {};
-if (mapName === 'manhattan') {
+let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
+/** The canyon's land: hills instead of flat ground at 0. */
+const land = mapName === 'canyon' ? await canyonLand() : null, landY = (x: number, z: number) => (land ? land.at(x, z) : 0);
+let boulders = (_x: number, _z: number, _r: number): Building[] => [];
+/** The light on the suit and everything else that is not the city. */
+const cityLight = () => {
+  const c = city!, l = c.suit;
+  scene.background = c.background; sky.copy(c.horizon);
+  (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = c.foggy ? 900 : land ? 14000 : 6500;
+  wetSkin();
+  scene.environment = c.environment; scene.environmentIntensity = l.env;
+  sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
+  hemi.color.setRGB(...l.sky); hemi.groundColor.setRGB(...l.ground);
+};
+if (land) {
+  ground.visible = gridLines.visible = false; waterAt = (x, z) => land.water(x, z);
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); city = c; boulders = c.solids; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
+  await buildCity();
+  const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a>'; credit.className = 'credit';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
+} else if (mapName === 'manhattan') {
   const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
   // The city's boxes, fitted to the outlines that are drawn (src/city/data.ts); without them the old map.
   let tiles = new Int16Array(0);
@@ -170,16 +191,6 @@ if (mapName === 'manhattan') {
     if (look === 'lite') c.lite(); if (post) post.strength = look === 'lite' ? 0 : 1;
     cityLight();
   };
-  // The light on the suit and everything else that is not the city.
-  const cityLight = () => {
-    const c = city!, l = c.suit;
-    scene.background = c.background; sky.copy(c.horizon);
-    (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = c.foggy ? 900 : 6500;
-    wetSkin();
-    scene.environment = c.environment; scene.environmentIntensity = l.env;
-    sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
-    hemi.color.setRGB(...l.sky); hemi.groundColor.setRGB(...l.ground);
-  };
   setWeather = (w) => { weather = w; store.set('weather', w); if (city && !old) { city.setWeather(w); cityLight(); } };
   setHour = (h) => { hour = h; store.set('hour', h); if (city && !old) { city.setHour(h); cityLight(); } };
   if (!old) try { await buildCity(); } catch (e) { console.error('city:', e); old = true; }
@@ -229,6 +240,7 @@ function gatherWalls(p: THREE.Vector3, dt: number) {
 }
 /** Buildings in the cells within r of (x, z). */
 function nearBuildings(x: number, z: number, r: number): Building[] {
+  if (land) return boulders(x, z, Math.min(r, 90));
   const out = new Set<Building>();
   for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) grid.get(cellKey(i, j))?.forEach((b) => out.add(b));
@@ -410,11 +422,11 @@ const enemies: THREE.Vector3[] = [], respawnAt: number[] = [];
 let eseed = 11;
 const ernd = () => (eseed = (eseed * 16807) % 2147483647) / 2147483647;
 // Inside a building footprint (plus margin m), below its roof + m.
-const inBuilding = (x: number, z: number, y: number, m: number) => nearBuildings(x, z, m).some((b) => Math.abs(x - b.x) < b.hx + m && Math.abs(z - b.z) < b.hz + m && y < b.h + m);
+const inBuilding = (x: number, z: number, y: number, m: number) => (land ? y < landY(x, z) + m : nearBuildings(x, z, m).some((b) => Math.abs(x - b.x) < b.hx + m && Math.abs(z - b.z) < b.hz + m && y < b.h + m));
 const placeEnemy = (v: THREE.Vector3, near: boolean, cx = 0, cz = 0) => {
   do {
     const a = near ? (ernd() - 0.5) * 2 : ernd() * Math.PI * 2, r = near ? 150 + ernd() * 300 : 300 + ernd() * 4700;
-    v.set(cx + Math.sin(a) * r, 15 + ernd() * 140, cz + Math.cos(a) * r);
+    v.set(cx + Math.sin(a) * r, 15 + ernd() * 140, cz + Math.cos(a) * r); if (land) v.y += land.raw(v.x, v.z);
   } while (inBuilding(v.x, v.z, v.y, 5));
   return v;
 };
@@ -435,7 +447,7 @@ function placeGround(k: number, cx: number, cz: number) {
   gFrom[k] = a; gTo[k] = road.adj[a][Math.floor(ernd() * road.adj[a].length)] ?? a; gT[k] = 0;
 }
 for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
-const drones = new Drones(scene, new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0, rise: 0 };
+const drones = new Drones(scene, land ? new LandWorld(land) : new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0, rise: 0 };
 enemies.forEach((e, i) => (isGround(i) ? drones.road(i, gFrom[i - AIR_N], gTo[i - AIR_N], e) : drones.place(i, e, star)));
 for (let k = 0; k < FILMS; k++) { enemies[AIR_N - 1 - k].set(0, -1000, 0); respawnAt[AIR_N - 1 - k] = performance.now() + 9000 + k * 22000; } // the film drones come one after another
 const drawn = () => { // credit for the two library models
@@ -587,25 +599,25 @@ let smokeSlot = 0;
 const newSmoke = () => { smokeSlot = (smokeSlot + 1) % SMOKE_SLOTS; fx.smoke.cut(smokeSlot); return smokeSlot; };
 // Hover downwash within 20 m: over water, rings spread out from under the suit at a steady beat; on land, dust blows out.
 // A low, fast cruise pass over water throws a wake of spray out to both sides (a V behind the suit) and up.
-const DUST_HEX = old ? 0xcfc6b4 : 0x8f8674, DUST = new THREE.Color(DUST_HEX).convertLinearToSRGB(), WHITE = new THREE.Color(0.94, 0.97, 1), PALM = new THREE.Color(1, 0.84, 0.6);
+const DUST_HEX = old ? 0xcfc6b4 : land ? 0xa8785a : 0x8f8674, DUST = new THREE.Color(DUST_HEX).convertLinearToSRGB(), WHITE = new THREE.Color(0.94, 0.97, 1), PALM = new THREE.Color(1, 0.84, 0.6);
 let ringT = 0, dustN = 0, wakeN = 0;
 function updateSpray(dt: number) {
-  const alt = suit.pos.y - cfg.comHeight, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length(), p = fx.particles, R = Math.random;
+  const base = landY(suit.pos.x, suit.pos.z), alt = suit.pos.y - cfg.comHeight - base, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length(), p = fx.particles, R = Math.random;
   const wash = suit.mode === 'hover' && alt < 20 ? 1 - alt / 20 : 0;
   ringT -= dt;
   if (suit.water && wash > 0 && ringT <= 0) { // a new ring every 0.25-0.45 s, stronger when lower
     ringT = 0.45 - 0.2 * wash;
-    p.emit(Puff.ring, suit.pos.x, 0.15, suit.pos.z, 0, 1, 0, 1, 1, 16 + 16 * wash, 2.2, 0, R(), WHITE, Math.min(0.8, 0.3 + wash), 0, -1e5, 0.8);
+    p.emit(Puff.ring, suit.pos.x, base + 0.15, suit.pos.z, 0, 1, 0, 1, 1, 16 + 16 * wash, 2.2, 0, R(), WHITE, Math.min(0.8, 0.3 + wash), 0, -1e5, 0.8);
   }
   if (!suit.water && wash > 0) for (dustN += p.count(44) * wash * dt; dustN >= 1; dustN--) { // dust
     const a = R() * Math.PI * 2, x = Math.sin(a), z = Math.cos(a), q = 0.5 + wash * 1.5 + R(), v = 5 + 12 * wash * R();
-    p.emit(Puff.puff, suit.pos.x + x * q, 0.2, suit.pos.z + z * q, x * v, 0.5 + 1.6 * wash * R(), z * v, 1.6, 0.35, 1.5 + R(), 1.2 + 0.5 * R(), 0, R(), DUST, 0.36, -0.2, 0, 1);
+    p.emit(Puff.puff, suit.pos.x + x * q, base + 0.2, suit.pos.z + z * q, x * v, 0.5 + 1.6 * wash * R(), z * v, 1.6, 0.35, 1.5 + R(), 1.2 + 0.5 * R(), 0, R(), DUST, 0.36, -0.2, base, 1);
   }
   if (suit.water && suit.mode === 'cruise' && alt < 30 && hs > 25) { // wake
     const k = (1 - alt / 30) * Math.min(1, (hs - 25) / 40), f = hv.divideScalar(hs);
     for (wakeN += p.count(110) * k * dt; wakeN >= 1; wakeN--) {
       const sg = (R() < 0.5 ? 1 : -1) * (6 + 14 * k * R()), along = hs * (0.3 + 0.4 * R()), back = R() * hs * dt; // dragged along by the pass a moment
-      p.emit(Puff.puff, suit.pos.x - f.x * back, 0.2, suit.pos.z - f.z * back, f.z * sg + f.x * along, 1 + 9 * k * R(), -f.x * sg + f.z * along, 1.2, 0.4, 1.6 + R(), 1.1, 0, R(), WHITE, 0.6, 6, 0, 0.6);
+      p.emit(Puff.puff, suit.pos.x - f.x * back, base + 0.2, suit.pos.z - f.z * back, f.z * sg + f.x * along, 1 + 9 * k * R(), -f.x * sg + f.z * along, 1.2, 0.4, 1.6 + R(), 1.1, 0, R(), WHITE, 0.6, 6, base, 0.6);
     }
   }
 }
@@ -900,12 +912,14 @@ let dragS = 0; // smoothed 0..1 while dragging to turn: the camera steps aside s
 let lastMode = suit.mode;
 let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama state
 
+/** The canyon's start: over the river, the red walls ahead. */
+const CANYON = { x: 0, up: 330, z: 0, heading: 2.6 };
 function resetAll() {
-  suit.reset(); look = null; atkWay = null; moveCam.reset(); hitT = 9;
+  suit.reset(); suit.land = land; if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
-  camYaw = 0;
+  camYaw = 0; if (land) { camOff.applyAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); camYaw = lastHeading = CANYON.heading; }
   thrustFeel.reset(); body?.reset();
   fx.trails.clear(); fx.smoke.clear();
 }
@@ -925,6 +939,7 @@ function toggleGui() {
 const word = document.createElement('div'); word.id = 'word'; document.body.append(word);
 let wordT = 0;
 const say = (t: string) => { word.textContent = t; word.classList.add('on'); clearTimeout(wordT); wordT = window.setTimeout(() => word.classList.remove('on'), 1300); };
+const toMap = (u: URL, m: string) => { if (m === 'manhattan') u.searchParams.delete('map'); else u.searchParams.set('map', m); };
 const actions: Record<string, () => void> = {
   KeyR: () => startOver(),
   KeyP: () => (paused = !paused),
@@ -932,9 +947,9 @@ const actions: Record<string, () => void> = {
   KeyG: toggleGui,
   KeyV: () => (dbgGroup.visible = !dbgGroup.visible),
   KeyH: () => document.body.classList.toggle('nohud'),
-  KeyM: () => { const u = new URL(location.href); if (mapName === 'blocks') u.searchParams.delete('map'); else u.searchParams.set('map', 'blocks'); location.href = u.href; },
+  KeyM: () => { const u = new URL(location.href); const m = MAPS[(MAPS.findIndex((q) => q[0] === mapName) + 1) % MAPS.length][0]; toMap(u, m); location.href = u.href; },
   KeyC: () => (fpv = !fpv),
-  KeyN: () => { setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
+  KeyN: () => { if (land) return; setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 // Pad buttons (standard numbering; Xbox / PlayStation): Options = pause and menu, Triangle = camera view, touchpad = HUD, Circle =
@@ -1018,13 +1033,13 @@ function thrustOnset(k: number) {
 let walkedWas = false;
 function feel(now: number, ratio: number, speed: number) {
   if (audio) {
-    const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight;
-    built += ((suit.water ? 0.1 : Math.min(1, 0.25 + suit.obstacles.length / 24)) - built) * 0.03;
+    const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight - landY(suit.pos.x, suit.pos.z);
+    built += ((land ? 0.02 : suit.water ? 0.1 : Math.min(1, 0.25 + suit.obstacles.length / 24)) - built) * 0.03;
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
-    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
-      chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
-    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old ? WEATHER[weather].rain : 0); }
+    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
+      chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !land ? WEATHER[weather].rain : 0 });
+    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old && !land ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
   const act = gamepad()?.vibrationActuator;
@@ -1188,6 +1203,7 @@ function throughBox(a: THREE.Vector3, d: THREE.Vector3, k: Building) {
 }
 /** Line of sight: the segment a-b misses the ground and every building box. */
 function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
+  if (land) return land.clear(a.x, a.y, a.z, b.x, b.y, b.z);
   if (a.y < 0 || b.y < 0) return false;
   const d = b.clone().sub(a);
   for (const k of buildingsAlong(a, b)) if (throughBox(a, d, k)) return false;
@@ -1339,9 +1355,9 @@ let stageAt = (_m: Mission, _st: Start) => {};
 /** The rings and places to fly to: of the time attack, or of the training. */
 const goals = () => race.way ?? training.way;
 const training: Training = new Training({
-  suit, input: () => simInput, store, calm: calmMotion,
+  suit, input: () => simInput, store: land ? { get: () => '{"v":3,"ok":[],"done":true}', set() {} } : store, calm: calmMotion, off: !!land, // the lessons are flown over the park
   device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
-  floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), suit.water ? WATER_FLOOR : 0),
+  floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), (suit.water ? WATER_FLOOR : 0) + landY(suit.pos.x, suit.pos.z)),
   lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
   locks: () => locked.size, sniped: () => snipeLock !== null && snipe?.kind === 'rocket',
   leaks: () => wave.leaks, say: (t) => say(t),
@@ -1386,7 +1402,7 @@ const race: RaceUI = new RaceUI({
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
-function startOver() { if (race.on) { race.start(); return; } paused = false; resetAll(); shot = look = null; training.restart(); }
+function startOver() { if (race.on) { race.start(); return; } if (land) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
 const course = new CourseView(scene);
 // The settings panel (the gear at the top left). Letter keys do the same.
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
@@ -1399,33 +1415,33 @@ const paintUI = new PaintUI({ get: (w) => paint[w], set: (w, c) => { paint[w] = 
 function paintView() {
   const { x, y } = paintUI.room, w = innerWidth - x, h = innerHeight - y, up = tmp2.set(0, 1, 0).applyQuaternion(suitObj.quaternion), at = suitObj.position.clone().addScaledVector(up, -0.52); rig.fade(1); suitObj.visible = true;
   const fov = 34, tall = Math.min(h / innerHeight, (w / innerHeight) * 1.5), d = (2.05 / 2 / Math.tan(THREE.MathUtils.degToRad(fov / 2)) / tall) * paintUI.zoom, a = suit.heading + paintUI.yaw, c = Math.cos(paintUI.pitch);
-  camera.position.set(at.x + Math.sin(a) * c * d, Math.max(at.y + Math.sin(paintUI.pitch) * d, 0.3), at.z + Math.cos(a) * c * d); camera.up.set(0, 1, 0); camera.lookAt(at); camera.fov = fov;
+  camera.position.set(at.x + Math.sin(a) * c * d, Math.max(at.y + Math.sin(paintUI.pitch) * d, 0.3 + landY(at.x + Math.sin(a) * c * d, at.z + Math.cos(a) * c * d)), at.z + Math.cos(a) * c * d); camera.up.set(0, 1, 0); camera.lookAt(at); camera.fov = fov;
   camera.near = clearLine(at, camera.position) ? 0.1 : Math.max(0.1, d - 1.3); /* a wall in between: seen through */ camera.setViewOffset(innerWidth, innerHeight, x / 2, y / 2, innerWidth, innerHeight); camera.updateProjectionMatrix();
 }
 const settings = new Settings(() => [
   { name: '비행', rows: [
     ...(mapName === 'manhattan' ? [{ kind: 'do' as const, name: '미션: 도심 타임어택', stay: true, act: () => { settings.show(false, true); race.show(true); } }] : []),
-    { kind: 'do', name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }, { kind: 'do', name: '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
+    ...(land ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: land ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
+    { kind: 'pick', name: '맵', key: 'M', get: () => mapName, set: (v) => { if (v !== mapName) reopen((u) => toMap(u, v)); }, of: MAPS },
     { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
     { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
     { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audioRole(); audio?.mute(!v); } },
   ] },
   { name: '화면', rows: [
     { kind: 'do', name: '슈트 색 바꾸기', stay: true, act: () => { settings.show(false, true); paintUI.show(true); } },
-    ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
-    ...(city ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
-    ...(mapName === 'manhattan' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['lite', '더 낮음'], ['low', '낮음'], ['high', '높음'], ['old', '이전']] as [string, string][] }] : []),
+    ...(city && !land ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
+    ...(city && !land ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
+    ...(mapName !== 'blocks' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['lite', '더 낮음'], ['low', '낮음'], ['high', '높음'], ...(land ? [] : [['old', '이전']])] as [string, string][] }] : []),
     { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
   ] },
   { name: '실험', rows: [
-    { kind: 'pick', name: '맵', key: 'M', get: () => mapName, set: (v) => { if (v !== mapName) actions.KeyM(); }, of: [['manhattan', '뉴욕'], ['blocks', '연습장']] },
     { kind: 'flag', name: '힘 화살표', key: 'V', get: () => dbgGroup.visible, set: (v) => (dbgGroup.visible = v) }, { kind: 'do', name: '세부 값 조정 (튜닝)', key: 'G', act: () => { if (!gui) toggleGui(); } },
   ] },
 ], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 hud.hidden = !store.get('stats');
-const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, board: () => (race.open ? race.board : null), race: mapName === 'manhattan' ? { on: () => race.on, show: () => race.show(true), again: () => race.start(), stop: () => race.stop() } : null, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
+const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, plain: !!land, board: () => (race.open ? race.board : null), race: mapName === 'manhattan' ? { on: () => race.on, show: () => race.show(true), again: () => race.start(), stop: () => race.stop() } : null, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();
@@ -1558,7 +1574,7 @@ function frame(now: number) {
         else if (suit.launchKind === 'move') perform('runoff', 'Run_Takeoff_Hover', { t0: 0.8 }); else perform('takeoff', 'Takeoff_Soft', { t0: 1 }); // past the crouch (the charge did it)
       }
       if (suit.mode === 'cruise' && wasMode === 'hover') { perform('cruise', 'Hover_To_Cruise', { side: turnSide() }); body.beat('cruise'); later(0.12, () => { shotCam.shoot('blast', 0, 0.9); buzz(0.7, 0.7, 260); navigator.vibrate?.(50); }); }
-      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed && !suit.autoLand) perform('stop', suit.pos.y < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop', { side: turnSide() }), body.beat('brake', 0.5); // low: flare upright, legs down to land
+      else if (suit.mode === 'hover' && wasMode === 'cruise' && !suit.braked && !suit.crashed && !suit.autoLand) perform('stop', suit.pos.y - landY(suit.pos.x, suit.pos.z) < 15 ? 'Cruise_Brake_Land' : 'Hover_Stop', { side: turnSide() }), body.beat('brake', 0.5); // low: flare upright, legs down to land
       else if (wasMode === 'fall' && suit.mode !== 'fall' && !suit.onGround) { perform('relight', 'Relight'); body.beat('relight'); later(0.1, () => { landShake = Math.max(landShake, 0.3); buzz(0.9, 0.8, 260); }); }
       if (suit.autoLand && !wasLand) perform('approach', 'Cruise_Brake_Land', { side: turnSide() }), body.beat('brake', 0.4), buzz(0.6, 0.4, 260); // lands by itself: brakes hard, then drops
       wasLand = suit.autoLand;
@@ -1992,7 +2008,7 @@ function frame(now: number) {
     const floorY = suit.pos.y - cfg.comHeight * suit.up().y;
     for (const [li, l] of legs.entries()) {
       const hipW = rig.root.localToWorld(l.hip.position.clone());
-      const d = rig.root.worldToLocal(new THREE.Vector3(hipW.x, floorY, hipW.z)).sub(l.hip.position);
+      const d = rig.root.worldToLocal(new THREE.Vector3(hipW.x, floorY + (land ? THREE.MathUtils.clamp(landY(hipW.x, hipW.z) - landY(suit.pos.x, suit.pos.z), -0.35, 0.35) : 0), hipW.z)).sub(l.hip.position);
       d.x += (li === 0 ? 1 : -1) * 0.1 * brace; // braced: feet apart
       const [hx, hz, kb] = legIk(d);
       l.hip.rotation.set(THREE.MathUtils.lerp(l.q[0], hx, footIk), 0, THREE.MathUtils.lerp(l.q[1], hz, footIk));
@@ -2068,7 +2084,7 @@ function frame(now: number) {
   for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
 
   // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
-  const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : suit.water ? WATER_FLOOR : 0;
+  const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : landY(suit.pos.x, suit.pos.z) + (suit.water ? WATER_FLOOR : 0);
   for (const nz of nozzles) { nz.wind.copy(suit.vel).negate(); nz.floorY = floorN; }
   // Thrust buzz: the airframe shivers a little with the feet thrust (not on the ground).
   // At an onset it also sinks against the push for a moment.
@@ -2242,7 +2258,7 @@ function frame(now: number) {
   // Out of the walls (camwall.ts): only the position moves, so the aim stays put; the climb camera looks back at the suit.
   if (!fpv) {
     gatherWalls(suit.pos, real);
-    camWalls.floor = suit.water ? WATER_FLOOR : 0;
+    camWalls.floor = suit.water ? WATER_FLOOR : 0; camWalls.ground = land && !suit.water ? landY : null; if (land && suit.water) camWalls.floor += landY(suit.pos.x, suit.pos.z);
     if (camWalls.update(paused ? 0 : real, suit.pos, camera.position, (1 - snipeS) * (1 - atkS)) && Math.max(climbS, vcS) > 0.01) camera.lookAt(tmp.copy(lookP).lerp(suit.pos, Math.max(climbS, vcS)));
     rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos), 1 - 0.55 * Math.max(snipeS, atkS))); // (the aiming cameras are close on purpose)
   } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
@@ -2308,8 +2324,8 @@ function frame(now: number) {
     const lit = city.sunAt(suit.pos);
     sunK += (lit - sunK) * Math.min(1, real * 7);
     const l = city.suit; sun.intensity = l.sunMin + l.sunAdd * sunK; hemi.intensity = (l.hemiMin + l.hemiAdd * sunK) * (0.75 + 0.25 * sunK); scene.environmentIntensity = l.env * (0.6 + 0.4 * sunK); // in the shade also less to mirror
-    const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0);
-    if (suit.pos.y < 8) suitObj.position.y += city.step(suit.pos.x, suit.pos.z, real) * (1 - THREE.MathUtils.smoothstep(suit.pos.y - cfg.comHeight, 0.4, 2.5)); // up on the pavement
+    const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), landY(suit.pos.x, suit.pos.z));
+    if (suit.pos.y < 8 && !land) suitObj.position.y += city.step(suit.pos.x, suit.pos.z, real) * (1 - THREE.MathUtils.smoothstep(suit.pos.y - cfg.comHeight, 0.4, 2.5)); // up on the pavement
     sun.target.position.copy(suitObj.position); sun.position.copy(city.sunDir).multiplyScalar(10).add(suitObj.position); sun.target.updateMatrixWorld();
     for (const i of [0, 1]) { const k = legs[i].knee; k.updateWorldMatrix(true, false); k.localToWorld(tmp.set(0, -RIG.shin, 0)); city.feet[i].set(tmp.x, tmp.y, tmp.z, 0); }
     lampLights.forEach((l, i) => { const v = city!.lampAt[i]; l.position.set(v.x, v.y, v.z); l.intensity = v.w * 22; });
@@ -2319,7 +2335,7 @@ function frame(now: number) {
   drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (city && post) {
     // the eye: how sunny is it where one looks?
-    camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1); sunny += city.sunAt(tmp2); w++; }
+    camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1 + landY(tmp2.x, tmp2.z)); sunny += city.sunAt(tmp2); w++; }
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
     city.weather(paused ? 0 : real * ts, camera);

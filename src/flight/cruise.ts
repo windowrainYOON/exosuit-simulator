@@ -3,6 +3,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { cfg } from './config';
 import { armThrottle, clamp, DEG, shape, wrapPi, Y } from './sticks';
 import type { Frame, State } from './state';
+import { groundAt, groundRise } from './world';
 
 export function cruise(suit: State, f: Frame) {
   const { inp, dt, sx, sy, u, force } = f, { lx: xL, ly: yL, rx: xR, ry: yR } = inp, m = cfg.mass, g = cfg.g;
@@ -30,13 +31,15 @@ export function cruise(suit: State, f: Frame) {
   }
   // Ground avoidance: at gcasLookahead s to impact, work out the pull-out g. Under gcasMaxG: take over and
   // pull out to level flight. At or over gcasMaxG: no save, the dive ends in a hard (or superhero) landing.
-  const pullOut = () => (V * V * (1 - Math.cos(gamma))) / (Math.max(suit.pos.y - cfg.gcasFloor, 0.1) * g) + Math.cos(gamma);
-  if (suit.vel.y >= 0) suit.gcasFail = false;
-  if (!suit.gcas && !suit.gcasFail && suit.vel.y < -1 && suit.pos.y / -suit.vel.y < cfg.gcasLookahead) {
+  // Over hills: all of it against the slope ahead (`up`: m/s at which the ground comes up; 0 where it is flat).
+  const up = groundRise(suit), slope = up ? Math.min(Math.atan2(up, Math.hypot(suit.vel.x, suit.vel.z)), 60 * DEG) : 0, high = suit.pos.y - groundAt(suit);
+  const pullOut = () => (V * V * (1 - Math.cos(gamma - slope))) / (Math.max(high - cfg.gcasFloor, 0.1) * g) + Math.cos(gamma);
+  if (suit.vel.y >= up) suit.gcasFail = false;
+  if (!suit.gcas && !suit.gcasFail && up - suit.vel.y > 1 && high / (up - suit.vel.y) < cfg.gcasLookahead) {
     if (pullOut() < cfg.gcasMaxG) suit.gcas = true; else suit.gcasFail = true;
   }
   // Near level ends it: the pull-out only approaches gamma = 0, so waiting for exactly 0 locked the controls.
-  if (suit.gcas && gamma >= -2 * DEG) suit.gcas = false; // level: hand back, pitch held level until the sticks are neutral
+  if (suit.gcas && gamma >= slope - 2 * DEG) suit.gcas = false; // level: hand back, pitch held level until the sticks are neutral
   if (suit.gcas) suit.pitchLatch = true;
   const prevBank = suit.gcas ? 0 : suit.bank;
   // Bank: trim curve, so a big stick throw rolls much harder than a small one.

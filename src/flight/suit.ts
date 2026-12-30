@@ -11,7 +11,7 @@ import { flipStep, landForce, landWatch, startFlip, stopForce } from './landing'
 import { change, gestures, settled } from './modes';
 import { type Frame, State } from './state';
 import { agility, armThrottle, clamp, DEG, type Input, Y, ZERO_INPUT } from './sticks';
-import { contact, wallAhead } from './world';
+import { contact, groundAt, wallAhead } from './world';
 
 export class Suit extends State {
   step(inp: Input, dt = DT) {
@@ -28,8 +28,8 @@ export class Suit extends State {
     if (this.autoLand && !this.onGround) inp = ZERO_INPUT;
     // Steep dive ground avoidance cannot save: superhero landing (tumble, then feet-first slam).
     // Free fall: the landing tumble starts higher the faster the fall, so it has time to play out (0.5 s of fall + 12 m).
-    if (this.mode === 'fall' && this.vel.y < -8 && this.pos.y < 12 + 0.5 * -this.vel.y) startFlip(this);
-    if (this.mode === 'cruise' && this.gcasFail && this.pos.y < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) startFlip(this);
+    if (this.mode === 'fall' && this.vel.y < -8 && this.pos.y - groundAt(this) < 12 + 0.5 * -this.vel.y) startFlip(this);
+    if (this.mode === 'cruise' && this.gcasFail && this.pos.y - groundAt(this) < cfg.heroAlt && this.vel.y < -8 && this.vel.y < -this.vel.length() * Math.sin(25 * DEG)) startFlip(this);
     if (this.mode === 'flip') { flipStep(this, dt); return; }
     inp = settled(this, inp, dt);
     const { lx: xL, ly: yL, rx: xR, ry: yR } = inp, ask = this.ask; this.ask = null;

@@ -1,0 +1,134 @@
+// The canyon's picture. Light: one low sun (its shadows baked, `uLand`), the sky, the air. Colours in linear light, finished like the city's (three's tone mapping step).
+const f = (v: number) => v.toFixed(5);
+export const SUN: [number, number, number] = [-0.89863, 0.29237, 0.32708];
+export const AIR = /* glsl */ `
+const vec3 SUN = vec3(${SUN.map(f).join(', ')}), SUNLIGHT = vec3(4.3, 3.1, 2.02), SKYLIGHT = vec3(0.40, 0.47, 0.64), BOUNCE = vec3(0.36, 0.21, 0.14);
+/** The sky without its clouds. */
+vec3 heaven(vec3 d) {
+  float s = max(dot(d, SUN), 0.0), u = smoothstep(-0.02, 0.36, d.y); vec3 c = mix(vec3(0.72, 0.40, 0.23), vec3(0.17, 0.27, 0.50), u); c = mix(c, vec3(0.04, 0.10, 0.31), smoothstep(0.22, 0.95, d.y));
+  return c + vec3(1.0, 0.42, 0.13) * (0.42 * pow(s, 5.0) + 0.7 * pow(s, 40.0)) + vec3(1.0, 0.62, 0.32) * 1.6 * pow(s, 400.0);
+}
+/** Air between the eye and a thing: thicker low down. */
+vec3 air(vec3 c, vec3 P, vec3 eye) {
+  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float k = 1.0 - exp(-d * (0.000042 + 0.00005 * exp(-max(min(P.y, eye.y), 0.0) / 420.0)));
+  return mix(c, heaven(normalize(vec3(v.x, max(v.y, 0.0) * 0.5 + 0.03, v.z))), k);
+}`;
+/** What the land is made of at a height, and how much sun and sky gets to a place. */
+const GROUND = /* glsl */ `
+uniform sampler2D uLand, uStrata; uniform vec4 uMap; uniform vec4 uSuit, uHead; uniform float uTime;
+vec4 place(vec2 p) { return texture2D(uLand, p * uMap.x + uMap.yz); } // normal x, z; sun; sky
+vec3 strata(float y) { return texture2D(uStrata, vec2(y / 1700.0 + 0.02, 0.5)).rgb; }
+/** The suit in the way of the sun, and under its feet. */
+float suitShade(vec3 P) {
+  float k = 1.0; for (int i = 0; i < 4; i++) { vec3 s = mix(uSuit.xyz, uHead.xyz, (float(i) + 0.3) / 3.6) - P; float t = dot(s, SUN); if (t < 0.0) continue; float r = 0.16 + t * 0.012; k = min(k, smoothstep(r * 0.55, r + 0.16 + t * 0.02, length(s - SUN * t)) + smoothstep(12.0, 34.0, t)); }
+  return k;
+}`;
+export const LAND_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec3 vP; varying vec3 vN;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normal; gl_Position = projectionMatrix * viewMatrix * w;
+#include <logdepthbuf_vertex>
+}`;
+export const landFrag = (rich: boolean) => /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${AIR}${GROUND}
+uniform sampler2DArray uRockA, uRockB; uniform sampler2D uWet; uniform samplerCube uSky;
+varying vec3 vP; varying vec3 vN;
+vec3 A(vec2 p, float l) { return texture(uRockA, vec3(p, l)).rgb * 4.0; }
+vec3 B(vec2 p, float l) { return texture(uRockB, vec3(p, l)).rgb; }
+void main() {
+#include <logdepthbuf_fragment>
+  vec3 P = vP, V = P - cameraPosition; float d = length(V); V /= d; vec4 L = place(P.xz); vec2 uv = P.xz * uMap.x + uMap.yz;
+  vec3 far = vec3(L.x * 2.0 - 1.0, 0.0, L.y * 2.0 - 1.0); far.y = sqrt(max(1.0 - dot(far, far), 0.02)); if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) far = normalize(vN);
+  vec3 N = normalize(mix(normalize(vN), far, smoothstep(180.0, 700.0, d))), G = N;
+  float steep = 1.0 - smoothstep(0.60, 0.80, N.y), big = A(P.xz / 610.0, 1.0).g, mid = A(P.xz / 83.0, 2.0).g; vec3 col = strata(P.y + (big - 1.0) * 26.0 + (mid - 1.0) * 5.0);
+  // the rock itself: layers on the cliffs, stones on the slopes
+  vec2 c = abs(N.x) > abs(N.z) ? P.zy : P.xy; vec3 T = abs(N.x) > abs(N.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), ma = vec3(1.0), mb = vec3(0.5, 0.5, 1.0); float hollow = 1.0;
+  if (steep > 0.01) {
+    vec3 a = A(c / vec2(9.0, 7.0), 0.0), e = A(c / vec2(47.0, 38.0), 0.0), b = B(c / vec2(9.0, 7.0), 0.0), k = B(c / vec2(47.0, 38.0), 0.0); ma = mix(vec3(dot(a, vec3(0.333))), a, 0.35) * mix(1.0, dot(e, vec3(0.333)), 0.75); mb = vec3((b.xy + k.xy) * 0.5, b.z * k.z);
+    ${rich ? 'float z = 1.0 - smoothstep(20.0, 90.0, d); if (z > 0.0) { vec3 q = A(c / 2.3, 1.0); ma *= mix(1.0, dot(q, vec3(0.333)), 0.7 * z); mb.xy += (B(c / 2.3, 1.0).xy - 0.5) * 0.7 * z; }' : ''}
+  }
+  vec3 ga = A(P.xz / 3.4, 2.0), gb = B(P.xz / 3.4, 2.0), g2 = A(P.zx / 31.0, 1.0); vec3 gm = mix(vec3(dot(ga, vec3(0.333))), ga, 0.4) * mix(1.0, dot(g2, vec3(0.333)), 0.55); if (steep > 0.99) gm = vec3(1.0);
+  float soil = (1.0 - steep) * 0.5 * smoothstep(120.0, 330.0, P.y); col = mix(col, vec3(0.36, 0.205, 0.115), soil) * mix(gm, ma, steep);
+  hollow = mix(gb.z, mb.z, steep); vec2 nb = mix(gb.xy, mb.xy, steep) * 2.0 - 1.0; float nk = 1.0 - 0.75 * smoothstep(150.0, 1500.0, d);
+  N = normalize(N + (steep > 0.5 ? T * nb.x + vec3(0.0, 1.0, 0.0) * nb.y : vec3(nb.x, 0.0, -nb.y)) * nk * 0.95);
+  // from afar: bushes as dots, the forest on the rim
+  float dots = A(P.xz / 57.0, 1.0).r * A(P.zx / 19.0, 2.0).g, fade = smoothstep(90.0, 320.0, d); col = mix(col, vec3(0.055, 0.062, 0.028), smoothstep(1.12, 1.5, dots) * (1.0 - steep) * smoothstep(100.0, 300.0, P.y) * 0.75 * fade);
+  col = mix(col, vec3(0.022, 0.032, 0.013), smoothstep(0.86, 1.2, dots) * (1.0 - steep) * smoothstep(1230.0, 1310.0, P.y) * (0.35 + 0.55 * fade));
+  float wet = texture2D(uWet, uv).r; col *= 1.0 - 0.45 * smoothstep(0.05, 0.4, wet);
+  float shade = suitShade(P), sun = max(dot(N, SUN), 0.0) * smoothstep(-0.05, 0.15, dot(G, SUN)) * L.z * shade, sky = L.w * mix(0.45, 1.0, hollow) * (0.75 + 0.25 * shade);
+  vec3 o = col * (sun * SUNLIGHT + sky * (SKYLIGHT * (0.6 + 0.4 * N.y) + BOUNCE * (1.0 - 0.6 * N.y)));
+  if (wet > 0.3) { // the river: slow, green, the sky in it
+    float w = smoothstep(0.35, 0.6, wet), k = 1.0 / (1.0 + d * 0.02); vec2 q = P.xz + vec2(-uTime * 1.6, uTime * 0.5);
+    vec2 r = (B(q / 23.0, 1.0).xy - 0.5) * 0.10 * (0.3 + 0.7 * k) + (B(q.yx / 7.0 + uTime * 0.03, 1.0).xy - 0.5) * 0.10 * k; vec3 W = normalize(vec3(r.x, 1.0, r.y)), R = reflect(V, W); R.y = abs(R.y);
+    float F = 0.03 + 0.97 * pow(1.0 - max(dot(-V, W), 0.0), 5.0), wall = smoothstep(0.0, 0.42 + 0.35 * (1.0 - L.w), R.y); vec3 m = mix(vec3(0.10, 0.058, 0.038), min(textureCube(uSky, vec3(-R.x, R.yz)).rgb, vec3(6.0)), wall);
+    o = mix(o, mix(vec3(0.026, 0.042, 0.032) * (0.5 + 1.6 * L.z), m, F) , w);
+  }
+  gl_FragColor = vec4(air(o, P, cameraPosition), 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`;
+export const STONE_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 aAt, aTurn; uniform float uFar; varying vec3 vP, vN, vAt; varying vec2 vUv; varying float vH;
+vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() { float s = aAt.w * smoothstep(uFar, uFar * 0.8, distance(aAt.xyz, cameraPosition)); vP = aAt.xyz + turn(aTurn, position * s); vN = turn(aTurn, normal); vUv = uv; vAt = aAt.xyz; vH = position.y; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+#include <logdepthbuf_vertex>
+}`;
+export const STONE_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${AIR}${GROUND}
+uniform sampler2D uA, uB; uniform vec2 uPart; varying vec3 vP, vN, vAt; varying vec2 vUv; varying float vH;
+void main() {
+#include <logdepthbuf_fragment>
+  vec2 t = (fract(vUv) * 0.992 + 0.004) * 0.5 + uPart; vec3 a = texture2D(uA, t).rgb * 4.0, b = texture2D(uB, t).rgb, N = normalize(vN); a = mix(vec3(dot(a, vec3(0.333))), a, 0.12);
+  { vec3 px = dFdx(vP), py = dFdy(vP); vec2 ux = dFdx(vUv), uy = dFdy(vUv); vec3 p2 = cross(py, N), p1 = cross(N, px), T = p2 * ux.x + p1 * uy.x, K = p2 * ux.y + p1 * uy.y; float m = inversesqrt(max(max(dot(T, T), dot(K, K)), 1e-12)); vec2 n = b.xy * 2.0 - 1.0; N = normalize(N + (T * n.x + K * n.y) * m * 0.9); }
+  vec4 L = place(vAt.xz); vec3 col = mix(strata(vAt.y + 25.0), vec3(0.36, 0.205, 0.115), 0.35) * a; float shade = suitShade(vP);
+  vec3 o = col * (max(dot(N, SUN), 0.0) * L.z * shade * SUNLIGHT + L.w * b.z * mix(0.35, 1.0, smoothstep(0.05, 0.4, vH)) * (SKYLIGHT * (0.6 + 0.4 * N.y) + BOUNCE * (1.0 - 0.6 * N.y)));
+  gl_FragColor = vec4(air(o, vP, cameraPosition), 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`;
+export const BUSH_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 aAt; attribute vec2 aKind; uniform float uFar, uTime; varying vec3 vP, vAt, vN; varying vec2 vUv;
+void main() { // aKind: which bush, turned by
+  float s = aAt.w * smoothstep(uFar, uFar * 0.8, distance(aAt.xyz, cameraPosition)), c = cos(aKind.y), n = sin(aKind.y); vec3 p = position; p.x += sin(uTime * 1.7 + aAt.x) * 0.02 * p.y * p.y; p = vec3(p.x * c + p.z * n, p.y, p.z * c - p.x * n);
+  vP = aAt.xyz + p * s; vAt = aAt.xyz; vN = normalize(p - vec3(0.0, 0.25, 0.0)); vUv = vec2((aKind.x + uv.x) * 0.25, uv.y); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+#include <logdepthbuf_vertex>
+}`;
+export const BUSH_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${AIR}${GROUND}
+uniform sampler2D uA; varying vec3 vP, vAt, vN; varying vec2 vUv;
+void main() {
+  vec4 t = texture2D(uA, vUv); vec2 px = fwidth(vUv) * vec2(2048.0, 1024.0); if (t.a * (1.0 + 0.18 * max(log2(max(px.x, px.y)), 0.0)) < 0.45) discard;
+#include <logdepthbuf_fragment>
+  vec4 L = place(vAt.xz); vec3 N = normalize(vN + vec3(0.0, 0.3, 0.0)), V = normalize(vP - cameraPosition); float in0 = 0.45 + 0.55 * smoothstep(0.0, 0.55, vP.y - vAt.y);
+  float sun = (0.55 * max(dot(N, SUN), 0.0) + 0.25 + 0.5 * pow(max(dot(V, SUN), 0.0), 4.0)) * L.z * suitShade(vP);
+  vec3 o = t.rgb * vec3(0.92, 0.98, 0.82) * in0 * (sun * SUNLIGHT * 0.85 + L.w * (SKYLIGHT + BOUNCE * 0.6) * 0.5);
+  gl_FragColor = vec4(air(o, vP, cameraPosition), 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`;
+/** The sky once, with clouds, for a cube picture. */
+export const SKY_FRAG = /* glsl */ `
+${AIR}
+varying vec3 vP;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 6; i++) { s += a * n(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return s; }
+void main() {
+  vec3 d = normalize(vP), c = heaven(d); float s = max(dot(d, SUN), 0.0);
+  if (d.y > 0.015) { // thin high cloud, lit from below its edge
+    vec2 q = d.xz / (d.y + 0.09); float m = fbm(q * vec2(0.55, 1.5) + 3.7 + fbm(q * 0.7) * 1.4), k = smoothstep(0.50, 0.78, m) * smoothstep(0.015, 0.12, d.y) * 0.75, e = smoothstep(0.78, 0.52, m);
+    vec3 cl = mix(vec3(0.30, 0.20, 0.25), vec3(1.25, 0.56, 0.32), 0.25 + 0.75 * e) * (0.75 + 1.6 * pow(s, 3.0)); c = mix(c, cl, k * (0.45 + 0.55 * e));
+  }
+  c += vec3(1.0, 0.75, 0.5) * 26.0 * smoothstep(0.99962, 0.99982, s); gl_FragColor = vec4(c, 1.0);
+}`;

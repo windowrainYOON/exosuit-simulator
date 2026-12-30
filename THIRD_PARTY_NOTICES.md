@@ -11,6 +11,11 @@ What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scrip
 
 `public/city/ground-*.webp` (`scripts/city/ground.py`): ambientCG Asphalt026B, Asphalt025C, Concrete042A, Grass004 (https://ambientcg.com); Poly Haven forest_leaves_02, water_manhole_cover, bark_brown_02 (https://polyhaven.com). Taken from the mirrors of github.com/zuujis-cc0.
 
+## Canyon (`public/canyon/`)
+
+- `height.bin.gz`, `light*.webp`: made from the **USGS 3D Elevation Program** (https://www.usgs.gov/3d-elevation-program), U.S. Geological Survey, public domain (`scripts/canyon/land.py`): Grand Canyon, 12.3 km a side.
+- `rock-*.webp` (`rock.py`): ambientCG Rock061 and Rock029 (https://ambientcg.com), Poly Haven rocky_trail_02 (https://polyhaven.com). `stones.bin`, `stones-*.webp`, `shrubs*.webp` (`things.py`): Poly Haven boulder_01, namaqualand_boulder_03, namaqualand_boulder_05, namaqualand_boulder_06, searsia_burchellii, wild_rooibos_bush. All CC0 1.0, taken from the mirrors of github.com/zuujis-cc0.
+
 ## Code
 
 - **Procedural New York** (aiaal03), after **Procedural Tokyo** (Yong Su). Taken and changed: the building mesher (`src/city/mesh.ts`), window / wall / paving / grass / water shaders (`shaders.ts`), palettes (`source.ts`), car shapes (`city.ts`), the data reader (`scripts/nyc/read.mjs`). The brand names, advertising and film parts are not used.

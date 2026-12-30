@@ -104,5 +104,5 @@ export class Drones {
     R.draw(this.shown, camera, now, height, sunK);
   }
 }
-export { World } from './fly';
+export { LandWorld, World } from './fly';
 export type { Star } from './fly';

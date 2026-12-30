@@ -24,6 +24,7 @@ const MAP: [Id[], string][][] = [
 ];
 
 type Hooks = { paused: () => boolean; pause: (v: boolean) => void; reset: () => void; listOpen: () => boolean; list: (v: boolean) => void; mission: () => { again: () => void; next: () => void; course: () => void; all: () => void } | null;
+  plain: boolean; // no lessons on this map
   board: () => HTMLElement | null; race: { on: () => boolean; show: () => void; again: () => void; stop: () => void } | null; // time attack: its board while open
   settings: { open: boolean; show: (v: boolean, resume?: boolean) => void; box: HTMLElement } };
 export class PadUI {
@@ -54,7 +55,7 @@ export class PadUI {
     const go = add('계속', () => this.h.pause(false)), m = this.h.mission();
     if (m) { add('다시', () => { this.h.pause(false); m.again(); }); add('다음', () => { this.h.pause(false); m.next(); }); add('과정 스킵', () => { this.h.pause(false); m.course(); }); add('전체 스킵', () => { this.h.pause(false); m.all(); }); }
     const r = this.h.race; if (r?.on()) { add('다시 도전', () => r.again()); add('그만', () => { this.h.pause(false); r.stop(); }); } else if (r) add('타임어택', () => r.show());
-    add('튜토리얼 목록', () => this.h.list(true)); add('설정', () => this.h.settings.show(true));
+    if (!this.h.plain) add('튜토리얼 목록', () => this.h.list(true)); add('설정', () => this.h.settings.show(true));
     go.focus({ preventScroll: true });
   }
   private show(v: boolean) { if (v === this.open) return; this.open = v; this.el.hidden = !v; if (v) this.fill(); }
