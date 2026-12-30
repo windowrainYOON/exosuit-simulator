@@ -9,6 +9,7 @@ import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
 import { RaceUI } from './raceui';
 import { canyonLand, createCanyon, type Place } from './canyon/canyon';
+import { createRuins, ruinsPlan } from './ruins/ruins';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
 import { CAM_WALL, CameraWalls, type Solid } from './camwall';
@@ -40,7 +41,9 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 // Look of the Manhattan map: 'lite' / 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
 // 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
 const params = new URLSearchParams(location.search);
-const mapName = (['blocks', 'canyon'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['blocks', '연습장']];
+const mapName = (['blocks', 'canyon', 'ruins'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['blocks', '연습장']];
+/** Maps without lessons, times of day and weather. */
+const wild = mapName === 'canyon' || mapName === 'ruins';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName !== 'blocks' && !['lite', 'low', 'high', 'old'].includes(gfxAsked);
 let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'lite' ? LITE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep4'), Date.now()) ?? (mobile ? PHONE : 0);
@@ -52,10 +55,10 @@ if (gfxAuto && STEPS[gfxStep].look !== 'old') {
   addEventListener('pagehide', () => store.set('gfxBoot', ''));
   addEventListener('visibilitychange', () => { if (document.hidden) store.set('gfxBoot', ''); });
 }
-if (mapName === 'canyon' && STEPS[gfxStep].look === 'old') gfxStep = LITE; // has no old look
+if (wild && STEPS[gfxStep].look === 'old') gfxStep = LITE; // has no old look
 /** The old look, chosen or fallen back to. */
 let old = STEPS[gfxStep].look === 'old';
-const fixedPx = mapName === 'blocks' || (gfxAsked === 'old' && mapName !== 'canyon');
+const fixedPx = mapName === 'blocks' || (gfxAsked === 'old' && !wild);
 const tuner = new PixelTuner(STEPS[gfxStep].px, STEPS[gfxStep].min, Math.min(devicePixelRatio, STEPS[gfxStep].max));
 const pixels = () => Math.min(devicePixelRatio, fixedPx ? 2 : tuner.px);
 
@@ -117,7 +120,7 @@ let boulders = (_x: number, _z: number, _r: number): Building[] => [];
 const cityLight = () => {
   const c = city!, l = c.suit;
   scene.background = c.background; sky.copy(c.horizon);
-  (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = c.foggy ? 900 : land ? 14000 : 6500;
+  (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = mapName === 'ruins' ? 1900 : c.foggy ? 900 : land ? 14000 : 6500;
   wetSkin();
   scene.environment = c.environment; scene.environmentIntensity = l.env;
   sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
@@ -128,6 +131,12 @@ if (land) {
   buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); city = c; boulders = c.solids; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
   const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a>'; credit.className = 'credit';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
+} else if (mapName === 'ruins') {
+  ground.visible = gridLines.visible = false; const { solid, layout } = await ruinsPlan(); buildings.push(...solid); layout.nodes.forEach(([x, z]) => { road.x.push(x); road.z.push(z); road.adj.push([]); }); for (const [a, b] of layout.edges) { road.adj[a].push(b); road.adj[b].push(a); }
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; city = await createRuins(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
+  await buildCity();
+  const credit = document.createElement('div'); credit.innerHTML = 'reactor core: <a href="https://opengameart.org/content/reactor-0" target="_blank" rel="noopener">MidFag</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, modified)'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (mapName === 'manhattan') {
   const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
@@ -958,7 +967,7 @@ const actions: Record<string, () => void> = {
   KeyH: () => document.body.classList.toggle('nohud'),
   KeyM: () => { const u = new URL(location.href); const m = MAPS[(MAPS.findIndex((q) => q[0] === mapName) + 1) % MAPS.length][0]; toMap(u, m); location.href = u.href; },
   KeyC: () => (fpv = !fpv),
-  KeyN: () => { if (land) return; setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
+  KeyN: () => { if (wild) return; setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 // Pad buttons (standard numbering; Xbox / PlayStation): Options = pause and menu, Triangle = camera view, touchpad = HUD, Circle =
@@ -1047,8 +1056,8 @@ function feel(now: number, ratio: number, speed: number) {
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
-      chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !land ? WEATHER[weather].rain : 0 });
-    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old && !land ? WEATHER[weather].rain : 0); }
+      chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !wild ? WEATHER[weather].rain : 0 });
+    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old && !wild ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
   const act = gamepad()?.vibrationActuator;
@@ -1364,7 +1373,7 @@ let stageAt = (_m: Mission, _st: Start) => {};
 /** The rings and places to fly to: of the time attack, or of the training. */
 const goals = () => race.way ?? training.way;
 const training: Training = new Training({
-  suit, input: () => simInput, store: land ? { get: () => '{"v":3,"ok":[],"done":true}', set() {} } : store, calm: calmMotion, off: !!land, // the lessons are flown over the park
+  suit, input: () => simInput, store: wild ? { get: () => '{"v":3,"ok":[],"done":true}', set() {} } : store, calm: calmMotion, off: wild, // the lessons are flown over the park
   device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
   floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), (suit.water ? WATER_FLOOR : 0) + landY(suit.pos.x, suit.pos.z)),
   lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
@@ -1411,7 +1420,7 @@ const race: RaceUI = new RaceUI({
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
-function startOver() { if (race.on) { race.start(); return; } if (land) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
+function startOver() { if (race.on) { race.start(); return; } if (wild) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
 const course = new CourseView(scene);
 // The settings panel (the gear at the top left). Letter keys do the same.
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
@@ -1430,7 +1439,7 @@ function paintView() {
 const settings = new Settings(() => [
   { name: '비행', rows: [
     { kind: 'do' as const, name: '미션 고르기', stay: true, act: () => { settings.show(false, true); race.list(); } },
-    ...(land ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: land ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
+    ...(wild ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: wild ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'R', act: () => startOver() },
     { kind: 'pick', name: '맵', key: 'M', get: () => mapName, set: (v) => { if (v !== mapName) reopen((u) => toMap(u, v)); }, of: MAPS },
     { kind: 'pick', name: '시점', key: 'C', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
     { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
@@ -1438,8 +1447,8 @@ const settings = new Settings(() => [
   ] },
   { name: '화면', rows: [
     { kind: 'do', name: '슈트 색 바꾸기', stay: true, act: () => { settings.show(false, true); paintUI.show(true); } },
-    ...(city && !land ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
-    ...(city && !land ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
+    ...(city && !wild ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
+    ...(city && !wild ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
     ...(mapName !== 'blocks' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['lite', '더 낮음'], ['low', '낮음'], ['high', '높음'], ...(land ? [] : [['old', '이전']])] as [string, string][] }] : []),
     { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
@@ -1451,7 +1460,7 @@ const settings = new Settings(() => [
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 document.getElementById('mis')!.addEventListener('click', () => race.list());
 hud.hidden = !store.get('stats');
-const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, plain: !!land, board: () => (race.open ? race.board : null), race: { on: () => race.on, show: () => race.list(), again: () => race.start(), stop: () => race.stop() }, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
+const padUI = new PadUI({ paused: () => paused && !paintUI.open, pause: (v) => (paused = v), reset: () => startOver(), listOpen: () => training.open || race.open, list: (v) => { if (race.open) race.show(false); else { if (v) race.stop(); training.show(v); } }, plain: wild, board: () => (race.open ? race.board : null), race: { on: () => race.on, show: () => race.list(), again: () => race.start(), stop: () => race.stop() }, settings, mission: () => (training.now ? { again: () => training.redo(), next: () => training.next(), course: () => training.skipCourse(), all: () => training.skipAll() } : null) });
 
 // Automatic quality, and the look itself if it cannot be drawn.
 const watch = new SlowWatch();

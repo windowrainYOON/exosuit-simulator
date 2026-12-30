@@ -14,7 +14,7 @@ type Mode = Suit['mode'];
 /** Where a mission begins. spot: over the park (open), low over it, or above a roof. y: feet above that floor. */
 export type Start = { mode: 'hover' | 'ground' | 'cruise' | 'fall'; y: number; v?: number; up?: boolean; spot?: 'park' | 'roof'; at?: [x: number, z: number, heading: number] };
 /** One stage of a mission's way: a ring to fly through (flat: lying, for straight up and down), a spot to reach (mode: and to be in there), or something to do. */
-export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose; foes?: number }; // foes: a place where so many drones have to be shot down
+export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose; foes?: number; scan?: number }; // foes: a place where so many drones have to be shot down; scan: s to stay near it, slowly
 /** Practice targets: for one attack, moving ones for it, a wave on its way to a place, or free ones. */
 export type Drill = Kind | 'mbeam' | 'mmissile' | 'defend' | 'hunt' | 'calm' | 'call'; // calm: none at all; call: only those of an alarm (race.ts)
 
@@ -24,7 +24,7 @@ export type Look = {
   t: number; gone: number; turned: number; rise: number; fell: number; face: number; // s; m from the start; rad (best, either way); m up / down (best); rad between the heading now and at the start
   roll: number; loop: number; turnB: number; bank: number; // rad: rolled in a barrel roll (best, + = right), path pitched over, turned while banked right, deepest right bank
   held: number; held2: number; // s the mission's hold / hold2 was true
-  gate: number; missed: number; leaks: number; // stages of the way behind, rings flown past, drones that got through
+  gate: number; missed: number; leaks: number; scan: number; // stages of the way behind, rings flown past, drones that got through
   launched: boolean; jumped: boolean; braked: boolean; soft: boolean; hard: boolean; gcas: boolean; inverted: boolean; climbed: boolean; flew: boolean; // happened since the start
 };
 export type Mission = {
@@ -225,7 +225,7 @@ export function stage(s: Suit, st: Start, x = 0, z = 0, heading = 0, floor = 0) 
   } else if (st.mode === 'fall') { s.q.multiply(new Quaternion().setFromAxisAngle(X, Math.PI / 2)); s.vel.set(0, st.v!, 0).addScaledVector(f, 8); }
 }
 
-const ZERO = { t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, gate: 0, missed: 0, leaks: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false };
+const ZERO = { t: 0, gone: 0, turned: 0, rise: 0, fell: 0, face: 0, roll: 0, loop: 0, turnB: 0, bank: 0, held: 0, held2: 0, gate: 0, missed: 0, leaks: 0, scan: 0, launched: false, jumped: false, braked: false, soft: false, hard: false, gcas: false, inverted: false, climbed: false, flew: false };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Watches a mission step by step (physics rate), so nothing between two pictures is missed. */
 export class Track {
@@ -262,6 +262,7 @@ export class Track {
     const l = this.l, s = l.suit, a = this.at, b = s.pos;
     if (g.kind === 'do') { if (g.when!(s, l)) l.gate++; return; }
     if (g.foes) { if (l.kills >= g.foes) { l.gate++; l.kills = 0; } return; }
+    if (g.scan) { l.scan = Math.hypot(b.x - g.x, b.y - g.y, b.z - g.z) <= g.r && s.vel.length() < 7 ? l.scan + DT : Math.max(0, l.scan - DT); if (l.scan >= g.scan) { l.gate++; l.scan = 0; } return; }
     if (g.kind === 'spot') { if (Math.hypot(b.x - g.x, b.z - g.z) <= g.r && (!g.mode || s.mode === g.mode) && (g.mode === 'ground' || Math.abs(b.y - g.y) <= g.r)) l.gate++; return; }
     const n = g.flat ? [0, 1, 0] : [Math.sin(g.yaw), 0, Math.cos(g.yaw)], side = (p: Vector3) => (p.x - g.x) * n[0] + (p.y - g.y) * n[1] + (p.z - g.z) * n[2], u = side(a), w = side(b);
     if (u === w || Math.sign(u) === Math.sign(w)) return;

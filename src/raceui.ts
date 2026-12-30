@@ -11,7 +11,7 @@ export type RaceHooks = {
   tone: (f: number, long?: boolean) => void; buzz: () => void; store: { get(k: string): string | null; set(k: string, v: string): void };
 };
 const HOLD = 3.2; // s of counting
-const PLACES: [Course['map'], string][] = [['manhattan', '뉴욕'], ['canyon', '협곡']];
+const PLACES: [Course['map'], string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시']];
 const E = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
 
 export class RaceUI {
@@ -29,7 +29,7 @@ export class RaceUI {
   hit() { const r = this.run; if (r && !r.done) r.track.l.kills++; }
   /** A low run: the height not to pass, and how far he is found out. */
   get lid() { const r = this.run, y = r && !r.done ? r.lid : null; return y === null ? null : { y, seen: r!.seen }; }
-  get way() { return this.run && !this.run.done ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
+  get way() { return this.run && !this.run.done && this.run.c.kind !== 'search' ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
 
   /** The missions of every map; one of them opens its board, in its own map. */
   list(v = true) {
@@ -61,11 +61,11 @@ export class RaceUI {
       E(card, 'div', `time${won === null ? '' : ` m${won}`}`, clock(done.t));
       E(card, 'p', 'note', [won === null ? '메달 없음' : `${MEDALS[won!]}메달`, rec ? (old ? `새 기록 ${delta(done.t - old.t)}초` : '첫 기록') : `최고 기록과 ${delta(done.t - old!.t)}초`, done.missed ? `놓친 고리 ${done.missed}개 (+${done.missed * PENALTY}초)` : '', done.caught ? `들킴 ${done.caught}번` : '', done.crashes ? `충돌 ${done.crashes}번` : ''].filter(Boolean).join(' · '));
       if (rec) this.best = { t: done.t, at: done.at.slice() }, this.h.store.set(`race.${c.id}`, JSON.stringify(this.best));
-    } else E(card, 'p', 'about', `${c.about} ${c.kind === 'alarm' ? '부딪히면 마지막 신호에서 이어집니다.' : c.kind === 'low' ? '들키거나 부딪히면 마지막 고리에서 이어집니다.' : `고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`}`);
+    } else E(card, 'p', 'about', `${c.about} ${c.kind === 'alarm' || c.kind === 'search' ? '부딪히면 마지막 신호에서 이어집니다.' : c.kind === 'low' ? '들키거나 부딪히면 마지막 고리에서 이어집니다.' : `고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`}`);
     const row = E(card, 'div', 'medals'), top = this.best ? medal(c, this.best.t) : null;
     c.medals.forEach((s, i) => { const d = E(row, 'div', `m${i}${top !== null && top <= i ? ' got' : ''}`); E(d, 'i', ''); E(d, 'b', '', MEDALS[i]); E(d, 'span', '', clock(s).slice(0, -3)); });
     { const d = E(row, 'div', 'best'); E(d, 'b', '', '최고 기록'); E(d, 'span', '', this.best ? clock(this.best.t) : '없음'); }
-    if (!done) E(card, 'p', 'tip', c.kind === 'low' ? '화면의 붉은 격자가 넘으면 안 되는 높이입니다. 넘어가면 1.8초 안에 다시 내려오세요.' : c.kind === 'alarm' ? '드론은 원 안에 1초 두면 락온됩니다. 미사일은 3 km까지 닿습니다. 착지는 빛기둥 위에서 멈춘 뒤 양손을 천천히 안쪽으로 모으면 됩니다.' : '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
+    if (!done) E(card, 'p', 'tip', c.kind === 'search' ? '화면 위의 장소 힌트를 보고 그쪽으로 가세요. 소리가 빨라질수록 가깝습니다. 신호 근처에서 멈추듯 천천히 1.5초 머무르세요.' : c.kind === 'low' ? '화면의 붉은 격자가 넘으면 안 되는 높이입니다. 넘어가면 1.8초 안에 다시 내려오세요.' : c.kind === 'alarm' ? '드론은 원 안에 1초 두면 락온됩니다. 미사일은 3 km까지 닿습니다. 착지는 빛기둥 위에서 멈춘 뒤 양손을 천천히 안쪽으로 모으면 됩니다.' : '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
     const btns = E(card, 'div', 'btns'), b = (cls: string, text: string, f: () => void) => { const e = E(btns, 'button', cls, text); e.type = 'button'; e.addEventListener('click', f); return e; };
     const go = b('go', done ? '다시 도전' : '시작', () => { this.was = false; this.show(false); this.start(); }); b('', '다른 미션', () => this.list()); b('', done ? '자유 비행' : '닫기', () => this.show(false)); go.focus({ preventScroll: true });
   }
@@ -96,11 +96,12 @@ export class RaceUI {
       if (this.wait <= 0) { this.h.tone(880, true); this.gapT = 0.8; }
     } else if (this.gapT > 0) this.gapT -= dt;
     if (this.gapT <= 0) { const up = r.lid !== null && r.seen > 0; this.g.className = up ? 'g late hint' : 'g hint'; this.put(this.g, r.done ? '' : up ? `내려가세요! 들킴 ${Math.round(r.seen * 100)}%` : r.hint); }
+    if (r.c.kind === 'search' && this.wait <= 0 && !r.done && (this.beep -= dt) <= 0) { this.beep = 1.7 - 1.58 * Math.sqrt(r.signal); this.h.tone(r.track.l.scan > 0 ? 1180 : 740 + 260 * r.signal); }
     if (r.lid !== null && r.seen > 0 && this.h.suit.pos.y > r.lid && (this.beep -= dt) <= 0) { this.beep = 0.28; this.h.tone(620); }
     if (this.wait <= 0 && !r.done && this.gapT <= 0 && !this.big.hidden) this.big.hidden = true;
     if (this.wait <= 0 && !r.done && r.gate > 0) this.big.hidden = true;
     this.draw(); if (r.done && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
   }
-  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, `${r.c.kind === 'alarm' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
+  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, `${r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
   private put(e: HTMLElement, s: string) { if (e.textContent !== s) e.textContent = s; }
 }

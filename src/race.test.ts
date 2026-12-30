@@ -5,6 +5,7 @@ import { DT } from './flight/config';
 import { Suit, ZERO_INPUT } from './flight';
 import { stage, type Pose } from './missions';
 import { clock, courseOf, COURSES, type Course, delta, medal, PENALTY, readBest, Run, SEEN } from './race';
+import { boxes } from './ruins/layout';
 import { pilot } from './pilot';
 import { thumbs } from './thumbs';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
@@ -12,24 +13,25 @@ import { CanyonLand, readHeights } from './canyon/land';
 
 const raw = readFileSync('public/city/nyc.bin'), city = [...readCity(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)].filter((b) => Math.abs(b.x) < 1200 && b.z > -200 && b.z < 2600);
 const zip = gunzipSync(new Uint8Array(readFileSync('public/canyon/height.bin.gz'))), land = new CanyonLand(readHeights(zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer));
-const near = (x: number, z: number) => city.filter((b) => Math.abs(b.x - x) < b.hx + 200 && Math.abs(b.z - z) < b.hz + 200);
+const ruins = boxes(JSON.parse(readFileSync('public/ruins/props.json', 'utf8')), JSON.parse(readFileSync('public/ruins/layout.json', 'utf8')));
+const near = (x: number, z: number, all = city as { x: number; z: number; hx: number; hz: number; h: number }[]) => all.filter((b) => Math.abs(b.x - x) < b.hx + 200 && Math.abs(b.z - z) < b.hz + 200);
 
 /** A player who looks a little ahead along the way. fast: m/s on the straights. */
 export function fly(c: Course, fast: number, hand: (p: Pose) => Pose = (p) => p, max = 400) {
   const s = new Suit(), at = c.m.start.at!, g = c.m.course!, dry = c.map === 'canyon', log: string[] = []; if (dry) s.land = land; stage(s, c.m.start, at[0], at[1], at[2]); const r = new Run(c, s); let n = 0;
   for (; !r.done && r.t < max; n++) {
-    if (n % 12 === 0 && !dry) s.obstacles = near(s.pos.x, s.pos.z);
+    if (n % 12 === 0 && !dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'ruins' ? ruins : city);
     const p = pilot(r, s, fast);
     const c0 = r.crashes; s.step({ ...ZERO_INPUT, ...hand(p) }); { const q = g[r.gate]; if (q?.foes && Math.hypot(s.pos.x - q.x, s.pos.z - q.z) < 300 && n % 180 === 0) r.track.l.kills++; } const ev = r.tick();
     if (r.crashes > c0) log.push(`crash@${r.t.toFixed(0)} gate ${r.gate} ${s.pos.toArray().map(Math.round)}`); if (ev === 'seen') log.push(`seen@${r.t.toFixed(0)} gate ${r.gate}`); if (ev === 'miss') log.push(`miss ${r.gate - 1}@${r.t.toFixed(0)}`);
-    if (ev === 'back') { const st = r.place(); stage(s, st, st.at![0], st.at![1], st.at![2]); if (!dry) s.obstacles = near(s.pos.x, s.pos.z); r.placed(); }
+    if (ev === 'back') { const st = r.place(); stage(s, st, st.at![0], st.at![1], st.at![2]); if (!dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'ruins' ? ruins : city); r.placed(); }
   }
   return { r, log };
 }
 
 describe('time attack', () => {
   for (const c of COURSES) {
-    if (c.kind !== 'alarm') it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
+    if (c.kind !== 'alarm' && c.kind !== 'search') it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
       const g = c.m.course!, bad: string[] = [];
       g.forEach((q, i) => {
         if (q.kind === 'spot') { if (Math.abs(land.at(q.x, q.z) - q.y) > 1) bad.push('place off the ground'); return; }
@@ -41,13 +43,18 @@ describe('time attack', () => {
       const o = [85, 70, 40].map((v) => { const { r, log } = fly(c, v); return [r.done, r.missed, r.crashes + r.caught, medal(c, r.t), `${r.t.toFixed(1)} ${log}`]; });
       expect(o.map((q) => q.slice(0, 3))).toEqual([0, 1, 2].map(() => [true, 0, 0])); expect([o[0][3], (o[1][3] as number) < 2, o[2][3], `${o.map((q) => q[4])}`]).toEqual([0, true, 2, expect.anything()]);
     });
-    if (c.kind !== 'alarm') it(`${c.id}: shaky thumbs get round too`, () => {
+    if (c.kind !== 'alarm' && c.kind !== 'search') it(`${c.id}: shaky thumbs get round too`, () => {
       const o = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => { const h = thumbs(i, 0.7), { r } = fly(c, 45, (p) => h(p)); return { ok: r.done, t: Math.round(r.t), missed: r.missed, crashes: r.crashes }; });
       expect([o.filter((q) => q.ok).length >= 7, JSON.stringify(o)]).toEqual([true, expect.anything()]);
     }, 60000);
   }
   it('the alarm: to every place, drones down, landings', () => {
     const c = courseOf('alarm')!, { r, log } = fly(c, 80); expect([r.done, r.crashes, r.t < 400, `${r.t.toFixed(0)} ${r.at.map(Math.round)} ${log}`]).toEqual([true, 0, true, expect.anything()]);
+  });
+  it('the search: every signal is outside of the walls, can be reached and is recorded only when he lingers', () => {
+    const c = courseOf('signs')!; for (const g of c.m.course!) expect(ruins.filter((b) => Math.abs(b.x - g.x) < b.hx && Math.abs(b.z - g.z) < b.hz && b.h > g.y)).toEqual([]);
+    const { r, log } = fly(c, 60); expect([r.done, r.crashes, r.t < 420, `${r.t.toFixed(0)} ${r.at.map(Math.round)} ${log}`]).toEqual([true, 0, true, expect.anything()]);
+    const s = new Suit(), g = c.m.course![0]; stage(s, c.m.start, 0, 0, 0); const q = new Run(c, s), far = q.signal; s.pos.set(g.x, g.y, g.z); expect(q.signal).toBeGreaterThan(far); s.vel.set(20, 0, 0); for (let i = 0; i < 400; i++) q.tick(); expect(q.gate).toBe(0); s.vel.set(0, 0, 0); let n = 0; while (!q.gate && n++ < 999) q.tick(); expect(n * DT).toBeCloseTo(1.5, 1);
   });
   it('the low run: under the lid to the landing; above it he is seen and goes on from the last ring', () => {
     const c = courseOf('low')!; for (const v of [70, 45]) { const { r, log } = fly(c, v); expect([r.done, r.missed, r.crashes, r.caught, medal(c, r.t) !== null, `${log}`]).toEqual([true, 0, 0, 0, true, expect.anything()]); }

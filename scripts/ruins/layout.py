@@ -1,0 +1,105 @@
+"""Lays out the ruined city: public/ruins/layout.json (things: prop, x, z, quarter turns, seed, scale), trees.bin (Int16 x, z in 0.5 m; Uint8 kind, size), ground[-low].webp (R asphalt, G slabs, B light left by the houses) over RECT. x east, z south; the start is the square at 0, 0."""
+import json, math, os, numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../public/ruins'); P = {p['name']: p for p in json.load(open(f'{OUT}/props.json'))}; g = np.random.default_rng(12)
+X0, Z0, W = -1400, -1100, 3000; I = []; taken = []; roads = []; pave = []
+def rect(name, x, z, q, k=1.0):
+    r = [];
+    for x0, x1, z0, z1, h in P[name]['solid']:
+        for _ in range(q % 4): x0, x1, z0, z1 = z0, z1, -x1, -x0
+        r.append((x + x0 * k, x + x1 * k, z + z0 * k, z + z1 * k, h * k))
+    return r
+def put(name, x, z, q=0, k=1.0, force=False, gap=3):
+    R = rect(name, x, z, q, k)
+    if not force:
+        for a in R:
+            for b in taken:
+                if a[0] - gap < b[1] and a[1] + gap > b[0] and a[2] - gap < b[3] and a[3] + gap > b[2]: return False
+            for (x0, z0, x1, z1, w) in roads:
+                if a[0] < max(x0, x1) + w / 2 + 2 and a[1] > min(x0, x1) - w / 2 - 2 and a[2] < max(z0, z1) + w / 2 + 2 and a[3] > min(z0, z1) - w / 2 - 2: return False
+    taken.extend(R); I.append([name, round(float(x), 1), round(float(z), 1), int(q) % 4, int(g.integers(0, 256)), k]); return True
+def road(x0, z0, x1, z1, w=14): roads.append((x0, z0, x1, z1, w))
+# streets
+XS, ZS = [-690, -510, -330, -165, 165, 330, 510, 690], [-520, -340, -165, 120, 300, 470, 640]
+for x in XS: road(x, -520, x, 640)
+for z in ZS: road(-690, z, 690, z)
+road(0, 95, 0, 800, 34); road(0, 800, 0, 860, 20); road(0, 860, 160, 860, 16); road(-500, 860, 560, 860, 16); road(160, 860, 160, 990, 16); road(-500, 860, -500, 1560, 12); road(-500, 1560, 560, 1560, 12); road(560, 860, 560, 1560, 12); road(-690, 120, -1400, 120, 12); road(690, 300, 1600, 300, 12)
+pave += [(-150, -110, 150, 95), (-140, 1000, 330, 1170), (-420, 1190, -20, 1540)]
+# the square and its houses
+put('hall', 0, -92, 0); put('tall', -108, -40, 1); put('tall', 108, -40, 1); put('panel', -60, 82, 0, force=False); put('bus', 34, 40, 1); put('bus', -48, 30, 0); put('car', 20, -20, 1); put('car', -26, 54, 0)
+put('wheel', -248, 30, 0); put('school', 250, 0, 2); put('school', -250, -430, 0); put('school', 420, 210, 0)
+for x in (-60, -20, 40): put('car', x, 100, 1)
+def row(x, z, n, along, seedq=0, name='panel'):  # n sections of a block in a line
+    L = 25.1
+    for i in range(n):
+        o = (i - (n - 1) / 2) * L
+        if g.random() < .045 and n > 2: put('heap', x + (o if along else 0), z + (0 if along else o), 0, 1, gap=-8); continue
+        put(name, x + (o if along else 0), z + (0 if along else o), (0 if along else 1) + 2 * seedq, gap=-.5)
+cells = [(a, b, c, d) for a, b in zip(XS, XS[1:]) for c, d in zip(ZS, ZS[1:])]
+for (x0, x1, z0, z1) in cells:
+    cx, cz, w, d = (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0 - 34, z1 - z0 - 34; mid = abs(cx) < 10
+    if mid and z0 > -200 and z1 < 200: continue
+    if mid:  # along the avenue: towers in pairs, long blocks behind
+        for s in (-1, 1): put('tall', s * 46, cz, 1); row(s * 118, cz, 5, False)
+        continue
+    t = g.random(); edge = abs(cx) > 550 or abs(cz) > 540
+    if t < .3: row(cx, z0 + 26, 5, True); row(cx, z1 - 26, 5, True, 1); row(x0 + 26, cz, 3, False) if d > 100 else None
+    elif t < .55: row(x0 + 27, cz, 4, False); row(x1 - 27, cz, 4, False, 1); row(cx, cz, 2, True)
+    elif t < .72: put('tall', cx, z0 + 34, 0); row(cx - 30, z1 - 28, 3, True); put('tall', cx + 40, cz + 30, 1)
+    elif t < .88 or edge: n = ['shell8', 'shell2', 'shell5'][g.integers(0, 3)]; put(n, cx - 34, cz, g.integers(0, 4)); put(['shell5', 'shell4', 'shell7'][g.integers(0, 3)], cx + 38, cz - 26, g.integers(0, 4)); put('shell7', cx + 40, cz + 34, 0); put('rubble', cx, cz + 20, 0); put('container', cx + 10, cz - 44, g.integers(0, 2))
+    else: row(cx, cz - 30, 5, True); row(cx, cz + 30, 4, True, 1)
+    for _ in range(3): put('car', g.uniform(x0 + 14, x1 - 14), g.choice([z0 + 11, z1 - 11]), 1)
+    if g.random() < .5: put('rubble', g.uniform(x0 + 30, x1 - 30), g.uniform(z0 + 30, z1 - 30), 0)
+# the institute behind its wall, the works beyond
+put('reactor', 130, 1100, 0); put('cooling', -270, 1010, 0); put('cooling2', -285, 1150, 0); put('plant', -230, 1330, 0); put('stack', 300, 1250, 0); put('stack', 335, 1290, 0); put('silos', 420, 1180, 0); put('silos', 420, 1210, 0)
+for x, z in ((380, 980), (405, 980), (380, 1005), (405, 1005)): put('sphere', x, z)
+for i in range(4): put('capsule', 470, 1000 + i * 18); put('tank', 500, 1000 + i * 16, 1)
+put('hangar', 60, 1380, 0); put('hangar', 100, 1380, 0); put('hangar', 140, 1380, 0); put('shell8', 330, 1420, 0); put('shell2', -60, 1450, 1); put('school', 240, 920, 2); put('mast', -420, 1480); put('mast', 480, 1500); put('mast', 640, -600)
+for i in range(16): put('container', g.uniform(-160, 520), g.uniform(1190, 1530), g.integers(0, 2))
+for x, z in ((-480, 880), (540, 880), (-480, 1540), (540, 1540), (30, 885)): put('watch', x, z)
+for x in np.arange(-483, 548, 6.0):
+    if abs(x) > 13 and g.random() > .06: put('fence', x, 874, 0, force=True)
+    if g.random() > .1: put('fence', x, 1548, 0, force=True)
+for z in np.arange(880, 1546, 6.0):
+    for x in (-488, 548):
+        if g.random() > .07: put('fence', x, z, 1, force=True)
+for _ in range(9): put('heap', g.uniform(-420, 520), g.uniform(900, 1520), 0)
+for i in range(9): put('pylon', 640 + i * 20 * (i % 2 == 9), 900 + i * 0 + 0, 0) if False else None
+for i in range(8): put('pylon', 610 + i * 118, 1130 - i * 46, 1, force=True)
+for x in XS:
+    for z in range(-500, 640, 46): I.append(["pole", x + 9, z, 3, int(g.integers(0, 256)), 1.0])
+for z in range(130, 800, 40):
+    for s in (-1, 1): I.append(['pole', s * 20, z, 1 if s < 0 else 3, int(g.integers(0, 256)), 1.0])
+# trees: a wood all round, and it has come in
+def clear(x, z, r):
+    for a in near.get((int(x // 60), int(z // 60)), ()):
+        if a[0] - r < x < a[1] + r and a[2] - r < z < a[3] + r: return False
+    return True
+near = {}
+for a in taken:
+    for i in range(int((a[0] - 8) // 60), int((a[1] + 8) // 60) + 1):
+        for j in range(int((a[2] - 8) // 60), int((a[3] + 8) // 60) + 1): near.setdefault((i, j), []).append(a)
+T = []
+for x in np.arange(X0 - 300, X0 + W + 300, 15.):
+    for z in np.arange(Z0 - 300, Z0 + W + 300, 15.):
+        px, pz = x + g.uniform(-7, 7), z + g.uniform(-7, 7); town = -720 < px < 720 and -550 < pz < 670; works = -500 < px < 560 and 860 < pz < 1560; m = math.sin(px * .013 + 2) * math.sin(pz * .011) + math.sin(px * .031) * math.cos(pz * .027 + 1); p = (.52 + .25 * m) if town else (.16 + .12 * m) if works else (.8 + .3 * m)
+        if -75 < px < 75 and -78 < pz < 95: p *= .22
+        if g.random() > p or not clear(px, pz, 4.5): continue
+        if any(min(a, c) - w / 2 - 1.5 < px < max(a, c) + w / 2 + 1.5 and min(b, d) - w / 2 - 1.5 < pz < max(b, d) + w / 2 + 1.5 for a, b, c, d, w in roads) and g.random() > .06: continue
+        dead = g.random() < (.75 if (px - 130) ** 2 + (pz - 1100) ** 2 < 420 ** 2 else .3); T.append((px, pz, 3 if dead else int(g.integers(0, 3)), int(g.integers(120, 255) if not town else g.integers(90, 230))))
+T.sort(key=lambda t: (t[0] // 60, t[1] // 60)); a = np.zeros(len(T), dtype=[('x', '<i2'), ('z', '<i2'), ('k', 'u1'), ('s', 'u1')]); a['x'] = [round(t[0] * 2) for t in T]; a['z'] = [round(t[1] * 2) for t in T]; a['k'] = [t[2] for t in T]; a['s'] = [t[3] for t in T]; a.tofile(f'{OUT}/trees.bin')
+nodes = [(x, z) for x in XS + [0] for z in ZS if x or z >= 120] + [(0, 860), (-500, 860), (560, 860), (560, 1560), (-500, 1560)]; at = {n: i for i, n in enumerate(nodes)}; E = []
+for z in ZS: L = [n for n in nodes if n[1] == z and n[1] <= 640]; L.sort(); E += [(at[a], at[b]) for a, b in zip(L, L[1:])]
+for x in XS + [0]: L = [n for n in nodes if n[0] == x and n[1] <= 640]; L.sort(key=lambda n: n[1]); E += [(at[a], at[b]) for a, b in zip(L, L[1:])]
+for a, b in (((0, 640), (0, 860)), ((0, 860), (-500, 860)), ((0, 860), (560, 860)), ((560, 860), (560, 1560)), ((560, 1560), (-500, 1560)), ((-500, 1560), (-500, 860))): E.append((at[a], at[b]))
+names = sorted({i[0] for i in I}); json.dump(dict(names=names, things=[[names.index(i[0])] + i[1:] for i in I], rect=[X0, Z0, W], nodes=nodes, edges=E), open(f'{OUT}/layout.json', 'w'), separators=(',', ':'))
+# the ground from above
+n = 2048; k = n / W; px = lambda x, z: ((x - X0) * k, (z - Z0) * k); A, B, S = [Image.new('L', (n, n), v) for v in (0, 0, 255)]; da, db, ds = map(ImageDraw.Draw, (A, B, S))
+for a in pave: db.rectangle((*px(a[0], a[1]), *px(a[2], a[3])), fill=235)
+for x0, z0, x1, z1, w in roads: q = w / 2 + 3; db.rectangle((*px(min(x0, x1) - q, min(z0, z1) - q), *px(max(x0, x1) + q, max(z0, z1) + q)), fill=200)
+for x0, z0, x1, z1, w in roads: q = w / 2; da.rectangle((*px(min(x0, x1) - q, min(z0, z1) - q), *px(max(x0, x1) + q, max(z0, z1) + q)), fill=255)
+for r in taken:
+    if r[4] > 3: db.rectangle((*px(r[0] - 2.5, r[2] - 2.5), *px(r[1] + 2.5, r[3] + 2.5)), fill=170); ds.rectangle((*px(r[0], r[2]), *px(r[1], r[3])), fill=40 if r[4] > 8 else 120)
+S = Image.blend(S.filter(ImageFilter.GaussianBlur(7)), S.filter(ImageFilter.GaussianBlur(2.2)), .5); im = Image.merge('RGB', (A.filter(ImageFilter.GaussianBlur(.6)), B.filter(ImageFilter.GaussianBlur(.6)), S)); im.save(f'{OUT}/ground.webp', quality=88, method=6); im.resize((1024, 1024), 1).save(f'{OUT}/ground-low.webp', quality=88, method=6); im.save('/tmp/ground.png')
+from collections import Counter
+print(len(I), Counter(i[0] for i in I)); print('trees', len(T), 'tris', sum(P[i[0]]['i'] // 3 for i in I))
