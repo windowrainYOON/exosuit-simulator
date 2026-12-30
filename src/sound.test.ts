@@ -29,6 +29,6 @@ describe('sound', () => {
 describe('rain', () => {
   it('is heard only when it rains; the drops on the armour get louder with speed, the street softer from high up', () => {
     const g = (o: Partial<SoundState>) => layers(S(o), 1); expect(g({}).rain.g + g({}).patter.g).toBe(0);
-    expect(g({ rain: 1, speed: 60 }).patter.g).toBeGreaterThan(g({ rain: 1 }).patter.g * 1.8); expect(g({ rain: 1, height: 0 }).rain.g).toBeGreaterThan(g({ rain: 1, height: 400 }).rain.g * 1.5);
+    expect(g({ rain: 1, speed: 60 }).patter.g).toBeGreaterThan(g({ rain: 1 }).patter.g * 1.4); expect(g({ rain: 1, height: 0 }).rain.g).toBeGreaterThan(g({ rain: 1, height: 400 }).rain.g * 1.5);
   });
 });

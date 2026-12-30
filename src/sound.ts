@@ -19,6 +19,8 @@ export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', '
 type Loop = (typeof LOOPS)[number]; export type Shot = (typeof SHOTS)[number];
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), up = (x: number, a: number, b: number) => { const q = cl((x - a) / (b - a)); return q * q * (3 - 2 * q); };
 /** Mix: everything against the engines at full thrust = 1. */
+/** Rain as heard from inside, like sitting in a car: the street (how loud, how far its filter opens low down, Hz); the drops on the armour (how loud standing and what speed adds, how much higher they get, their filter). */
+export const RAIN = { street: 0.45, top: 1800, still: 1.35, fast: 0.75, pitch: 0.12, open: 9000 };
 /** The charge: how fast its loop plays from nothing to full, for the palms, the chest and the rocket; how far the filter opens (Hz). */
 export const CHARGE = { palm: [0.6, 2.4], chest: [0.4, 1.9], rocket: [0.35, 1], open: [1500, 15000] };
 export const MIX = { master: 0.85, engine: 0.62, air: 0.6, city: 0.85, shot: 0.95, charge: 0.95, rain: 0.46 };
@@ -36,8 +38,8 @@ export function layers(s: SoundState, spool: number) {
     rush: { g: MIX.air * 1.15 * up(v, 14, 110) * (1 + 0.5 * s.flaps), r: 0.72 + 0.55 * up(v, 20, 180) - 0.12 * s.flaps, f: 500 + 26 * v },
     city: { g: MIX.city * (0.16 + 0.84 * low) * (0.35 + 0.65 * s.built) * duck, r: 1, f: 350 + 9000 * low ** 2 },
     traffic: { g: MIX.city * 0.75 * (1 - up(s.height, 2, 90)) * s.built * duck, r: 1, f: 500 + 8000 * (1 - up(s.height, 0, 70)) },
-    rain: { g: MIX.rain * s.rain * (0.4 + 0.6 * low) * (1 - 0.35 * engines), r: 1, f: 2600 + 11000 * low },
-    patter: { g: MIX.rain * s.rain * (0.34 + 0.75 * up(v, 6, 70)) * (1 - 0.15 * engines), r: 0.94 + 0.5 * up(v, 8, 120), f: 5200 + 90 * v },
+    rain: { g: MIX.rain * RAIN.street * s.rain * (0.4 + 0.6 * low) * (1 - 0.35 * engines), r: 1, f: 2600 + RAIN.top * low },
+    patter: { g: MIX.rain * s.rain * (RAIN.still + RAIN.fast * up(v, 6, 70)) * (1 - 0.15 * engines), r: 0.94 + RAIN.pitch * up(v, 8, 120), f: RAIN.open + 90 * v },
   } as Record<'thrust' | 'reactor' | 'turbine' | 'wind' | 'rush' | 'city' | 'traffic' | 'rain' | 'patter', { g: number; r: number; f: number }>;
 }
 /** A sound d m away: how much softer, how much later (s), and how dull (Hz). */

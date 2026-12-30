@@ -15,5 +15,6 @@ Made for this game by `scripts/sounds.py`: the recordings below cut, layered, fi
 | [Electric Charge + Shot](https://freesound.org/people/Teh_Bucket/sounds/518739/) (copy from [space-station-14](https://github.com/space-wizards/space-station-14)) | Teh_Bucket, from works by dylanperitz, satanicupsman, CaptainGusterd, arightwizard, BigKahuna360, michael_grinnell, weaveofkev, MichelleGrobler, Alex_John73, sandyrb (CC BY 4.0) and breo2012 | CC BY 3.0 | `charge.mp3`: the charge alone, its climb taken out, turned into a loop |
 | [Hydraulic press](https://freesound.org/people/chainsaw_dinner_party/sounds/403075/) (copy from space-station-14, extended by EmoGarbage404) | chainsaw_dinner_party | CC0 1.0 | `servo.mp3`: the leg motor |
 | [Retro Arcade Sounds Pack](http://www.themotionmonkey.co.uk/free-resources/retro-arcade-sounds/) | The Motion Monkey | CC0 1.0 | `servo.mp3`: the hiss at its end |
+| [Rain on car windshield](https://bigsoundbank.com/rain-on-car-windshield-s1295.html) | Joseph Sardin (BigSoundBank) | CC0 1.0 | `patter.mp3`: rain on the suit, evened out and turned into a loop |
 
 The licences are the ones stated by the packs' pages and by [Blanket's list](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md).
