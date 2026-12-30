@@ -5,7 +5,7 @@ import { Settings } from './settings';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
-import { FIRST, isColour, setPaint, type Which } from './paint';
+import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
@@ -1381,9 +1381,9 @@ const course = new CourseView(scene);
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
 { const v = store.get('padFeel'); if (isPadLevel(v)) padFeel.level = v; }
 // The suit's colours, remembered; the wheels are opened from the settings.
-const paint: Record<Which, string> = { ...FIRST }; try { const p = JSON.parse(store.get('suitPaint') ?? '{}'); for (const w of ['main', 'accent'] as const) if (isColour(p[w])) paint[w] = p[w]; } catch { /* the first colours */ }
-for (const w of ['main', 'accent'] as const) setPaint(w, paint[w]);
-const paintUI = new PaintUI({ get: (w) => paint[w], set: (w, c) => { paint[w] = c; setPaint(w, c); }, paused: () => paused, pause: (v) => (paused = v), closed: () => { store.set('suitPaint', JSON.stringify(paint)); muteTakeoff(); } });
+const paint: Record<Which, string> = { ...FIRST }, polished: Record<Which, boolean> = { main: false, accent: false }; try { const p = JSON.parse(store.get('suitPaint') ?? '{}'); for (const w of ['main', 'accent'] as const) { if (isColour(p[w])) paint[w] = p[w]; polished[w] = p.polished?.[w] === true; } } catch { /* the first colours */ }
+for (const w of ['main', 'accent'] as const) { setPaint(w, paint[w]); setPolish(w, polished[w]); }
+const paintUI = new PaintUI({ get: (w) => paint[w], set: (w, c) => { paint[w] = c; setPaint(w, c); }, polished: (w) => polished[w], plate: (w, on) => { polished[w] = on; setPolish(w, on); }, paused: () => paused, pause: (v) => (paused = v), closed: () => { store.set('suitPaint', JSON.stringify({ ...paint, polished })); muteTakeoff(); } });
 /** Its camera: around the suit, which stands in the part of the screen the panel leaves free. */
 function paintView() {
   const { x, y } = paintUI.room, w = innerWidth - x, h = innerHeight - y, up = tmp2.set(0, 1, 0).applyQuaternion(suitObj.quaternion), at = suitObj.position.clone().addScaledVector(up, -0.52); rig.fade(1); suitObj.visible = true;
@@ -1466,7 +1466,7 @@ function frame(now: number) {
   padUI.set(padKind());
   if (takeCancel() && !paused) cancelAim();
   if (paintUI.open && padKind()) paintUI.pad(real, inp, padDpad());
-  for (const btn of padPressed()) { if (paintUI.open) { if ([0, 1, 9].includes(btn)) paintUI.show(false); } else if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
+  for (const btn of padPressed()) { if (paintUI.open) { if ([0, 1, 9].includes(btn)) paintUI.show(false); else if (btn === 4 || btn === 5) paintUI.finish(btn === 4 ? 'main' : 'accent'); } else if (padUI.menu) { padUI.press(btn); if (btn === 0) muteTakeoff(); } else if (!paused || btn === 9) padActions[btn]?.(); }
   holdReset = padKind() && padHeld(8) && !padUI.menu ? (holdReset < 0 ? -1 : holdReset + real) : 0; if (holdReset >= 1) { holdReset = -1; startOver(); buzz(0.4, 0.4, 120); }
   if (padKind()) { const d = padDpad(); padUI.update(now, d.x || d.y ? d : { x: inp.lx, y: inp.ly }, Math.max(0, holdReset)); }
   if (aimOff) { if (inp.lt > 0 || inp.rt > 0 || inp.rk > 0 || inp.ms > 0) inp.lt = inp.rt = inp.rk = inp.ms = 0; else aimOff = false; }

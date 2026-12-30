@@ -195,3 +195,5 @@ body.painting #ui, body.painting #hudc, body.painting #ob, body.painting #obc, b
 #paint input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7); }
 #paint input::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 0; }
 #paint .btns { display: flex; gap: 10px; } #paint .btns button { flex: 1; min-height: 46px; font-family: inherit; font-size: 15px; touch-action: manipulation; } #paint .go { background: #1f6f45; border-color: #7fff9f; }
+#paint .seg { display: flex; width: 100%; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px; overflow: hidden; } #paint .seg button { flex: 1; min-height: 42px; border: 0; border-radius: 0; background: none; color: #fff; font-family: inherit; font-size: 14px; touch-action: manipulation; } #paint .seg button[aria-pressed="true"] { background: #2f8f5b; }
+@media (max-height: 430px) { #paint .panel { gap: 10px; } #paint .one { gap: 5px; } #paint .disc { max-width: 136px; } #paint input { height: 38px; } #paint .btns button { min-height: 42px; } }

@@ -17,8 +17,10 @@ export const isColour = (c: unknown): c is string => typeof c === 'string' && /^
 
 /** The helmet is one piece: its front ends here, seen from the side [height, depth, m, rest pose], along the vent and the ear down to the jaw. */
 const EDGE = [[1.83, 0.03], [1.795, 0.05], [1.762, 0.09], [1.705, 0.112], [1.686, 0.085], [1.655, 0.078], [1.62, 0.066], [1.5, 0.06]];
-const f = (v: number) => v.toFixed(4), U = { uMain: { value: new THREE.Color(FIRST.main) }, uAccent: { value: new THREE.Color(FIRST.accent) } };
+const f = (v: number) => v.toFixed(4), U = { uMain: { value: new THREE.Color(FIRST.main) }, uAccent: { value: new THREE.Color(FIRST.accent) }, uPolish: { value: new THREE.Vector2(0, 0) } };
 export function setPaint(w: Which, c: string) { U[w === 'main' ? 'uMain' : 'uAccent'].value.set(c); }
+/** The surface: matt paint, or polished: a soft mirror of the city (scene.environment), not a chrome one (the user's wish). */
+export function setPolish(w: Which, on: boolean) { U.uPolish.value[w === 'main' ? 'x' : 'y'] = on ? 1 : 0; }
 
 /** Two bytes per vertex -> per vertex: colour (0..2), usual brightness, 1 on the helmet. */
 export function plateData(b: Uint8Array) {
@@ -39,7 +41,7 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
     was.call(m, s, r2); Object.assign(s.uniforms, U);
     const put = (at: string, code: string, src: 'vertexShader' | 'fragmentShader') => { s[src] = s[src].replace(`#include <${at}>`, `#include <${at}>\n${code}`); };
     put('common', 'attribute vec4 aPlate; varying vec3 vPlate; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate.xyz; vRest = position;', 'vertexShader');
-    put('common', `varying vec3 vPlate; varying vec3 vRest; uniform vec3 uMain, uAccent; float gPaint = 0.0;
+    put('common', `varying vec3 vPlate; varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; float gPaint = 0.0, gPolish = 0.0;
       float helmEdge(float y) { ${EDGE.slice(1).map(([y, z], i) => `if (y >= ${f(y)}) return mix(${f(z)}, ${f(EDGE[i][1])}, min(1.0, (y - ${f(y)}) / ${f(EDGE[i][0] - y)}));`).join(' ')} return 0.06; }`, 'fragmentShader');
     put('map_fragment', `{
       float which = vPlate.x, usual = vPlate.y / 255.0; usual *= usual;
@@ -48,10 +50,13 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
       }
       if (which > 0.5) {
         float k = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(usual, 0.004), chip = smoothstep(2.6, 4.2, k); // chipped down to the metal: stays metal
-        diffuseColor.rgb = mix((which > 1.5 ? uAccent : uMain) * clamp(0.22 + 0.78 * k, 0.12, 1.25), diffuseColor.rgb, chip); gPaint = 1.0 - chip;
+        gPaint = 1.0 - chip; gPolish = gPaint * (which > 1.5 ? uPolish.y : uPolish.x); vec3 paint = which > 1.5 ? uAccent : uMain;
+        // polished: part of the colour goes into the mirror image, so lighter; less of the dirt
+        diffuseColor.rgb = mix(mix(paint * clamp(0.22 + 0.78 * k, 0.12, 1.25), min(paint * 1.5 + 0.02, 1.0) * clamp(0.4 + 0.6 * k, 0.2, 1.1), gPolish), diffuseColor.rgb, chip);
       } }`, 'fragmentShader');
-    put('roughnessmap_fragment', 'roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * 0.62, 0.2, 0.7), gPaint);', 'fragmentShader');
-    put('metalnessmap_fragment', 'metalnessFactor = mix(metalnessFactor, 0.35, gPaint);', 'fragmentShader');
+    put('roughnessmap_fragment', 'roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * 0.62, 0.2, 0.7), gPaint); roughnessFactor = mix(roughnessFactor, 0.09 + 0.12 * roughnessFactor, gPolish);', 'fragmentShader');
+    put('metalnessmap_fragment', 'metalnessFactor = mix(metalnessFactor, mix(0.35, 0.97, gPolish), gPaint);', 'fragmentShader');
+    put('normal_fragment_maps', 'normal = normalize(mix(normal, nonPerturbedNormal, 0.7 * gPolish));', 'fragmentShader'); // calmer dents: else the mirror image breaks up into sparkle
   };
   m.customProgramCacheKey = () => 'suit-paint'; m.needsUpdate = true;
 }
