@@ -15,6 +15,7 @@ import { finishOf, jitter, type Source } from './source';
 import type { RoadMesh } from './streets';
 import { GLOWING } from './post';
 import { Mirror, Rain, under as skies, WEATHER, type Weather } from './weather';
+import { nightLights } from './nightlights';
 import { CLOSEUP, Guard, nearTrees, radii, wanted } from './closeup';
 import { Copies, loadModels } from './things';
 import { MODELS, Traffic, type Way } from './traffic';
@@ -278,6 +279,9 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     standFlat = new Copies(new THREE.PlaneGeometry(2, 2), mat('city-cast', S.CAST_VERT, S.CAST_FRAG, { transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, defines: { THING: 1 } }), ['iThing'], 200, 5); root.add(standFlat.mesh);
     carX = 1e9;
   }).catch((e) => console.error('cars:', e));
+  // ---- the lights of all streets from afar, made when it first gets dark
+  let night: ReturnType<typeof nightLights> | null = null;
+  function nightOn() { const on = lit(); if (on && !night) { night = nightLights({ x: input.nodeX, z: input.nodeZ, edges: input.edges }, U, quality === 'low' ? 60000 : 110000); night.points.userData.flat = true; root.add(night.points); } if (night) night.points.visible = on; }
   // How far the pavement lifts what stands at (x, z); eased, as one steps up a kerb.
   let lift = 0;
   function step(x: number, z: number, dt: number) {
@@ -446,7 +450,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   function update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }, above: number, model?: THREE.Object3D | null) {
     U.uTime.value += dt; const now = performance.now(), real = Math.min((now - last) / 1000, 0.5); last = now;
     if (L.cars > 0) drive(dt, camera.position.x, camera.position.z, suit.pos.y < 3.5 ? suit.pos : null);
-    lampsBy(real, suit.pos.x, suit.pos.z); lead2 = model ?? null; closeup(dt, real, camera, suit.vel.length(), suit.pos.y);
+    if (night?.points.visible) night.high(renderer.domElement.height); lampsBy(real, suit.pos.x, suit.pos.z); lead2 = model ?? null; closeup(dt, real, camera, suit.vel.length(), suit.pos.y);
     disc.position.copy(camera.position).addScaledVector(sunDir, 5400); disc.quaternion.copy(camera.quaternion);
     const cx = camera.position.x, cz = camera.position.z, cy = Math.max(0, camera.position.y - 150);
     for (const t of far) {
@@ -528,12 +532,13 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
     U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9; share = Math.min(share, 0.25);
   }
+  nightOn();
   return {
     /** Where the soles of the suit are, for the dark under them. */
     feet, lampAt,
     /** Last thing before the picture is drawn: rain, and the street mirrored in the wet ground. */
     weather(dt: number, camera: THREE.PerspectiveCamera) { rainOn(dt, camera, lead2); },
-    setWeather(w: Weather) { weather = w; setHour(now); trees.lights(); lamps.lights(); carFlat.lights(); },
+    setWeather(w: Weather) { weather = w; setHour(now); nightOn(); trees.lights(); lamps.lights(); carFlat.lights(); },
     get foggy() { return weather === 'fog'; }, get wet() { return WEATHER[weather].wet; },
     /** How bright the sun and the shade are now, for the eye. */
     get expose() { return T.expose; },
@@ -541,7 +546,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     lite, update, sunAt, background: skyRT.texture as THREE.Texture, horizon, sunDir,
     get environment() { return pmRT!.texture; }, get suit() { return T.suit; },
     step,
-    setHour(h: Hour) { setHour(h); trees.lights(); lamps.lights(); carFlat.lights(); },
+    setHour(h: Hour) { setHour(h); nightOn(); trees.lights(); lamps.lights(); carFlat.lights(); },
     parkedNear: (x: number, z: number) => [...carsOf()].flatMap((a) => Array.from({ length: a.length / 4 }, (_, i) => [...a.subarray(i * 4, i * 4 + 4)])).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z)).slice(0, 5),
     /** For tests and the tuning panel. */
     stats: () => ({ cars: carPools.map((p) => p.mesh.geometry.instanceCount), far: far.reduce((a, t) => a + (t.m.visible ? t.m.geometry.instanceCount * 6 : 0), 0), farMeshes: far.filter((t) => t.m.visible).length, near: near.size, moving: traffic.cars.length, close: gate, share, closeTris: forest?.tris() ?? 0, treeR: U.uTreeNear.value.toArray(), carNear: carNear.map((k) => k.count), carR: U.uCarNear.value, things: stands.map((k) => k.count), asked: asked.size, queued: ready.length, tris: [...near.values()].reduce((a, t) => a + t.tris, 0), trees: trees.mesh.geometry.instanceCount, error: err }),

@@ -17,10 +17,12 @@ float vnoise(vec2 p) {
 float box(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x); }
 `;
 /** Whether a tile is drawn in detail (0..1 while it fades in). */
-const TILES = /* glsl */ `
-uniform sampler2D uTiles;
+export const TILE_FADE = /* glsl */ `
 float tileFade(vec2 xz) { return texelFetch(uTiles, clamp(ivec2(floor(xz / ${f(TILE)})) + ${TILE_SPAN / 2}, 0, ${TILE_SPAN - 1}), 0).r; }
 `;
+const TILES = `
+uniform sampler2D uTiles;
+${TILE_FADE}`;
 /** White balance, contrast around middle grey, saturation: the last thing before the air. The sky is drawn with it already. */
 export const GRADE = /* glsl */ `
 uniform vec3 uGain; uniform vec2 uTone;
@@ -541,6 +543,7 @@ void main() {
         paving(1.0, 2.0, p, dFdx(p), dFdy(p), k, vec3(0.19, 0.187, 0.18), a, t, r); vec3 nn = normalize(n + vec3(t.x, 0.0, t.y)); c = lit(a, nn, l) + gloss(nn, V, r, 0.04, l, k);
       }
     } else c = lit(a, normalize(n + vec3(tn.x, 0.0, tn.y)), l);
+    c += road * uLights * vec3(1.0, 0.72, 0.44) * (0.07 + 0.09 * vnoise(p * 0.03)) * smoothstep(60.0, 500.0, d);
   }
   if (water > 0.01) {
     float t = uTime, e = 0.12, amp = 0.05 * clamp(190.0 / d - 0.06, 0.0, 1.0);

@@ -15,7 +15,7 @@ const mul = (a: RGB, k: number, t: RGB = [1, 1, 1]): RGB => [a[0] * k * t[0], a[
 export function under(l: Light, w: Weather): Light & { airTop: number } {
   if (w === 'clear') return { ...l, airTop: 1100 };
   const day = 1 - l.lights, fog = w === 'fog', sum = (c: RGB) => (c[0] + c[1] + c[2]) / 3, amb = sum(l.skyCol) * (fog ? 1.25 : 0.95) + sum(l.sunCol) * 0.07 * l.sun[1];
-  const grey: RGB = mix([0.94, 1, 1.07], [1.06, 1, 0.92], l.lights * (l.disc.size > 0.5 ? 1 : 0.35)), sky = mul(grey, amb * (fog ? 1.15 : 0.85)), glow = mul(l.lamp, fog ? 0.28 : 0.12), low: RGB = [sky[0] + glow[0], sky[1] + glow[1], sky[2] + glow[2]];
+  const grey: RGB = mix([0.94, 1, 1.07], [1.06, 1, 0.92], l.lights * (l.disc.size > 0.5 ? 1 : 0.35)), sky = mul(grey, amb * (fog ? 1.15 : 0.85)), glow = mul(l.lamp, fog ? 0.13 : 0.08), low: RGB = [sky[0] + glow[0], sky[1] + glow[1], sky[2] + glow[2]];
   const lights = Math.max(l.lights, fog ? 0.25 : 0.42);
   return {
     ...l, airTop: fog ? 190 : 700, haze: fog ? 1 / 420 : Math.max(l.haze, 1 / 1700), sunCol: mul(l.sunCol, 0.035), skyCol: mul(grey, amb), bounce: mul(l.bounce, 0.8), lights, lamp: l.lamp[0] > 0 ? l.lamp : [0.05 * lights, 0.042 * lights, 0.032 * lights],
