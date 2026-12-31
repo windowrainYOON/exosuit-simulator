@@ -28,7 +28,7 @@ async function stack(files: string[], srgb: boolean) {
   for (const u of files) { const im = await picture(u), c = document.createElement('canvas'); n = c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, n, c.height).data; all ??= new Uint8Array(d.length * files.length); all.set(d, at); at += d.length; c.width = c.height = 0; }
   const t = new THREE.DataArrayTexture(all!, n, n, at / (n * n * 4)); t.format = THREE.RGBAFormat; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t;
 }
-interface Kind { p: Prop; m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute; list: Layout['things']; /** seen from everywhere */ far?: boolean }
+interface Kind { p: Prop; m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute; list: Layout['things']; plain?: { m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute }; /** seen from everywhere */ far?: boolean }
 
 export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place> {
   const Q = { ...LEVEL[quality] }, low = quality !== 'high', tail = low ? '-low' : '', root = new THREE.Group(), dead: (() => void)[] = [];
@@ -54,8 +54,15 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
     const at = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage), turn = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2).setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAt', at); g.setAttribute('aTurn', turn); g.instanceCount = 0;
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ name: `ruins-${p.name}`, vertexShader: vert, fragmentShader: frag, side, uniforms: { ...U, uK: { value: p.k }, ...more } })); m.frustumCulled = false; root.add(m); dead.push(() => { g.dispose(); (m.material as THREE.Material).dispose(); }); return { p, m, at, turn };
   }
+  /** Far away only the big faces are drawn (walls and roofs): `share` of the surface. */
+  const PLAIN: Record<string, number> = { panel: 0.945, tall: 0.93, tank: 0.8, hangar: 0.9, shell4: 0.93, shell5: 0.93, shell7: 0.93, lorry: 0.87 }, FARTHER = low ? 130 : 260;
+  function big(p: Prop, share: number) {
+    const v = new Int16Array(bin, p.at, p.v * 4), o = p.at + p.v * 16, ix = p.wide ? new Uint32Array(bin, o, p.i) : new Uint16Array(bin, o, p.i), n = p.i / 3, A = new Float64Array(n), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(); let all = 0, sum = 0;
+    for (let t = 0; t < n; t++) { a.fromArray(v, ix[t * 3] * 4); b.fromArray(v, ix[t * 3 + 1] * 4).sub(a); c.fromArray(v, ix[t * 3 + 2] * 4).sub(a); all += A[t] = b.cross(c).length(); }
+    const order = Array.from(A.keys()).sort((q, r) => A[r] - A[q]), out: number[] = []; for (const t of order) { if (sum > share * all) break; sum += A[t]; out.push(ix[t * 3], ix[t * 3 + 1], ix[t * 3 + 2]); } return p.wide ? new Uint32Array(out) : new Uint16Array(out);
+  }
   const TREES = ['tree0', 'tree1', 'tree2', 'dead', 'gnarlA', 'gnarlB', 'gnarlC', 'bushA', 'bushB', 'scrub', 'fallen'], LOW = 7, brush = { value: Q.under as number }, frag = S.thingFrag(!low), kinds: Kind[] = [];
-  props.forEach((p) => { const n = layout.names.indexOf(p.name); if (n < 0) return; const list = layout.things.filter((t) => t[0] === n); kinds.push({ ...shape(p, list.length, S.THING_VERT, frag, { uLift: { value: p.name.startsWith('span') ? 20 : 0 } }, THREE.DoubleSide), list }); });
+  props.forEach((p) => { const n = layout.names.indexOf(p.name); if (n < 0) return; const list = layout.things.filter((t) => t[0] === n), make = () => shape(p, list.length, S.THING_VERT, frag, { uLift: { value: p.name.startsWith('span') ? 20 : 0 } }, THREE.DoubleSide), k: Kind = { ...make(), list }; kinds.push(k); if (PLAIN[p.name]) { const f = make(); f.m.geometry.setIndex(new THREE.BufferAttribute(big(p, PLAIN[p.name]), 1)); k.plain = f; } });
   const marks = [...new Set(SITES.map((q) => q.mark))].map((n) => { const p = props.find((q) => q.name === n)!; const k: Kind = { ...shape(p, SITES.length, S.THING_VERT, frag, { uLift: { value: 0 } }, THREE.DoubleSide), list: [], far: true }; kinds.push(k); return { n, k }; }); let marked = -1;
   const wood = TREES.map((n, i) => shape(props.find((p) => p.name === n)!, i < LOW ? Q.trees : Q.scrub, S.TREE_VERT, S.TREE_FRAG, { uLeaf: { value: leafT }, uFar: i < LOW ? far : brush, uDead: { value: /dead|gnarl|scrub|fallen/.test(n) ? 1 : n === 'bushB' ? 0.6 : 0 } }, THREE.DoubleSide));
   // the trees by squares of 60 m: those of the town from the file, the wood on the hills grown on the spot. Five numbers each: x, y, z, kind, size
@@ -86,9 +93,12 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
     cam.updateMatrixWorld(); fr.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     if (marked !== survey.changed) { marked = survey.changed; for (const { n, k } of marks) k.list = survey.now.filter((i) => SITES[i].mark === n).map((i) => { const q = SITES[i]; return [0, q.x, q.z, q.turn, (i * 37) % 256, BIG[q.mark], q.y]; }); }
     for (const k of kinds) {
-      let n = 0; const A = k.at.array as Float32Array, B = k.turn.array as Float32Array, reach = k.p.r < 12 && !k.far ? Q.small : k.p.r < 45 && !k.far ? Q.big : FAR;
-      for (const [, x, z, turn, seed, s, y] of k.list) { const r = k.p.r * s; ball.center.set(x, y, z); ball.radius = r; if (Math.hypot(x - cam.position.x, z - cam.position.z) > reach + r || !fr.intersectsSphere(ball)) continue; A[n * 4] = x; A[n * 4 + 1] = y; A[n * 4 + 2] = z; A[n * 4 + 3] = s; B[n * 2] = turn; B[n * 2 + 1] = seed / 256; n++; }
-      (k.m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; k.m.visible = n > 0; for (const [a, w] of [[k.at, 4], [k.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, n * w); a.needsUpdate = true; }
+      let n = 0, f = 0; const A = k.at.array as Float32Array, B = k.turn.array as Float32Array, q = k.plain, F = q?.at.array as Float32Array, G = q?.turn.array as Float32Array, reach = k.p.r < 12 && !k.far ? Q.small : k.p.r < 45 && !k.far ? Q.big : FAR;
+      for (const [, x, z, turn, seed, s, y] of k.list) {
+        const r = k.p.r * s, d = Math.hypot(x - cam.position.x, z - cam.position.z); if (d > reach + r) continue; ball.center.set(x, y, z); ball.radius = r; if (!fr.intersectsSphere(ball)) continue;
+        if (q && d > FARTHER + r) { F[f * 4] = x; F[f * 4 + 1] = y; F[f * 4 + 2] = z; F[f * 4 + 3] = s; G[f * 2] = turn; G[f * 2 + 1] = seed / 256; f++; } else { A[n * 4] = x; A[n * 4 + 1] = y; A[n * 4 + 2] = z; A[n * 4 + 3] = s; B[n * 2] = turn; B[n * 2 + 1] = seed / 256; n++; }
+      }
+      for (const [w, m] of [[k, n], [q, f]] as const) { if (!w) continue; (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount = m; w.m.visible = m > 0; for (const [a, z] of [[w.at, 4], [w.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, m * z); a.needsUpdate = true; } }
     }
   }
   scene.add(root); const foot = new THREE.Vector3(), eye = new THREE.Vector3(); let first = true;

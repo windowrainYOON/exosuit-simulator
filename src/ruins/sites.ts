@@ -13,7 +13,7 @@ export const SITES: Site[] = [
   { x: -860, y: 58.01, z: 75, turn: 2, mark: 'camp', text: '놀이공원 대관람차 앞' },
   { x: 850, y: 42.09, z: -180, turn: 3, mark: 'heli', text: '폐경기장 한가운데' },
   { x: 144, y: 2.34, z: 1685, turn: 0, mark: 'heli', text: '강에 멈춘 화물선 근처' },
-  { x: 804, y: 71.71, z: 313, turn: 1, mark: 'lander', text: '공사장 크레인 밑' },
+  { x: 804, y: 70.9, z: 313, turn: 1, mark: 'lander', text: '공사장 크레인 밑' },
   { x: -232, y: 282.81, z: -835, turn: 2, mark: 'camp', text: '산 위 전파망원경 앞' },
   { x: 470, y: 283.9, z: -1097, turn: 3, mark: 'balloon', text: '산 위 안테나 벽 앞' },
   { x: 1185, y: 154.9, z: 310, turn: 0, mark: 'camp', text: '동쪽 발전소 앞' },

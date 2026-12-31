@@ -114,6 +114,56 @@ for _ in range(26): I.append(['block', round(float(g2.choice(XS) + g2.uniform(-4
 for name, n in (('barrels', 26), ('tyres', 16), ('pipes', 14), ('lorry', 9), ('rubble', 14)):
     for _ in range(n): near_free(name, g2.uniform(-470, 530), g2.uniform(885, 1540))
 for _ in range(16): near_free(['bench', 'kiosk', 'car', 'lorry', 'barrels'][g2.integers(0, 5)], g2.uniform(-960, -800), g2.uniform(-60, 260))
+# 2027-01-01 (user: the town too sparse for its size): courtyards filled, quarters all round it, more works, small things everywhere
+g3 = np.random.default_rng(77); FIRST = len(I); KEEP = [(0, -20, 34), (-248, 52, 16), (46, 210, 8), (-250, -400, 26), (-230, -370, 26), (-285, 1150, 14), (74, 75, 16), (-860, 75, 18), (850, -180, 60), (130, 960, 24), (804, 313, 14), (270, 55, 26), (250, 45, 14), (-440, 1000, 14), (200, 1400, 14), (200, 1370, 28), (1185, 310, 14), (235, -30, 20), (165, 100, 20), (300, -90, 18), (200, 35, 18), (-505, -260, 16), (-460, -410, 18), (-420, -475, 18), (-380, -540, 18), (640, -205, 18), (-200, 858, 16), (-490, 740, 18), (-500, 670, 18)]
+LANES = [(690, 470, 1080, 470, 10), (690, -420, 1080, -420, 10), (690, 60, 760, 60, 10), (-690, -340, -1060, -340, 10), (-690, 470, -1060, 470, 10), (-690, 300, -1060, 300, 10), (-690, -165, -800, -165, 10), (960, -420, 960, 470, 10), (-1060, -340, -1060, 470, 10), (-420, 640, -420, 800, 10), (330, 640, 330, 800, 10)]
+for r in LANES:
+    if any(min(r[0], r[2]) - 7 < b[1] and max(r[0], r[2]) + 7 > b[0] and min(r[1], r[3]) - 7 < b[3] and max(r[1], r[3]) + 7 > b[2] for b in taken): print('lane blocked', r); continue
+    roads.append(r)
+def flat(x, z, r=14, most=4.0): h = [at(x + a, z + b) for a in (-r, 0, r) for b in (-r, 0, r)]; return max(h) - min(h) < most and min(h) > 1.5
+def fill(name, x, z, q=None, gap=5.0):
+    q = int(g3.integers(0, 4)) if q is None else q; R = rect(name, x, z, q)
+    if any(a[0] - k < kx < a[1] + k and a[2] - k < kz < a[3] + k for a in R for kx, kz, k in KEEP): return False
+    m = max([1.] + [max(a[1] - x, x - a[0], a[3] - z, z - a[2]) for a in R])
+    return (m < 8 or flat(x, z, min(m, 22), 3.0 + m * .16)) and put(name, x, z, q, gap=gap)
+def pack_in(x0, x1, z0, z1, kinds, tries, gap):
+    n = 0; names = [k for k, w in kinds]; w = np.array([w for k, w in kinds], float); w /= w.sum()
+    for _ in range(tries): n += fill(str(g3.choice(names, p=w)), g3.uniform(x0, x1), g3.uniform(z0, z1), gap=gap)
+    return n
+HOMES = [('panel', 5), ('shell4', 1.2), ('shell5', .9), ('shell7', 1.6), ('shell2', .35), ('school', .25), ('tall', .5)]; YARD = [('heap', 1), ('container', 2), ('kiosk', .6), ('pipes', .8), ('lorry', .8), ('tank', .4), ('car', 2), ('stop', .3)]
+def blocks(x0, x1, z0, z1, turn, p=.86): # straight rows of slabs, as they were built there
+    for x in np.arange(x0, x1, 25.1 if not turn else 27):
+        for z in np.arange(z0, z1, 27 if not turn else 25.1):
+            if g3.random() < p: fill('panel' if g3.random() < .88 else 'heap', x, z, (1 if turn else 0) + 2 * int(g3.integers(0, 2)), gap=-.6 if g3.random() < .7 else 4)
+N0 = len(I)
+for (x0, x1, z0, z1) in cells:
+    if abs(x0 + x1) < 20 and z0 > -200 and z1 < 200: pack_in(x0 + 16, x1 - 16, z0 + 14, z1 - 14, [('panel', 2), ('shell7', 1), ('kiosk', .7), ('container', 1)], 60, 7); continue
+    pack_in(x0 + 16, x1 - 16, z0 + 14, z1 - 14, HOMES, 130, 7); pack_in(x0 + 13, x1 - 13, z0 + 13, z1 - 13, YARD, 60, 2.5)
+print('in the town', len(I) - N0); N0 = len(I)
+# quarters outside of the grid
+for x0, x1, z0, z1, t in ((712, 945, -400, -260, 0), (712, 945, -500, -440, 0), (720, 790, 90, 280, 1), (712, 945, 330, 455, 0), (712, 945, 490, 620, 0), (975, 1075, -400, 30, 1), (975, 1060, 100, 450, 1), (-1045, -712, -500, -355, 0), (-1045, -940, -325, 280, 1), (-1045, -712, 320, 455, 0), (-1045, -712, 490, 620, 0), (-660, -440, 665, 780, 0), (-400, -40, 665, 790, 0), (45, 310, 665, 790, 0), (350, 690, 665, 790, 0), (-660, -200, -690, -545, 0), (-120, 300, -640, -545, 0), (380, 690, -660, -545, 0)):
+    blocks(x0 + 12, x1 - 8, z0 + 10, z1, t, .5); pack_in(x0, x1, z0, z1, HOMES, 90, 6); pack_in(x0, x1, z0, z1, YARD, 50, 2.5)
+print('round it', len(I) - N0); N0 = len(I)
+pack_in(-470, 540, 885, 1535, [('hangar', 2), ('tank', 2), ('sphere', 1.2), ('capsule', 1.2), ('silos', .8), ('container', 4), ('shell7', 1), ('shell4', .8), ('shell8', .4), ('stack', .25), ('heap', 1), ('pipes', 2), ('lorry', 1.5), ('panel', .8)], 700, 7)
+pack_in(-480, 545, 1580, 1660, [('container', 3), ('shell7', 1), ('tank', 1), ('pipes', 1), ('heap', 1)], 120, 6); print('works', len(I) - N0); N0 = len(I)
+def on_road(name, x, z, q):
+    if all(math.hypot(x - a, z - b) > 20 for a, b in ((0, 120),)): I.append([name, round(float(x), 1), round(float(z), 1), int(q), int(g3.integers(0, 256)), 1.0]); taken.extend(rect(name, x, z, q))
+for z in np.arange(150, 790, 9.):  # the day they left: a queue out of the town
+    for x in (-11, -7, 7, 11):
+        if g3.random() < .34: on_road('car' if g3.random() < .85 else 'lorry', x + g3.uniform(-.5, .5), z + g3.uniform(-1.5, 1.5), 2 * int(g3.integers(0, 2)))
+for x0, z0, x1, z1, w in roads:
+    L = math.hypot(x1 - x0, z1 - z0)
+    if w > 20 or L < 60: continue
+    for t in np.arange(12, L - 12, 21.):
+        if g3.random() < .38:
+            s = g3.choice([-1, 1]) * (w / 2 - 2.2); along = abs(x1 - x0) > abs(z1 - z0); x = x0 + (x1 - x0) * t / L + (0 if along else s); z = z0 + (z1 - z0) * t / L + (s if along else 0); on_road('car', x, z, 1 if along else 0)
+for (x0, x1, z0, z1) in cells + [(712, 1075, -500, 620), (712, 1075, -500, 620), (-1045, -712, -500, 620), (-1045, -712, -500, 620), (-660, 690, 660, 800), (-660, 690, 660, 800), (-470, 540, 885, 1540), (-470, 540, 885, 1540)]:
+    for name, n in (('barrels', 4), ('tyres', 3), ('rubble', 5), ('bench', 2), ('swing', 1), ('slide', 1), ('car', 3), ('pipes', 1)):
+        for _ in range(n):
+            for _ in range(5):
+                x, z = g3.uniform(x0 + 13, x1 - 13), g3.uniform(z0 + 13, z1 - 13)
+                if all(not (a[0] - 1.5 < x < a[1] + 1.5 and a[2] - 1.5 < z < a[3] + 1.5) for a in taken) and fill(name, x, z, gap=.6): break
+print('small', len(I) - N0)
 # trees: a wood all round, and it has come in
 def clear(x, z, r):
     for a in near.get((int(x // 60), int(z // 60)), ()):
@@ -155,6 +205,7 @@ for i, t in enumerate(I):
     if t[0] in ('span', 'spanend'): t.append(BY); continue
     if i in FIXY: t.append(FIXY[i]); continue
     R = rect(t[0], t[1], t[2], t[3], t[5]) or [(t[1] - 1, t[1] + 1, t[2] - 1, t[2] + 1, 0)]; t.append(round(min(at(x, z) for r in R for x in (r[0], (r[0] + r[1]) / 2, r[1]) for z in (r[2], (r[2] + r[3]) / 2, r[3])) - (.05 if i in PAD else .1), 2))
+drop = {i for i, t in enumerate(I) if (i >= FIRST or t[0] == 'panel') and (P[t[0]]['solid'] and i >= FIRST and (t[1] > 1035 or t[2] < -635) or P[t[0]]['solid'] and not .06 < at(t[1], t[2]) - t[6] + (.05 if i in PAD else 0) < 2.3)}; print('too steep', len(drop)); I = [t for i, t in enumerate(I) if i not in drop]
 CORE = [130, round(6 + next(t[6] for t in I if t[0] == 'reactor'), 2), 1100]; g0 = pack(H); open(f'{OUT}/height.bin.gz', 'wb').write(g0); print('land', len(g0) // 1024, 'KB; core', CORE, '; steepest street', max(abs(at(x, z) - at(x, z + 10)) / 10 for x in XS for z in range(-520, 630, 10)), max(abs(at(x, z) - at(x + 10, z)) / 10 for z in ZS for x in range(-690, 680, 10)))
 names = sorted({i[0] for i in I}); json.dump(dict(names=names, things=[[names.index(i[0])] + i[1:] for i in I], rect=[X0, Z0, W], core=CORE, origin=list(ORG), nodes=nodes, edges=E), open(f'{OUT}/layout.json', 'w'), separators=(',', ':'))
 # the ground from above

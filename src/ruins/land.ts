@@ -20,7 +20,7 @@ export class HillLand implements Land {
     const w0 = a * (-0.5 + a * (1 - 0.5 * a)), w1 = 1 + a * a * (-2.5 + 1.5 * a), w2 = a * (0.5 + a * (2 - 1.5 * a)), w3 = a * a * (-0.5 + 0.5 * a), i0 = this.m(i - 1), i1 = this.m(i), i2 = this.m(i + 1), i3 = this.m(i + 2);
     const row = (q: number) => { const o = this.m(q) * this.n; return h[o + i0] * w0 + h[o + i1] * w1 + h[o + i2] * w2 + h[o + i3] * w3; };
     const y = row(j - 1) * b * (-0.5 + b * (1 - 0.5 * b)) + row(j) * (1 + b * b * (-2.5 + 1.5 * b)) + row(j + 1) * b * (0.5 + b * (2 - 1.5 * b)) + row(j + 2) * b * b * (-0.5 + 0.5 * b);
-    const out = cl(Math.max(Math.abs(x) - 720, -560 - z, z - 1570) / 80, 0, 1); return out > 0 && y > 1 ? y + out * Math.min(1, (y - 1) / 3) * (1.1 * noise(x * 0.045, z * 0.045) + 0.3 * noise(x * 0.17, z * 0.17)) : y;
+    const out = cl(Math.max(Math.abs(x) - 1090, -560 - z, z - 1665) / 80, 0, 1); return out > 0 && y > 1 ? y + out * Math.min(1, (y - 1) / 3) * (1.1 * noise(x * 0.045, z * 0.045) + 0.3 * noise(x * 0.17, z * 0.17)) : y;
   }
   /** What one stands on and flies into: the ground, or the water over it. */
   at(x: number, z: number) { return Math.max(this.bed(x, z), 0); }
