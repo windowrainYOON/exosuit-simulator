@@ -6,7 +6,7 @@ import { BASE, ENGINES, FLOW, type Jet, jets, TIPS } from './craft';
 import * as S from './shaders';
 const url = (f: string) => `${import.meta.env.BASE_URL}sky/${f}`;
 /** What of the jumbo is drawn near and far away; how fine the clouds are: steps of the eye's ray, share of the screen's points. */
-const LEVEL = { high: { near: 0, far: 1, steps: 80, px: 0.6 }, low: { near: 1, far: 2, steps: 42, px: 0.52 }, lite: { near: 1, far: 2, steps: 32, px: 0.42 } } as const;
+const LEVEL = { high: { near: 0, far: 1, steps: 56, px: 0.6, sea: 2048 }, low: { near: 1, far: 2, steps: 30, px: 0.5, sea: 1024 }, lite: { near: 1, far: 2, steps: 24, px: 0.42, sea: 1024 } } as const;
 /** What this map has more than the others. */
 export interface Sky extends Place { put(crate: THREE.Vector3 | null): void; hot(camera: THREE.Camera): THREE.Vector4[] }
 export async function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Sky> {
@@ -14,7 +14,12 @@ export async function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   const clouds = await tex('clouds.webp', true), U: Record<string, { value: any }> = { uClouds: { value: clouds }, uShift: { value: new THREE.Vector3() }, uBase: { value: BASE }, uTime: { value: 0 }, uFlow: { value: FLOW }, uSky: { value: null } };
   // ---- sky
   const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-  const domeM = new THREE.ShaderMaterial({ name: 'sky-dome', vertexShader: S.DOME_VERT, fragmentShader: S.DOME_FRAG(Q.steps), uniforms: { ...U, uInv: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() } }, depthTest: false, depthWrite: false });
+  const domeM = new THREE.ShaderMaterial({ name: 'sky-dome', vertexShader: S.DOME_VERT, fragmentShader: S.DOME_FRAG(Q.steps, S.TILE / Q.sea), uniforms: { ...U, uSea: { value: null }, uTower: { value: null }, uWide: { value: 0.004 }, uInv: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() } }, depthTest: false, depthWrite: false });
+  { // the clouds, made once
+    const heaps = await tex('heaps.webp'); heaps.generateMipmaps = false; heaps.minFilter = heaps.magFilter = THREE.NearestFilter; heaps.flipY = false; heaps.anisotropy = 1; heaps.needsUpdate = true;
+    const make = (n: number, frag: string, uniforms: Record<string, THREE.IUniform>) => { const rt = new THREE.WebGLRenderTarget(n, n, { type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true }), m = new THREE.ShaderMaterial({ name: 'sky-bake', vertexShader: S.DOME_VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false, toneMapped: false }), q = new THREE.Mesh(tri, m), was = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate; q.frustumCulled = false; renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(rt); renderer.render(q, new THREE.Camera()); renderer.setRenderTarget(was); renderer.shadowMap.autoUpdate = auto; m.dispose(); return rt; };
+    const bare = make(Q.sea, S.BAKE_FRAG, { uHeaps: { value: heaps } }), sea = make(Q.sea, S.SHADE_FRAG, { uH: { value: bare.texture } }), towers = make(256, S.TOWER_FRAG, { uHeaps: { value: heaps } }); bare.dispose(); heaps.dispose(); domeM.uniforms.uSea.value = sea.texture; domeM.uniforms.uTower.value = towers.texture; dead.push(() => { sea.dispose(); towers.dispose(); });
+  }
   const dome = new THREE.Mesh(tri, domeM); dome.frustumCulled = false;  dome.onBeforeRender = (_r, _s, c) => { domeM.uniforms.uInv.value.copy((c as THREE.PerspectiveCamera).projectionMatrixInverse); domeM.uniforms.uWorld.value.copy(c.matrixWorld); domeM.uniformsNeedUpdate = true; }; const cubeRT = new THREE.WebGLCubeRenderTarget(256, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), cube = new THREE.CubeCamera(1, 1e5, cubeRT), alone = new THREE.Scene(); alone.add(dome); cube.position.y = BASE; cube.updateMatrixWorld(true); const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; cube.update(renderer, alone); const pm = new THREE.PMREMGenerator(renderer), envRT = pm.fromCubemap(cubeRT.texture); renderer.toneMapping = tm; pm.dispose(); dead.push(() => { cubeRT.dispose(); envRT.dispose(); tri.dispose(); domeM.dispose(); }); U.uSky.value = cubeRT.texture;
   // The clouds are drawn small into a picture of their own and laid behind everything: a ray for every point of the screen would be too much.
   const soft = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false }), backM = new THREE.ShaderMaterial({ name: 'sky-back', vertexShader: S.DOME_VERT, fragmentShader: S.BACK_FRAG, uniforms: { uT: { value: soft.texture } }, depthTest: false, depthWrite: false }), back = new THREE.Mesh(tri, backM), wh = new THREE.Vector2(); back.frustumCulled = false; back.renderOrder = -1000; root.add(back); dead.push(() => { soft.dispose(); backM.dispose(); });
@@ -58,7 +63,7 @@ varying vec3 vP, vN, vC, vK; void main() {
     feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, looked() {}, setWeather() {}, setHour() {}, foggy: false, wet: 0, expose: 0.84, bright: [1.1, 0.62] as const, sunAt: () => 1,
     /** Before the picture: the clouds. */
     look(camera: THREE.PerspectiveCamera) {
-      renderer.getDrawingBufferSize(wh); const w = Math.max(8, Math.round(wh.x * Q.px)), hh = Math.max(8, Math.round(wh.y * Q.px)); if (soft.width !== w || soft.height !== hh) soft.setSize(w, hh);
+      renderer.getDrawingBufferSize(wh); const w = Math.max(8, Math.round(wh.x * Q.px)), hh = Math.max(8, Math.round(wh.y * Q.px)); if (soft.width !== w || soft.height !== hh) soft.setSize(w, hh); domeM.uniforms.uWide.value = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / camera.zoom / hh;
       const tone = renderer.toneMapping, rt = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.toneMapping = THREE.NoToneMapping; renderer.setRenderTarget(soft); renderer.render(alone, camera); renderer.setRenderTarget(rt); renderer.toneMapping = tone; renderer.shadowMap.autoUpdate = auto;
       hull.geometry = lods[camera.position.distanceTo(craft.position) > 260 ? Q.far : Q.near];
     },
@@ -67,6 +72,6 @@ varying vec3 vP, vN, vC, vK; void main() {
     put(c: THREE.Vector3 | null) { crate.visible = !!c; if (c) { crate.position.copy(c); crate.rotation.set(U.uTime.value * 0.7, U.uTime.value * 0.4, 0); } },
     /** The hot air behind the engines on the screen: where it begins (view, m), how strong. */
     hot(camera: THREE.Camera) { ENGINES.forEach(([x, y, z], i) => { v4.set(x, y + BASE, z - 9).applyMatrix4(camera.matrixWorldInverse); heat[i].set(v4.x, v4.y, v4.z, 1 - THREE.MathUtils.smoothstep(v4.length(), 60, 130)); }); return heat; },
-    update(dt: number) { U.uTime.value = (U.uTime.value + dt) % 600; U.uShift.value.z += FLOW * dt; jets.forEach((j, i) => fly(j, flock[i])); }, dispose() { scene.remove(root); dead.forEach((d) => d()); },
+    update(dt: number) { U.uTime.value = (U.uTime.value + dt) % 600; U.uShift.value.z = (U.uShift.value.z + FLOW * dt) % S.TILE; jets.forEach((j, i) => fly(j, flock[i])); }, dispose() { scene.remove(root); dead.forEach((d) => d()); },
   } as unknown as Sky;
 }

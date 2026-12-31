@@ -11,10 +11,11 @@ import { PaintUI } from './paintui';
 import { armed, RaceUI } from './raceui';
 import { Story } from './storyui';
 import type { Sky } from './sky/sky';
-import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, idle, jets, SEA, send, step as jetStep } from './sky/craft';
+import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, jets, SEA, send, skinOf, step as jetStep } from './sky/craft';
 import { MapUI } from './mapui';
 import { at as railAt, STATION } from './canyon/line';
 import { traffic as trainNow } from './canyon/train';
+import { HOME as HOMES, LocalDrones, manner } from './drones/local';
 import { canyonLand, createCanyon, type Place } from './canyon/canyon';
 import { ride, traffic } from './canyon/train';
 import { SITES, survey } from './ruins/sites';
@@ -30,7 +31,7 @@ import { cfg, DT } from './flight/config';
 import { PcPilot } from './pckeys';
 import { PcUI } from './pcui';
 import { desk, takeMouse, fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
-import { armThrottle, type Input, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
+import { armThrottle, HEAD, type Input, over, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
 import { type Drill, type Gate, type Kind, type Mission, stage, type Start } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
@@ -127,7 +128,7 @@ let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
 const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
 let mapPicture: CanvasImageSource | null = null;
-let air: Sky | null = null, washed = 0; // the sky map
+let air: Sky | null = null, washed = 0, suitSkin: Suit['skin'] = null; // the sky map
 let siteSolids: Building[][] = []; // ruins: the marks of the survey
 let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => []; // the canyon's: big stones, bridges, cars of the train
 /** The light on the suit and everything else that is not the city. */
@@ -142,8 +143,9 @@ const cityLight = () => {
 };
 if (mapName === 'sky') {
   ground.visible = gridLines.visible = false; buildings.push(...boxesOf(await fetch(`${import.meta.env.BASE_URL}sky/jumbo.json`).then((r) => r.json())));
+  suitSkin = skinOf(await fetch(`${import.meta.env.BASE_URL}sky/skin.bin`).then((r) => r.arrayBuffer()));
   buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = air = null; city = air = await (await import('./sky/sky')).createSky(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); (scene.fog as THREE.Fog).near = 20000; (scene.fog as THREE.Fog).far = 60000; };
-  await buildCity(); idle();
+  await buildCity();
   const credit = document.createElement('div'); credit.innerHTML = 'airliner: <a href="https://github.com/FGMEMBERS/747-8i" target="_blank" rel="noopener">FlightGear 747-8</a> (<a href="https://github.com/windowrainYOON/exosuit-simulator/tree/main/public/sky" target="_blank" rel="noopener">GPL 2.0, modified</a>)'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (land) {
@@ -478,8 +480,12 @@ function placeGround(k: number, cx: number, cz: number) {
 }
 for (let k = 0; k < GROUND_N; k++) { placeGround(k, 0, 0); enemies.push(new THREE.Vector3(road.x[gFrom[k]], 1, road.z[gFrom[k]])); respawnAt.push(0); }
 const drones = new Drones(scene, land ? new LandWorld(land) : hills ? new HillWorld(grid, road, hills) : new World(grid, road), fx, AIR_N, GROUND_N), star = { pos: suit.pos, vel: suit.vel, eye: camera.position, look: 0, rise: 0 };
+/** The drones of the canyon and of the dead town; null: the town's own. */
+const locals = mapName === 'canyon' || mapName === 'ruins' ? new LocalDrones(scene, mapName) : null; void locals?.load(`${import.meta.env.BASE_URL}models/local.bin`).catch((e) => console.error('local drones:', e));
 enemies.forEach((e, i) => (isGround(i) ? drones.road(i, gFrom[i - AIR_N], gTo[i - AIR_N], e) : drones.place(i, e, star)));
-for (let k = 0; k < FILMS; k++) { enemies[AIR_N - 1 - k].set(0, -1000, 0); respawnAt[AIR_N - 1 - k] = performance.now() + 9000 + k * 22000; } // the film drones come one after another
+/** No drones but in missions and lessons that ask for them (user, 2027-01-01). */
+function noDrones() { enemies.forEach((e, i) => { e.set(0, -1000, 0); respawnAt[i] = Infinity; }); }
+noDrones();
 const drawn = () => { // credit for the two library models
   let c = document.querySelector<HTMLElement>('.credit'); if (!c) { c = document.createElement('div'); c.className = 'credit'; c.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(c); } else c.append(' · ');
   c.insertAdjacentHTML('beforeend', 'drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a> · cars: <a href="https://skfb.ly/6sUFy" target="_blank" rel="noopener">Comrade1280</a> (both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified)');
@@ -527,11 +533,13 @@ function tendRaid(dt: number) {
 /** An alarm: its drones circle the place, in sight from afar. */
 let callAt: Gate | null = null, callN = 0; // callN: groups of jets so far
 function placeCall(g: Gate) {
+  if (locals) { callAt = g; const n = g.foes!, R = HOMES[locals.home].ring; for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2; enemies[k].set(g.x + Math.sin(a) * R, Math.max(g.y + (k % 2 ? 5 : -3), landY(g.x + Math.sin(a) * R, g.z + Math.cos(a) * R) + 12), g.z + Math.cos(a) * R); respawnAt[k] = 0; easy[k] = 0.25; drones.place(k, enemies[k], star, 'quad'); } return; }
   if (air) { callAt = g; jets.forEach((j) => (j.on = false)); for (let k = 0; k < g.foes!; k++) { let l = (k + callN) % 4, at = 0.1; for (let q = 0; q < 1; q += 0.1) { send(k, l, q, 34 + 2 * callN); if (jets[k].pos.distanceTo(suit.pos) > 90 && jets[k].pos.distanceTo(suit.pos) < 190) { at = q; break; } } send(k, l, at, 32 + 2 * callN); } callN++; return; }
   callAt = g; for (let k = 0; k < g.foes!; k++) { const a = (k / g.foes!) * Math.PI * 2; enemies[k].set(g.x + Math.sin(a) * 26, g.y + (k % 2 ? 5 : -3), g.z + Math.cos(a) * 26); respawnAt[k] = 0; easy[k] = 0.25; drones.place(k, enemies[k], star, k % 3 === 2 ? 'lifter' : 'quad'); drones.list[k].easy = 0.25; }
 }
-function tendCall() {
-  const g = callAt; if (!g) return;
+const now0 = () => performance.now() / 1000;
+function tendCall(dt: number) {
+  const g = callAt; if (!g) return; if (locals) { for (let k = 0; k < (g.foes ?? 0); k++) if (alive(k)) manner(locals.home, drones.list[k], k, g, now0(), dt); return; }
   for (let k = 0; k < (g.foes ?? 0); k++) { if (!alive(k)) continue; const d = drones.list[k], x = d.pos.x - g.x, z = d.pos.z - g.z, r = Math.hypot(x, z) || 1; d.face = Math.atan2(x, z) + Math.PI / 2 + Math.max(-1, Math.min(1, (r - 26) / 12)); }
 }
 function placeTarget(i: number) {
@@ -555,7 +563,7 @@ function placeTarget(i: number) {
 }
 function setDrill(k: Drill | null) {
   const was = drill, now = performance.now(); drill = k; drillKills = drillN = 0; lostT.fill(0); wave.sent = wave.leaks = 0; wave.wait = 2.5;
-  if (!k && !was) return;
+  if (!k) { if (was) noDrones(); for (const q of [locked, detected, hidden]) q.clear(); return; }
   for (const q of [locked, detected, hidden]) q.clear();
   missiles.length = rockets.length = 0;
   enemies.forEach((e, i) => {
@@ -569,7 +577,7 @@ function setDrill(k: Drill | null) {
 }
 /** Lost targets come back in front: behind the view, out of range or hidden for 3 s. A press for the sniper shot brings its target to the zoomed view. */
 function tendDrill(dt: number) {
-  if (drill === 'defend') { tendRaid(dt); return; } if (drill === 'call') { tendCall(); return; }
+  if (drill === 'defend') { tendRaid(dt); return; } if (drill === 'call') { tendCall(dt); return; }
   if (!drill || drill === 'hunt') return;
   const f = camera.getWorldDirection(new THREE.Vector3()), [d0, d1, n] = DRILL[drill], aim = aimRay();
   for (let i = 0; i < n; i++) {
@@ -587,8 +595,7 @@ function tendDrill(dt: number) {
 function jetTargets(dt: number) {
   for (let i = 0; i < enemies.length; i++) {
     const j = jets[i]; if (!j) { enemies[i].set(0, -1000, 0); continue; } if (!race.run?.job) jetStep(j, dt);
-    if (!j.on && !race.on && !drill && respawnAt[i] && performance.now() > respawnAt[i]) { respawnAt[i] = 0; send(i, i % 4, Math.random(), 30 + (i % 3) * 5); }
-    if (j.on) { enemies[i].copy(j.pos); drones.list[i].pos.copy(j.pos); drones.list[i].vel.copy(j.vel); easy[i] = 0.5; } else if (enemies[i].y > 0) { enemies[i].set(0, -1000, 0); locked.delete(i); detected.delete(i); }
+    respawnAt[i] = j.on ? 0 : Infinity; if (j.on) { enemies[i].copy(j.pos); drones.list[i].pos.copy(j.pos); drones.list[i].vel.copy(j.vel); easy[i] = 0.5; } else if (enemies[i].y > 0) { enemies[i].set(0, -1000, 0); locked.delete(i); detected.delete(i); }
   }
 }
 function moveEnemies(dt: number) {
@@ -730,7 +737,7 @@ function fireChest(to?: THREE.Vector3) {
 // stance (feet apart, torso forward) for STANCE_T s after the last shot, or until a stick moves.
 const RECOIL = 2, STANCE_T = 2.5;
 const AIM_TWIST = 0.65; // rad: how far the body turns side-on behind an aiming arm (pelvis 40 %, waist 25 %, chest 35 %)
-let aimTw = 0, aimTwV = 0, vcArm = 0;
+let aimTw = 0, aimTwV = 0, vcArm = 0, clingK = 0, clingT = 0; // clingK: how far the pose of holding on to the airliner is taken
 let stance = 0, brace = 0, lean = 0, leanV = 0, walkPh = 0, walkAmp = 0, runS = 0; // runS: 0 walk .. 1 run
 const runDir = new THREE.Vector3(0, 0, 1), runAxis = new THREE.Vector3(1, 0, 0); // body-frame travel direction on a run; torso tilt axis
 // The moment of a kill: time slows for a blink and the view leans towards the falling drone, then back. Real seconds; one per `gap`
@@ -745,7 +752,7 @@ function kill(i: number, by: Kind) {
   if (by === 'missile' || by === 'rocket') buzz(0.25 + 0.6 * Math.max(0, near), 0.4, 160); // the beams' own kick is felt already
   const at = enemies[i].clone();
   training.hit(by); race.hit(i); if (air) jets[i].on = false; if (drill) drillKills++;
-  const wreck = drones.renderer && !air ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
+  const wreck = drones.renderer && !air && !locals ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
   if (by !== 'missile' && by !== 'rocket' && wreck) audio?.turn('boom', { ...heard(at), g: 0.6, r: 1.35 }); // burnt through: a smaller, sharper burst
   if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
   if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
@@ -857,7 +864,7 @@ const EJECT = 0.3;
 function launchMissile(i: number, side: 1 | -1) {
   const p = new THREE.Vector3(0.15 * side, 0.12, -0.17).applyQuaternion(suit.q).add(suit.pos);
   const out = new THREE.Vector3(0.35 * side, 1, -0.35).applyQuaternion(suit.q).multiplyScalar(7);
-  missiles.push({ p, v: suit.vel.clone().add(out), t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 0.02);
+  missiles.push({ p, v: over(suit).add(out), t: i, age: 0, s: newSmoke() }); fx.smoke.set(smokeSlot, p, 0.02);
   buzz(0.35, 0.7, 180); shotCam.shoot('missile', side); audio?.play('missile', { g: 0.85, pan: -0.35 * side, hush: 0.4 });
 }
 function updateMissiles(dt: number) {
@@ -967,7 +974,7 @@ let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama stat
 /** The canyon's start: over the river, the red walls ahead. */
 const CANYON = { x: 0, up: 330, z: 0, heading: 2.6 };
 function resetAll() {
-  suit.reset(); pcAnew = true; suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9; if (mapName === 'sky') { suit.pos.set(HOME[0], HOME[1], HOME[2]); suit.heading = suit.look = suit.lastLook = HOME[3]; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), HOME[3]); }
+  suit.reset(); pcAnew = true; suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9; if (mapName === 'sky') stage(suit, { mode: 'cruise', v: HEAD, y: HOME[1], at: [HOME[0], HOME[2], 0] }, HOME[0], HOME[2]), suit.wind = new THREE.Vector3(0, 0, -HEAD), suit.skin = suitSkin;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -1324,7 +1331,7 @@ function drawTargets() {
   c.font = `${Math.max(10, Math.round(H / 45))}px ui-monospace, Menlo, monospace`;
   c.textAlign = 'center';
   const box = (i: number, color: string, rkt = false, min = 13, label = true) => {
-    const t = scr[i], b = Math.max(min, Math.min(H * 0.3, (0.85 * drones.reach(i) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
+    const t = scr[i], b = Math.max(min, Math.min(H * 0.3, (0.85 * (locals?.reach(i) ?? drones.reach(i)) / camera.position.distanceTo(enemies[i])) * (H / 2) / Math.tan(camera.fov * Math.PI / 360) + 5)); // as big as the drone looks
     c.strokeStyle = c.fillStyle = color;
     c.strokeRect(t.x - b, t.y - b, b * 2, b * 2);
     if (rkt) c.strokeRect(t.x - b - 6, t.y - b - 6, b * 2 + 12, b * 2 + 12);
@@ -1461,7 +1468,7 @@ const training: Training = new Training({
 const story = new Story({ store, map: mapName });
 const race: RaceUI = new RaceUI({
   story, suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
-  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { idle(); respawnAt.fill(0); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
+  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 const mapUI = new MapUI({
@@ -1471,7 +1478,7 @@ const mapUI = new MapUI({
 });
 /** The clouds have him, or he is far behind: beside the airliner again. */
 function backUp() {
-  const v = race.run && !race.run.done ? race.run : null; suit.mode = 'hover'; suit.vel.set(0, 0, 0); suit.pos.set(HOME[0], HOME[1], HOME[2]); suit.free.copy(suit.pos); suit.heading = suit.look = suit.lastLook = HOME[3]; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), HOME[3]); camYaw = lastHeading = HOME[3]; camOff.set(0, 3, -8).applyAxisAngle(Y, HOME[3]); pcAnew = true; recenterTouch(); if (v && !v.job) v.placed(); say('여객기 옆으로 돌아왔습니다');
+  const v = race.run && !race.run.done ? race.run : null; stage(suit, { mode: 'cruise', v: HEAD, y: HOME[1], at: [HOME[0], HOME[2], 0] }, HOME[0], HOME[2]); suit.free.copy(suit.pos); camYaw = lastHeading = 0; camOff.set(0, 3, -8); pcAnew = true; recenterTouch(); if (v && !v.job) v.placed(); say('여객기 옆으로 돌아왔습니다');
 }
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
 function startOver() { if (race.on) { race.start(); return; } if (wild) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
@@ -1649,7 +1656,7 @@ function frame(now: number) {
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
-      if (air) { washed = blow(suit, DT, now / 1000); if (washed > 0.05) landShake = Math.max(landShake, 0.10 * washed); if (suit.pos.y < FLOOR || Math.hypot(suit.pos.x, suit.pos.z) > 3500) backUp(); }
+      if (air) { washed = suit.cling ? 0 : blow(suit, DT, now / 1000); if (suit.gripped) { landShake = Math.max(landShake, 0.35); body.beat('land', 0.8); audio?.play('land', { g: 0.9 }); audio?.play('servo', { g: 0.5 }); buzz(0.7, 0.5, 160); navigator.vibrate?.(45); recenterTouch(); } if (suit.letGo) { landShake = Math.max(landShake, 0.3); body.beat('launch'); audio?.play('ignite', { g: 0.7, r: 1.1 }); buzz(0.8, 0.6, 200); navigator.vibrate?.(50); } if (washed > 0.05) landShake = Math.max(landShake, 0.10 * washed); if (suit.pos.y < FLOOR || Math.hypot(suit.pos.x, suit.pos.z) > 3500) backUp(); }
       training.tick(); race.tick();
       if (suit.jumped) perform('jump', 'Jump_Start', { rate: 1.6, fast: suit.running }); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) audio?.play('land', { g: 0.7, r: 1.08 }), perform('jumpLand', 'Jump_Land'), body.beat('land', 0.6);
@@ -1685,7 +1692,7 @@ function frame(now: number) {
   if (!paused) {
     updateSpray(real * ts);
     // Vapour cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
-    const gains = suit.throttle > 0.05 && speed > lastSpeed, on = air ? suit.mode === 'cruise' && airspeed(suit.vel) > CONE : suit.mode === 'cruise' && gains && speed > 300 / 3.6 && speed < 310 / 3.6, d = tmp.copy(suit.vel); if (air) d.z += FLOW; d.normalize(); if (speed < 1 && !air) d.set(0, 0, 0);
+    const gains = suit.throttle > 0.05 && speed > lastSpeed, on = air ? suit.mode === 'cruise' && !suit.cling && airspeed(over(suit)) > CONE : suit.mode === 'cruise' && gains && speed > 300 / 3.6 && speed < 310 / 3.6, d = air ? over(suit, tmp) : tmp.copy(suit.vel); if (air) d.z += FLOW; d.normalize(); if (speed < 1 && !air) d.set(0, 0, 0);
     lastSpeed = speed;
     if (on && !coneOn && fx.cone.strength < 0.02) { // forming: the pressure ring breaks off
       fx.cone.ring(suit.pos, d);
@@ -1694,11 +1701,11 @@ function frame(now: number) {
     }
     coneOn = on;
     const pull = suit.mode === 'cruise' ? THREE.MathUtils.smoothstep(suit.pullG, 3, 5.5) * THREE.MathUtils.smoothstep(speed, 40, 70) : 0; // hard pull: a cloud over the back
-    fx.cone.set(suit.pos, d, tmp2.set(0, 0, -1).applyQuaternion(suit.q), on, pull, air && !gains ? 0.38 : 1);
+    fx.cone.set(suit.pos, d, tmp2.set(0, 0, -1).applyQuaternion(suit.q), on, pull, !air ? 1 : gains ? 0.7 : 0.34);
   }
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
-  takeoffBtn.hidden = !(suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only, in the place of the right stick
+  takeoffBtn.hidden = !(suit.cling || suit.mode === 'ground' || (suit.onGround && suit.mode === 'hover')); // on the ground only, in the place of the right stick
   document.body.classList.toggle('grounded', !takeoffBtn.hidden);
   missileBtn.classList.toggle('ready', missileLock() !== undefined);
   { const near = lockIn(BEAM_RANGE) !== undefined, any = lockIn(Infinity) !== undefined, tag = (b: HTMLElement, auto: boolean, far = false) => { const t = auto ? 'AUTO' : far ? '멀다' : 'AIM'; if (b.dataset.tag !== t) { b.dataset.tag = t; b.classList.toggle('auto', auto); b.classList.toggle('far', far); } };
@@ -1896,6 +1903,7 @@ function frame(now: number) {
     return new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).transpose();
   });
   vcArm += ((suit.vClimb ? 1 : 0) - vcArm) * Math.min(1, real * 6);
+  clingK += ((suit.cling ? 1 : 0) - clingK) * Math.min(1, real * (suit.cling ? 9 : 5)); clingT += real;
   vertS += ((suit.vert ? 1 : 0) - vertS) * Math.min(1, real * 9);
   [suit.JL, suit.JR].forEach((J, i) => {
     const a = arms[i];
@@ -1927,6 +1935,10 @@ function frame(now: number) {
     }
     // Straight up / down and the vertical climb: the arms hang out from the body, elbows a little bent, palms pushing down; faster = closer.
     // They sway a little, each in its own time.
+    if (clingK > 0.01 && !aim) { // holding on to the airliner: arms out ahead, hands on the skin, the wind shakes them a little
+      const o = i === 0 ? 1 : -1, w = 0.03 * Math.sin(clingT * 17 + i * 2) + 0.02 * Math.sin(clingT * 29 + i);
+      dir.lerp(tmp2.set(o * (i ? 0.62 : 0.44), 0.78, 0.30 + w).normalize(), clingK).normalize(); foreT.lerp(tmp2.set(o * (i ? -0.02 : 0.10), 0.9, 0.40 + w).normalize(), clingK).normalize();
+    }
     const upW = suit.mode === 'hover' ? vertS : vcArm;
     if (upW > 0.01 && !aim && chestPose <= 0 && hardPose <= 0 && !suit.onGround && (suit.mode === 'hover' || suit.mode === 'cruise')) {
       const o = i === 0 ? 1 : -1, fast = THREE.MathUtils.smoothstep(Math.abs(suit.vel.y), 8, 60), sway = 0.045 * Math.sin(animT * 1.9 + i * 2.1) + 0.03 * Math.sin(animT * 3.1 + i);
@@ -2001,7 +2013,7 @@ function frame(now: number) {
     handCurl[i] = null;
     if (anims && hand0) {
       const hs = handS[i], sfx = armSfx(i === 0 ? 1 : -1);
-      const fist = suit.mode === 'ground' || suit.onGround || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
+      const fist = suit.cling || suit.mode === 'ground' || suit.onGround || suit.mode === 'flip' || suit.slam || hardPose > 0 || chestPose > 0;
       handThr[i] = !!suit.vert || jb.length() > (handThr[i] ? 0.08 : 0.2); // open only while the hand thrusts; hover idle keeps a fist
       const want: HandState = (wpnOn[i] && wpnPalm[i]) || (bodyArm && bo.pu > 0.3) || lkP > 0.3 ? 'beam' : fist || (!handThr[i] && suit.mode !== 'cruise' && suit.mode !== 'fall') ? 'fist' : 'thrust'; // cruise: always open
       if (!hs.clip && want !== hs.state) { hs.clip = handClip(hs.state, want, sfx); hs.next = hs.state === 'beam' ? 'fist' : want; hs.t = 0; }
@@ -2061,12 +2073,13 @@ function frame(now: number) {
       if (suit.mode === 'ground') t[0] += (t[0] + 0.2) * WEIGHT.reach * runS * animW; // longer strides at a run; the walk is the captured one
       if (suit.mode === 'cruise') t[1] += (li === 0 ? 1 : -1) * CRUISE_LEGS_OUT * animW; // cruise: the clip's legs, spread a little so they do not touch
     }
+    if (clingK > 0.01) { const f = Math.sin(clingT * 13 + li * 2.4), q = [0.10 + 0.05 * f, (li ? -1 : 1) * (li ? 0.02 : 0.20), li ? 0.22 + 0.10 * Math.sin(clingT * 9.5) : 0.80 + 0.05 * f]; for (let j = 0; j < 3; j++) t[j] += (q[j] - t[j]) * clingK; } // the legs trail in the wind, one drawn up beside him
     t[0] -= lean + runLean * runAxis.x; t[1] -= runLean * runAxis.z; // thighs stay under the body as the torso leans
     for (let k = 0; k < n; k++) for (let j = 0; j < 3; j++) [l.q[j], l.qv[j]] = spring(l.q[j], l.qv[j], t[j], apOn && suit.mode === 'ground' ? 40 : hitT < 0.5 ? 38 : atkLook > 0.05 ? 20 : hardPose > 0 || suit.mode === 'flip' ? 16 : 9, h);
     const lt = (li === 0 ? -1 : 1) * bo.lt;
     l.hip.rotation.set(l.q[0] + bo.lp + lt - 0.5 * (bo.kn + body.knee[li]), 0, l.q[1] + bo.lr);
     l.knee.rotation.set(Math.max(0, l.q[2] + bo.kn + body.knee[li]), 0, 0);
-    l.f.set(suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (suit.vert ? 0.12 + Math.min(suit.Ffeet.length() / mg, 4) * (suit.vert > 0 ? 0.35 : 0.5) : 0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume * body.plume[li + 2]); // no feet flame while walking
+    l.f.set(suit.cling || suit.mode === 'ground' || suit.mode === 'fall' ? 0 : (suit.vert ? 0.12 + Math.min(suit.Ffeet.length() / mg, 4) * (suit.vert > 0 ? 0.35 : 0.5) : 0.3 + Math.min(ratio, 4) * 0.4) * thrustFeel.plume * body.plume[li + 2]); // no feet flame while walking
   }
   // On the ground, bent knees lower the body so the feet stay planted (visual only).
   if (suit.onGround) suitObj.position.y -= 0.4 * THREE.MathUtils.clamp((Math.max(legs[0].q[2], legs[1].q[2]) - 0.3) / 1.3, 0, 1) * (1 - animW);
@@ -2389,7 +2402,7 @@ function frame(now: number) {
   }
 
   drawHud(att.pitch, att.roll, suit.mode === 'ground' ? (360 - ((suit.look * 57.3) % 360)) % 360 : att.hdg,
-    [(air ? airspeed(suit.vel) : speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
+    [(air ? airspeed(over(suit)) : speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
     [air ? (suit.pos.y + SEA).toFixed(0) : suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`], suit.mode === 'ground' ? null : flightPath(att.nose, att.up, suit.vel));
   drawTargets();
   feel(now, ratio, speed);
@@ -2423,7 +2436,7 @@ function frame(now: number) {
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
   course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion);
-  if (!air) drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
+  locals?.draw(drones.list, alive, paused ? 0 : real * ts); if (!air) drones.draw(locals ? () => false : alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (city && post) {
     // the eye: how sunny is it where one looks?
     camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1 + landY(tmp2.x, tmp2.z)); sunny += city.sunAt(tmp2); w++; }

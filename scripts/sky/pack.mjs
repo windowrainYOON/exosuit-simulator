@@ -1,5 +1,6 @@
 // jumbo.bin (jumbo.py, even.py) -> public/sky/jumbo.bin.gz (small numbers, three levels of detail) and jumbo.json (its solid boxes).
 // node pack.mjs <jumbo.bin> <public/sky> <folder with node_modules/meshoptimizer>
+
 import { readFileSync, writeFileSync } from 'node:fs'; import { gzipSync } from 'node:zlib'; import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url';
 const [, , src, out, lib] = process.argv, { MeshoptSimplifier: S } = await import(pathToFileURL(createRequire(lib + '/x.js').resolve('meshoptimizer')).href); await S.ready;
 const f = readFileSync(src), b = f.buffer.slice(f.byteOffset, f.byteOffset + f.length), hn = new DataView(b).getUint32(0, true), h = JSON.parse(Buffer.from(b, 4, hn)); let o = 4 + hn; const { nv, ni } = h;
@@ -22,3 +23,9 @@ for (let t = 0; t < ni; t += 3) { const v = [0, 1, 2].map((k) => I[t + k] * 3), 
     else if (Math.abs(x) >= 3.35 && z > -30 && kind === 1) put(wing, `${Math.floor(x / 2.4)},${Math.floor(z / 2.4)}`, x, y, z); } }
 const B = [], add = (q, up = 0) => B.push([(q[0] + q[1]) / 2, (q[4] + q[5]) / 2, Math.max(0.15, (q[1] - q[0]) / 2), Math.max(0.15, (q[5] - q[4]) / 2), q[3] - up, q[2]].map((v) => Math.round(v * 100) / 100));
 for (const q of body.values()) add(q, 0.05); for (const m of [wing, fin, tail, pod]) for (const q of m.values()) add(q); console.log('boxes', B.length, [body, wing, fin, tail, pod].map((m) => m.size)); writeFileSync(`${out}/jumbo.json`, JSON.stringify(B));
+
+// its top side as heights every 0.4 m (cm, -32768: nothing there), for hands and feet
+const G = 0.4, NX = 173, NZ = 195, X0 = -34.4, Z0 = -43, top = new Int16Array(NX * NZ).fill(-32768);
+for (let t = 0; t < ni; t += 3) { const v = [0, 1, 2].map((k) => I[t + k] * 3), a = v.map((q) => [P[q], P[q + 1], P[q + 2]]), i0 = Math.ceil((Math.min(...a.map((q) => q[0])) - X0) / G), i1 = Math.floor((Math.max(...a.map((q) => q[0])) - X0) / G), j0 = Math.ceil((Math.min(...a.map((q) => q[2])) - Z0) / G), j1 = Math.floor((Math.max(...a.map((q) => q[2])) - Z0) / G), D = (a[1][2] - a[2][2]) * (a[0][0] - a[2][0]) + (a[2][0] - a[1][0]) * (a[0][2] - a[2][2]); if (Math.abs(D) < 1e-9) continue;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (i < 0 || j < 0 || i >= NX || j >= NZ) continue; const x = X0 + i * G, z = Z0 + j * G, l = ((a[1][2] - a[2][2]) * (x - a[2][0]) + (a[2][0] - a[1][0]) * (z - a[2][2])) / D, m = ((a[2][2] - a[0][2]) * (x - a[2][0]) + (a[0][0] - a[2][0]) * (z - a[2][2])) / D; if (l < 0 || m < 0 || l + m > 1) continue; const y = Math.round((l * a[0][1] + m * a[1][1] + (1 - l - m) * a[2][1]) * 100); if (y > top[j * NX + i]) top[j * NX + i] = y; } }
+writeFileSync(`${out}/skin.bin`, Buffer.from(top.buffer)); console.log('skin', top.filter((v) => v > -32768).length);

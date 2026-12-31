@@ -1,4 +1,4 @@
-"""The sea of clouds as heights: public/sky/clouds.png, tiles; r: heaps upon heaps, g: the same smoothed (what lies deep is dim), b: where towers stand."""
+"""The sea of clouds as heights, tiles. public/sky/heaps.webp, without loss (a height may not be bent by a picture codec: the clouds broke into blocks, 2027-01-01): r and g: heaps upon heaps, 12 bits (r + g/4080), b: where towers stand. clouds.webp: the same as plain noise for trails and hot air."""
 import sys,numpy as np; from PIL import Image; from scipy.ndimage import gaussian_filter as G
 N=1024; r=np.random.default_rng(6); yy,xx=np.mgrid[0:N,0:N]/N
 def heaps(n,rad,seed): # overlapping domes, n x n cells
@@ -11,4 +11,5 @@ def warp(a,k,s): d1,d2=wr(s,26)-.5,wr(s+1,26)-.5; return a[((yy+k*d1)*N).astype(
 a=warp(heaps(7,1.05,1),.10,20); b=warp(heaps(17,.95,2),.05,30); c=warp(heaps(41,.95,3),.02,40); d=heaps(97,.95,4); e=heaps(190,.95,5)
 big=wr(9,70); m=(.25+.75*np.clip(big*1.5-.25,0,1)); h=m*(.50*a+.30*b*(.35+.65*a))+.13*c*(.4+.6*b)+.055*d*(.4+.6*c)+.028*e; h=(h-h.min())/(h.max()-h.min()); h=G(h,.6,mode='wrap')
 t=np.clip((wr(50,46)-.70)/.25,0,1)**.8
-Image.fromarray(np.round(np.dstack([h,G(h,14,mode='wrap'),t])*255).astype('u1')).save(sys.argv[1]+'/clouds.png',optimize=True)
+q=np.round(h*4080).astype(int); hi=np.minimum(q//16,255); Image.fromarray(np.dstack([hi,(q-hi*16)*16,np.round(t*255)]).astype('u1')).save(sys.argv[1]+'/heaps.webp',lossless=True,quality=100,method=6)
+Image.fromarray(np.round(np.dstack([h,G(h,14,mode='wrap'),t])*255).astype('u1')).save(sys.argv[1]+'/clouds.webp',quality=90,method=6)

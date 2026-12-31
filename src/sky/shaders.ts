@@ -1,6 +1,6 @@
 import sunDir from '../../scripts/sky/sun.json';
 const f = (v: number) => v.toFixed(5), v3 = (a: number[]) => `vec3(${a.map(f).join(', ')})`;
-export const SUN = sunDir as [number, number, number], TOP = -900, LOW = -3000;
+export const SUN = sunDir as [number, number, number], TOP = -1290, LOW = -3000, TILE = 24000;
 /** The picture of the clouds behind everything. */
 export const BACK_FRAG = /* glsl */ `
 #include <common>
@@ -16,31 +16,46 @@ vec3 heaven(vec3 d) {
   c += vec3(1.0, 0.86, 0.66) * (0.30 * pow(m, 7.0) * (1.0 - y) + 0.42 * pow(m, 60.0) + 0.9 * pow(m, 900.0)); return c + vec3(1.0, 0.95, 0.85) * 14.0 * smoothstep(0.99990, 0.99997, m);
 }
 vec3 far(vec3 c, vec3 d, float s) { vec3 h = heaven(normalize(vec3(d.x, 0.012, d.z))); return mix(c, h, 1.0 - exp(-pow(s / 52000.0, 1.25))); }`;
-/** The whole sky on one triangle: heaven, and the sea of clouds as heights that the eye's rays walk down to. */
+/** The whole sky on one triangle. The sea of clouds is made once (BAKE: one tile of heights, how steep, how lit; the sun stands still over it) and then only walked over: every
+ *  look into a texture names its level itself, for in a loop the graphics chip's own guess goes wrong and the clouds fall into blocks. */
 export const DOME_VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
-export const DOME_FRAG = (steps: number) => /* glsl */ `
+const HEAPS = /* glsl */ `
+precision highp float; precision highp int; varying vec2 vUv; uniform sampler2D uHeaps;
+float one(ivec2 i) { vec3 c = texelFetch(uHeaps, ivec2(i.x & 1023, i.y & 1023), 0).rgb; return (c.r * 255.0 * 16.0 + c.g * 255.0 / 16.0) / 4080.0; }
+float tow(ivec2 i) { return texelFetch(uHeaps, ivec2(i.x & 1023, i.y & 1023), 0).b; }
+float heap(vec2 p) { p = p * 1024.0 - 0.5; vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); ivec2 q = ivec2(i); return mix(mix(one(q), one(q + ivec2(1, 0)), f.x), mix(one(q + ivec2(0, 1)), one(q + ivec2(1, 1)), f.x), f.y); }
+float tower(vec2 p) { p = p * 1024.0; float s = 0.0, w = 0.0; ivec2 q = ivec2(floor(p)); for (int j = -3; j <= 3; j++) for (int i = -3; i <= 3; i++) { vec2 d = (vec2(q + ivec2(i, j) * 3) + 0.5 - p) / 3.0; float k = exp(-dot(d, d) * 0.35); s += k * tow(q + ivec2(i, j) * 3); w += k; } return s / w; }
+// km over the lowest; p: 0..1 over the tile
+float high(vec2 p) { return heap(p) * 1.25 + heap(p * 5.0 + 0.4) * 0.33 + heap(p * 20.0 + 0.7) * 0.10; }
+`;
+export const BAKE_FRAG = /* glsl */ `${HEAPS}
+void main() { gl_FragColor = vec4(high(vUv * 0.5 + 0.5), 0.0, 0.0, 1.0); }`;
+/** From the heights: r height (km), g how lit, b how deep it lies (-1..1), a unused. */
+export const SHADE_FRAG = /* glsl */ `precision highp float; varying vec2 vUv; uniform sampler2D uH; const vec3 SUN = ${v3(SUN)};
+void main() { vec2 p = vUv * 0.5 + 0.5; float h = textureLod(uH, p, 0.0).r, sh = 0.0; for (int i = 1; i <= 16; i++) { float s = 0.022 * pow(1.36, float(i)); float k = h + SUN.y * s, q = textureLod(uH, p + SUN.xz * s * 1000.0 / ${f(TILE)}, 0.0).r; sh += clamp((q - k) / (0.05 + s * 0.2), 0.0, 1.0) * 0.42; }
+  float wide = 0.0; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) wide += textureLod(uH, p + vec2(i, j) * 0.0065, 3.0).r; gl_FragColor = vec4(h, exp(-sh * 0.85), clamp((h - wide / 25.0) / 0.40, -1.0, 1.0), 1.0); }`;
+export const TOWER_FRAG = /* glsl */ `${HEAPS}
+void main() { vec2 p = vUv * 0.5 + 0.5; gl_FragColor = vec4(tower(p + 0.31) * (1.5 + 0.9 * heap(p)), 0.0, 0.0, 1.0); }`;
+export const DOME_FRAG = (steps: number, cell: number) => /* glsl */ `
 #include <common>
 ${AIR}
-varying vec2 vUv; uniform mat4 uInv, uWorld; uniform sampler2D uClouds; uniform vec3 uShift; uniform float uBase;
-const float TOP = ${f(TOP)}, LOW = ${f(LOW)};
-vec3 T(vec2 p) { return textureLod(uClouds, p, 0.0).rgb; }
-float height(vec2 p, float far) { // far: 0 near .. 1 no small shapes
-  float big = texture2D(uClouds, p / 21000.0).r, tow = texture2D(uClouds, p / 67000.0 + 0.31).b; float h = LOW + big * 1250.0 + texture2D(uClouds, p / 5200.0 + 0.4).r * mix(330.0, 200.0, far) + tow * (1500.0 + 1000.0 * big);
-  return h + texture2D(uClouds, p / 1240.0 + 0.7).r * 90.0 * (1.0 - far);
-}
-float smoothH(vec2 p) { return LOW + texture2D(uClouds, p / 21000.0).g * 1250.0 + texture2D(uClouds, p / 5200.0 + 0.4).g * 260.0 + texture2D(uClouds, p / 67000.0 + 0.31).b * 2000.0; }
+varying vec2 vUv; uniform mat4 uInv, uWorld; uniform sampler2D uSea, uTower, uClouds; uniform vec3 uShift; uniform float uBase, uWide; // uWide: rad per point
+const float TOP = ${f(TOP)}, LOW = ${f(LOW)}, TILE = ${f(TILE)}, ASIDE = 3600.0;
+float lod(float t) { return max(0.0, log2(max(t * uWide / ${f(cell)}, 1e-3))); }
+float up(vec2 p, float l) { float a = smoothstep(ASIDE, 9500.0, abs(p.x)); return LOW + 1000.0 * (textureLod(uSea, p / TILE, l).r + (a > 0.0 ? a * textureLod(uTower, p / TILE, max(0.0, l - 3.0)).r : 0.0)); } // no tower stands in his way
 void main() {
   vec4 q = uInv * vec4(vUv, 1.0, 1.0); vec3 d = normalize((uWorld * vec4(q.xyz / q.w, 0.0)).xyz), o = cameraPosition; o.y -= uBase; vec2 w = o.xz + uShift.xz; vec3 col = heaven(d);
-  if (d.y < 0.05) {
-    float t = o.y > TOP + 1700.0 ? (TOP + 1700.0 - o.y) / min(d.y, -1e-4) : 0.0, last = t, edge = 1e9; bool hit = false; float jit = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584)))); t += jit * 30.0;
-    for (int i = 0; i < ${steps}; i++) { vec3 p = vec3(w.x, o.y, w.y) + d * t; if (p.y < LOW || t > 160000.0) { hit = p.y < LOW; break; } float g = p.y - height(p.xz, smoothstep(9000.0, 42000.0, t)); edge = min(edge, g / (t + 200.0)); if (g < 0.0) { hit = true; break; } last = t; t += max(g / (1.25 + abs(d.y)) , 10.0 + t * 0.008); }
-    if (hit) for (int i = 0; i < 6; i++) { float m = (last + t) * 0.5; vec3 p = vec3(w.x, o.y, w.y) + d * m; if (p.y < height(p.xz, smoothstep(9000.0, 42000.0, m))) t = m; else last = m; }
-    float a = hit ? 1.0 : 1.0 - smoothstep(0.0, 0.0035, edge); if (!hit) t = min(t, 160000.0);
+  if (d.y < 0.07) {
+    float t = min(d.y < -1e-4 ? max((TOP - o.y) / d.y, 0.0) : 1e6, max(ASIDE - abs(w.x), 0.0) / max(abs(d.x), 1e-4)), last = t, edge = 1e9; bool hit = false; t += fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584)))) * 20.0;
+    for (int i = 0; i < ${steps}; i++) { float y = o.y + d.y * t; if (y < LOW) { hit = true; break; } if (t > 120000.0) break; float g = y - up(w + d.xz * t, lod(t)); edge = min(edge, g / (t + 200.0)); if (g < 0.0) { hit = true; break; } last = t; t += max(g / (1.1 + abs(d.y)), 14.0 + t * 0.012); }
+    if (hit) for (int i = 0; i < 6; i++) { float m = (last + t) * 0.5; if (o.y + d.y * m < up(w + d.xz * m, lod(m))) t = m; else last = m; }
+    float a = hit ? 1.0 : 1.0 - smoothstep(0.0, 0.0035, edge); t = min(t, 120000.0);
     if (a > 0.0) {
-      vec3 p = vec3(w.x, o.y, w.y) + d * t; float fr = smoothstep(9000.0, 42000.0, t), e = 26.0 + t * 0.0045, h = height(p.xz, fr); vec3 n = normalize(vec3(height(p.xz - vec2(e, 0.0), fr) - height(p.xz + vec2(e, 0.0), fr), 2.0 * e, height(p.xz - vec2(0.0, e), fr) - height(p.xz + vec2(0.0, e), fr)));
-      float sh = 0.0; for (int i = 1; i <= 6; i++) { float s = 26.0 * pow(2.1, float(i)); vec3 k = p + SUN * s; sh += clamp((height(k.xz, fr) - k.y) / (60.0 + s * 0.22), 0.0, 1.0); } float lit = exp(-sh * 0.85), deep = clamp((h - smoothH(p.xz)) / 420.0, -1.0, 1.0);
-      float nd = dot(n, SUN), wrap = clamp(nd * 0.62 + 0.38, 0.0, 1.0), m = max(dot(d, SUN), 0.0), rim = pow(1.0 - max(dot(n, -d), 0.0), 3.0), grain = texture2D(uClouds, p.xz / 300.0).r;
-      vec3 c = vec3(0.20, 0.29, 0.45) * (0.62 + 0.38 * n.y) * (0.72 + 0.36 * deep) + SUNLIGHT * 0.235 * wrap * wrap * mix(0.10, 1.0, lit) * (0.88 + 0.12 * deep + 0.10 * (grain - 0.5) * (1.0 - fr)); c += SUNLIGHT * 0.16 * rim * lit * (0.3 + 1.5 * pow(m, 5.0)); c += vec3(0.07, 0.05, 0.035) * lit;
+      vec2 p = w + d.xz * t; float l = lod(t), e = ${f(cell)} * exp2(l) * 1.2, fine = 1.0 - smoothstep(1500.0, 7000.0, t); vec4 s = textureLod(uSea, p / TILE, l);
+      float n1 = textureLod(uClouds, p / 420.0, max(0.0, log2(t * uWide / 0.41))).r, n2 = textureLod(uClouds, (p + vec2(9.0, 0.0)) / 420.0, max(0.0, log2(t * uWide / 0.41))).r, n3 = textureLod(uClouds, (p + vec2(0.0, 9.0)) / 420.0, max(0.0, log2(t * uWide / 0.41))).r;
+      vec3 n = normalize(vec3(up(p - vec2(e, 0.0), l) - up(p + vec2(e, 0.0), l), 2.0 * e, up(p - vec2(0.0, e), l) - up(p + vec2(0.0, e), l)) / e + vec3(n1 - n2, 0.0, n1 - n3) * 3.0 * fine);
+      float lit = s.g, deep = s.b, wrap = clamp(dot(n, SUN) * 0.62 + 0.38, 0.0, 1.0), m = max(dot(d, SUN), 0.0), rim = pow(1.0 - max(dot(n, -d), 0.0), 3.0);
+      vec3 c = vec3(0.20, 0.29, 0.45) * (0.62 + 0.38 * n.y) * (0.74 + 0.36 * deep) + SUNLIGHT * 0.235 * wrap * wrap * mix(0.10, 1.0, lit) * (0.88 + 0.12 * deep + 0.14 * (n1 - 0.4) * fine); c += SUNLIGHT * 0.16 * rim * lit * (0.3 + 1.5 * pow(m, 5.0)) + vec3(0.07, 0.05, 0.035) * lit;
       col = mix(col, far(c, d, t), a);
     }
   }

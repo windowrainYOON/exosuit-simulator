@@ -17,7 +17,7 @@ export type RaceHooks = {
 /** Missions that are flown with the weapons. */
 export const armed = (c: Course) => c.kind === 'alarm' || c.kind === 'guard';
 const HOLD = 3.2; // s of counting
-const UNIT: Record<string, string> = { skycheck: '점검', skydrop: '짐', skyace: '무리', skyguard: '무리', skydeck: '착륙' };
+const UNIT: Record<string, string> = { skycheck: '점검', skydrop: '짐', skyace: '무리', skyguard: '무리', skydeck: '지점' };
 const PLACES: [Course['map'], string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도']];
 const E = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
 
@@ -79,7 +79,7 @@ export class RaceUI {
       E(card, 'div', `time${won === null ? '' : ` m${won}`}`, clock(done.t));
       E(card, 'p', 'note', [won === null ? '메달 없음' : `${MEDALS[won!]}메달`, rec ? (old ? `새 기록 ${delta(done.t - old.t)}초` : '첫 기록') : `최고 기록과 ${delta(done.t - old!.t)}초`, done.missed ? `놓친 고리 ${done.missed}개 (+${done.missed * PENALTY}초)` : '', done.caught ? `들킴 ${done.caught}번` : '', c.kind === 'train' ? `남은 거리 ${(done.left / 1000).toFixed(1)} km` : '', done.job?.result ?? '', done.under ? `다리 밑 통과 ${done.under}번 (−${done.under * CHASE.under}초)` : '', done.crashes ? `충돌 ${done.crashes}번` : ''].filter(Boolean).join(' · '));
       if (rec) this.best = { t: done.t, at: done.at.slice() }, this.h.store.set(`race.${c.id}`, JSON.stringify(this.best));
-    } else E(card, 'p', 'about', `${c.about} ${c.rule ? c.rule : c.kind === 'train' ? `다리의 트러스 밑으로 빠져나가면 ${CHASE.under}초를 돌려받습니다.` : c.kind === 'alarm' || c.kind === 'search' ? '부딪히면 마지막 신호에서 이어집니다.' : c.kind === 'low' ? '들키거나 부딪히면 마지막 고리에서 이어집니다.' : `고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`}`);
+    } else E(card, 'p', 'about', `${c.about} ${c.rule !== undefined ? c.rule : c.kind === 'train' ? `다리의 트러스 밑으로 빠져나가면 ${CHASE.under}초를 돌려받습니다.` : c.kind === 'alarm' || c.kind === 'search' ? '부딪히면 마지막 신호에서 이어집니다.' : c.kind === 'low' ? '들키거나 부딪히면 마지막 고리에서 이어집니다.' : `고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`}`);
     const row = E(card, 'div', 'medals'), top = this.best ? medal(c, this.best.t) : null;
     c.medals.forEach((s, i) => { const d = E(row, 'div', `m${i}${top !== null && top <= i ? ' got' : ''}`); E(d, 'i', ''); E(d, 'b', '', MEDALS[i]); E(d, 'span', '', clock(s).slice(0, -3)); });
     { const d = E(row, 'div', 'best'); E(d, 'b', '', '최고 기록'); E(d, 'span', '', this.best ? clock(this.best.t) : '없음'); }

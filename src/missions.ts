@@ -3,7 +3,7 @@
 // missions.test.ts can fly each picture through the physics, with steady and with shaky thumbs.
 import { Quaternion, Vector3 } from 'three';
 import { cfg, DT } from './flight/config';
-import { type Input, type Suit, ZERO_INPUT } from './flight';
+import { type Input, over, type Suit, ZERO_INPUT } from './flight';
 import { PC } from './missions.pc';
 
 export type Pose = Partial<Input>;
@@ -231,7 +231,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Watches a mission step by step (physics rate), so nothing between two pictures is missed. */
 export class Track {
   l: Look; m: Mission | null = null;
-  private p = new Vector3(); private at = new Vector3(); private v = new Vector3(); private h = 0; private h0 = 0; private turn = 0; private roll = 0;
+  private p = new Vector3(); private at = new Vector3(); private v2 = new Vector3(); private v = new Vector3(); private h = 0; private h0 = 0; private turn = 0; private roll = 0;
   constructor(suit: Suit) {
     this.l = { suit, floor: 0, kills: 0, lock: 0, locks: 0, sniped: false, ...ZERO };
   }
@@ -263,8 +263,8 @@ export class Track {
     const l = this.l, s = l.suit, a = this.at, b = s.pos;
     if (g.kind === 'do') { if (g.when!(s, l)) l.gate++; return; }
     if (g.foes) { if (l.kills >= g.foes) { l.gate++; l.kills = 0; } return; }
-    if (g.scan) { l.scan = Math.hypot(b.x - g.x, b.y - g.y, b.z - g.z) <= g.r && s.vel.length() < 7 ? l.scan + DT : Math.max(0, l.scan - DT); if (l.scan >= g.scan) { l.gate++; l.scan = 0; } return; }
-    if (g.kind === 'spot') { if (Math.hypot(b.x - g.x, b.z - g.z) <= g.r && (!g.mode || s.mode === g.mode) && (g.mode === 'ground' || Math.abs(b.y - g.y) <= g.r)) l.gate++; return; }
+    if (g.scan) { l.scan = Math.hypot(b.x - g.x, b.y - g.y, b.z - g.z) <= g.r && (s.wind ? over(s, this.v2) : s.vel).length() < (s.wind ? 13 : 7) ? l.scan + DT : Math.max(0, l.scan - DT); if (l.scan >= g.scan) { l.gate++; l.scan = 0; } return; }
+    if (g.kind === 'spot') { if (Math.hypot(b.x - g.x, b.z - g.z) <= g.r && (!g.mode || s.mode === g.mode || (s.cling && g.mode === 'ground')) && (g.mode === 'ground' || Math.abs(b.y - g.y) <= g.r)) l.gate++; return; }
     const n = g.flat ? [0, 1, 0] : [Math.sin(g.yaw), 0, Math.cos(g.yaw)], side = (p: Vector3) => (p.x - g.x) * n[0] + (p.y - g.y) * n[1] + (p.z - g.z) * n[2], u = side(a), w = side(b);
     if (u === w || Math.sign(u) === Math.sign(w)) return;
     const k = u / (u - w), off = Math.hypot(a.x + (b.x - a.x) * k - g.x, a.y + (b.y - a.y) * k - g.y, a.z + (b.z - a.z) * k - g.z);

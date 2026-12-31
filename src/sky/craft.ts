@@ -5,12 +5,16 @@ import type { Suit } from '../flight';
 
 export const BASE = 3000, FLOW = 250, SEA = 7400; // y of the flight in the simulation; m/s of the air over the clouds; m added for the height shown
 export const FLOOR = BASE - 1000; // m: the clouds take him
-export const HOME: [x: number, y: number, z: number, heading: number] = [-62, BASE + 9, -46, 0.16];
+export const HOME: [x: number, y: number, z: number] = [-46, BASE + 9, -42]; // flying along with it, head to the front
 /** Middles of the engines' fans; their hot end is some 8 m further aft. */
 export const ENGINES: [number, number, number][] = [[11.9, -2.5, 5.9], [21.1, -1.32, -2.75], [-11.9, -2.5, 5.9], [-21.1, -1.32, -2.75]];
 export const TIPS: [number, number, number][] = [[34.1, 2.24, -20.6], [-34.1, 2.24, -20.6]];
 export type Box = { x: number; z: number; hx: number; hz: number; h: number; y0: number };
 export const boxesOf = (list: number[][]): Box[] => list.map(([x, z, hx, hz, h, y0]) => ({ x, z, hx, hz, h: BASE + h, y0: BASE + y0 }));
+/** The top side of its skin (skin.bin: cm every 0.4 m): height at x, z, or null where there is nothing. */
+export function skinOf(b: ArrayBuffer) {
+  const h = new Int16Array(b), N = 173, M = 195; return (x: number, z: number): number | null => { const u = (x + 34.4) / 0.4, v = (z + 43) / 0.4, i = Math.floor(u), j = Math.floor(v); if (i < 0 || j < 0 || i >= N - 1 || j >= M - 1) return null; const q = [h[j * N + i], h[j * N + i + 1], h[(j + 1) * N + i], h[(j + 1) * N + i + 1]], a = u - i, c = v - j; if (Math.min(...q) < -30000) { const m = Math.max(...q); return m < -30000 ? null : BASE + m / 100; } return BASE + ((q[0] * (1 - a) + q[1] * a) * (1 - c) + (q[2] * (1 - a) + q[3] * a) * c) / 100; };
+}
 /** How strong the wash is here, 0..1: a cone behind each engine, gone after 60 m. */
 export function wash(x: number, y: number, z: number): number {
   let k = 0; for (const [ex, ey, ez] of ENGINES) { const back = ez - 8 - z; if (back < -1 || back > 60) continue; const r = Math.hypot(x - ex, y - BASE - ey), R = 2.2 + back * 0.055; k = Math.max(k, Math.max(0, 1 - (r / R) ** 2) * (1 - Math.max(0, back) / 60)); } return k;
@@ -18,9 +22,9 @@ export function wash(x: number, y: number, z: number): number {
 /** The push of it (user: a little, not too much): m/s² aft, and a tremble. */
 export const PUSH = 15, TREMBLE = 7;
 export function blow(s: Suit, dt: number, t: number): number {
-  const k = wash(s.pos.x, s.pos.y, s.pos.z); if (k > 0 && s.mode !== 'ground') { s.vel.z -= PUSH * k * dt; s.vel.x += Math.sin(t * 31) * TREMBLE * k * dt; s.vel.y += Math.sin(t * 37 + 1) * TREMBLE * k * dt; } return k;
+  const k = wash(s.pos.x, s.pos.y, s.pos.z); if (k > 0 && !s.cling) { s.vel.z -= PUSH * k * dt; s.vel.x += Math.sin(t * 31) * TREMBLE * k * dt; s.vel.y += Math.sin(t * 37 + 1) * TREMBLE * k * dt; } return k;
 }
-/** km/h through the air. */
+/** km/h through the air; v: against the airliner. */
 export const airspeed = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z + FLOW) * 3.6;
 /** From here on a cloud of vapour stands round him (user: 960-980); at this height sound does some 1070. */
 export const CONE = 960;
@@ -46,5 +50,3 @@ export function step(j: Jet, dt: number) {
   if (!j.on) return; if (j.to) { a.copy(j.to).sub(j.pos); const d = a.length(); a.divideScalar(d || 1); j.dir.lerp(a, dt ? Math.min(1, dt * 3) : 1).normalize(); j.up.copy(Y); j.vel.copy(j.dir).multiplyScalar(j.v); j.pos.addScaledVector(j.vel, Math.min(dt, d / j.v)); return; }
   const L = LEN[j.loop], c = LOOPS[j.loop]; j.at = (j.at + j.v * dt) % L; c.getPointAt(j.at / L, j.pos); c.getTangentAt(j.at / L, j.dir); c.getTangentAt(((j.at + 6) % L) / L, b); side.copy(b).sub(j.dir).multiplyScalar(j.v * j.v / 6 / 9.8); j.up.copy(Y).add(side).normalize(); j.vel.copy(j.dir).multiplyScalar(j.v);
 }
-/** In free flight: a few of each that go their rounds. */
-export function idle() { jets.forEach((j, i) => { j.on = false; if (i < 6) send(i, i % LOOPS.length, (i * 0.37) % 1, 30 + (i % 3) * 5); }); }

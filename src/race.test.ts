@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readCity } from './city/data';
 import { DT } from './flight/config';
-import { Suit, ZERO_INPUT } from './flight';
+import { Vector3 } from 'three';
+import { HEAD, Suit, ZERO_INPUT } from './flight';
 import { stage, type Pose } from './missions';
 import { clock, courseOf, COURSES, type Course, delta, medal, PENALTY, readBest, Run, SEEN } from './race';
 import { boxes } from './ruins/layout';
@@ -14,6 +15,8 @@ import { CanyonLand, readHeights } from './canyon/land';
 import { layRail } from './canyon/line';
 import { solids as railway, traffic } from './canyon/train';
 import { boxesOf } from './sky/craft';
+import { HOME, manner } from './drones/local';
+import { fly as step, HillWorld, LandWorld, makeDrone, start } from './drones/fly';
 import { HillLand } from './ruins/land';
 
 const raw = readFileSync('public/city/nyc.bin'), city = [...readCity(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)].filter((b) => Math.abs(b.x) < 1200 && b.z > -200 && b.z < 2600);
@@ -26,7 +29,7 @@ const near = (x: number, z: number, all = city as { x: number; z: number; hx: nu
 const craft = boxesOf(JSON.parse(readFileSync('public/sky/jumbo.json', 'utf8')));
 /** A player who looks a little ahead along the way. fast: m/s on the straights. */
 export function fly(c: Course, fast: number, hand: (p: Pose) => Pose = (p) => p, max = 400) {
-  const s = new Suit(), at = c.m.start.at!, g = c.m.course!, dry = c.map === 'canyon', log: string[] = []; if (dry) s.land = land; else if (c.map === 'ruins') s.land = hills; stage(s, c.m.start, at[0], at[1], at[2]); const r = new Run(c, s); let n = 0;
+  const s = new Suit(), at = c.m.start.at!, g = c.m.course!, dry = c.map === 'canyon', log: string[] = []; if (dry) s.land = land; else if (c.map === 'ruins') s.land = hills; else if (c.map === 'sky') s.wind = new Vector3(0, 0, -HEAD); stage(s, c.m.start, at[0], at[1], at[2]); const r = new Run(c, s); let n = 0;
   for (; !r.done && r.t < max; n++) {
     if (n % 12 === 0 && !dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'sky' ? craft : c.map === 'ruins' ? ruins : city);
     if (c.map === 'canyon' && n % 2 === 0) s.obstacles = railway(s.pos.x, s.pos.y, s.pos.z, 90);
@@ -85,6 +88,13 @@ describe('time attack', () => {
     const h = [1, 2, 3, 4, 5, 6].map((i) => { const f = thumbs(i, 0.7), { r } = fly(c, 70, (p) => f(p)); return { done: r.done, t: Math.round(r.t), crashes: r.crashes }; }); expect([h.filter((q) => q.done).length >= 5, JSON.stringify(h)]).toEqual([true, expect.anything()]);
     const s = new Suit(); s.land = land; stage(s, c.m.start, c.m.start.at![0], c.m.start.at![1], c.m.start.at![2]); const r = new Run(c, s); let e = null, n = 0; while ((e = r.tick()) !== 'fail' && n++ < 60 * 600); expect([e, r.failed, r.done, Math.round(r.t)]).toEqual(['fail', true, false, expect.any(Number)]); traffic.free();
   }, 60000);
+  it('the drones of canyon and dead town stay round their place and off the ground', () => {
+    for (const [h, g] of [['canyon', { x: 217, y: 540, z: 900 }], ['ruins', { x: 130, y: 130, z: 1110 }]] as const) for (const i of [0, 1, 2]) {
+      const d = makeDrone('quad', i), L = h === 'canyon' ? land : hills, w = h === 'canyon' ? new LandWorld(land) : new HillWorld(new Map(), { x: [], z: [], adj: [] }, hills); start(d, new Vector3(g.x + HOME[h].ring, g.y, g.z), 0, () => 0.5); let far = 0, low = 1e9, way = 0; const was = new Vector3().copy(d.pos), star = { pos: new Vector3(), vel: new Vector3(), eye: new Vector3(), look: 0, rise: 0 };
+      for (let t = 0; t < 60; t += 1 / 60) { manner(h, d, i, g, t, 1 / 60); step(d, w, star, 1 / 60, () => 0.5, true); far = Math.max(far, Math.hypot(d.pos.x - g.x, d.pos.z - g.z)); low = Math.min(low, d.pos.y - L.at(d.pos.x, d.pos.z)); way += d.pos.distanceTo(was); was.copy(d.pos); }
+      expect([h, i, far < HOME[h].ring * 2, low > 8, way > 80]).toEqual([h, i, true, true, true]);
+    }
+  });
   it('a ring flown past costs time, a crash goes on at the last ring', () => {
     const c = COURSES[0], s = new Suit(), g = c.m.course!; stage(s, c.m.start, g[0].x, g[0].z - 5, 0); s.pos.y = g[0].y; const r = new Run(c, s);
     s.pos.z += 10; expect(r.tick()).toBe('ring'); s.pos.set(g[1].x + 20, g[1].y, g[1].z - 2); expect(r.tick()).toBe(null); s.pos.z += 4; const t = r.t; expect(r.tick()).toBe('miss'); expect(r.t).toBeCloseTo(t + DT + PENALTY); expect(r.missed).toBe(1);

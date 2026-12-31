@@ -8,6 +8,7 @@ import { fall } from './fall';
 import { groundStep } from './ground';
 import { hover, steerPath } from './hover';
 import { flipStep, landForce, landWatch, startFlip, stopForce } from './landing';
+import { clingStep, grab, keepFlying } from './carried';
 import { change, gestures, settled } from './modes';
 import { type Frame, State } from './state';
 import { agility, armThrottle, clamp, DEG, type Input, Y, ZERO_INPUT } from './sticks';
@@ -19,12 +20,13 @@ export class Suit extends State {
     this.crashed = false;
     this.softLanded = false;
     this.braked = false;
-    this.launched = false;
+    this.launched = false; this.gripped = this.letGo = false;
     this.jumped = this.jumpLanded = false;
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     if (this.slam) inp = ZERO_INPUT;
-    landWatch(this, inp, dt);
+    if (this.wind) { if (this.cling) { clingStep(this, inp, dt); return; } keepFlying(this); }
+    if (!this.wind) landWatch(this, inp, dt);
     if (this.autoLand && !this.onGround) inp = ZERO_INPUT;
     // Steep dive ground avoidance cannot save: superhero landing (tumble, then feet-first slam).
     // Free fall: the landing tumble starts higher the faster the fall, so it has time to play out (0.5 s of fall + 12 m).
@@ -42,14 +44,16 @@ export class Suit extends State {
       u: this.up(), hq: new Quaternion().setFromAxisAngle(Y, wasHover ? this.look : this.heading), force: new Vector3(0, -m * cfg.g, 0), target: this.q,
     };
     const cut = gestures(this, f);
-    change(this, f, cut);
+    change(this, f, cut); if (this.wind) keepFlying(this);
     this.fly(f);
     this.turn(f);
+    if (this.wind) this.vel.add(this.wind); // walls stand still, the air does not
     this.brakeForWall(f.force);
     this.vel.addScaledVector(f.force, dt / m);
     const py = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
     contact(this, py);
+    if (this.wind) { this.vel.sub(this.wind); keepFlying(this); grab(this); }
   }
 
   /** The forces and the attitude of the state it is in now. */
