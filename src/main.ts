@@ -8,7 +8,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
-import { RaceUI } from './raceui';
+import { armed, RaceUI } from './raceui';
+import { JobView } from './jobview';
 import { canyonLand, createCanyon, type Place } from './canyon/canyon';
 import { ride, traffic } from './canyon/train';
 import { SITES, survey } from './ruins/sites';
@@ -121,7 +122,7 @@ let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
 const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
 let siteSolids: Building[][] = []; // ruins: the marks of the survey
-let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => []; // the canyon's: big stones, bridges, cars of the train
+let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => [], layRocks: ((l: { x: number; y: number; z: number; size: number; yaw: number; roll: number }[]) => void) | null = null; // the canyon's: big stones, bridges, cars of the train
 /** The light on the suit and everything else that is not the city. */
 const cityLight = () => {
   const c = city!, l = c.suit;
@@ -134,7 +135,7 @@ const cityLight = () => {
 };
 if (land) {
   ground.visible = gridLines.visible = false; waterAt = (x, z) => land.water(x, z);
-  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); city = c; boulders = c.solids; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); city = c; boulders = c.solids; layRocks = c.rocks; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
   const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a>'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
@@ -519,6 +520,31 @@ function tendCall() {
   const g = callAt; if (!g) return;
   for (let k = 0; k < (g.foes ?? 0); k++) { if (!alive(k)) continue; const d = drones.list[k], x = d.pos.x - g.x, z = d.pos.z - g.z, r = Math.hypot(x, z) || 1; d.face = Math.atan2(x, z) + Math.PI / 2 + Math.max(-1, Math.min(1, (r - 26) / 12)); }
 }
+/** The missions with the train: their drones and boulders are the first targets, moved by the rules (railjobs.ts); what happened there is seen and heard. */
+let jobPuff = 0;
+function tendJob(dt: number) {
+  const r = race.run, j = r?.job; if (!j) return; const f = fx.particles, rnd = (a: number) => (Math.random() - 0.5) * 2 * a;
+  j.foes.forEach((q, i) => {
+    if (!q.on || r.done || r.failed) { if (alive(i)) { enemies[i].set(0, -1000, 0); respawnAt[i] = Infinity; } if (!q.on) { locked.delete(i); detected.delete(i); } return; }
+    const e = enemies[i], fresh = !alive(i); e.set(q.x, q.y, q.z); if (fresh) { respawnAt[i] = 0; easy[i] = 1; } if (q.rock) return;
+    const d = drones.list[i]; if (fresh) { drones.place(i, e, star, 'quad'); d.yaw = q.yaw; } if (paused || dt <= 0) return;
+    d.vel.copy(e).sub(d.pos).divideScalar(dt); d.pos.copy(e); d.clock += dt; d.yaw += Math.atan2(Math.sin(q.yaw - d.yaw), Math.cos(q.yaw - d.yaw)) * Math.min(1, dt * 4); d.quat.setFromEuler(new THREE.Euler(q.hold > 0 ? Math.sin(d.clock * 31) * 0.05 : 0.22, d.yaw, 0, 'YXZ'));
+  });
+  if (paused || (jobPuff -= dt) > 0) return; jobPuff = 0.05;
+  for (const q of j.foes) if (q.on && q.hold > 0) f.emit(Puff.spark, q.x + rnd(0.6), q.y - 0.8, q.z + rnd(0.6), rnd(5), 2 + Math.random() * 4, rnd(5), 1.2, 0.09, 0.03, 0.45, 0, Math.random(), SPARKS, 1.3, 9.8, -1e5, 0.05); // it works at the brake
+  for (const n of j.notes.splice(0)) {
+    if (n.k === 'grip') audio?.play('land', { ...heard(new THREE.Vector3(n.x, n.y, n.z)), g: 0.6 });
+    if (n.k === 'lost') { explode(new THREE.Vector3(n.x, n.y, n.z), 3); buzz(0.4, 0.4, 200); }
+    if (n.k === 'land') { audio?.play('land', { ...heard(new THREE.Vector3(n.x, n.y, n.z)), g: 1.2, r: 0.7 }); for (let k = 0; k < f.count(12); k++) f.emit(Puff.puff, n.x + rnd(2), n.y - 0.5, n.z + rnd(2), rnd(6), 1 + Math.random() * 2, rnd(6), 1.5, 1.2, 4.5, 1.6, 0, Math.random(), SAND, 0.6, 0, -1e5); }
+  }
+}
+const SAND = new THREE.Color(0.62, 0.4, 0.27), SPARKS = new THREE.Color(1, 0.6, 0.2);
+/** A boulder flies apart. */
+function shatter(at: THREE.Vector3) {
+  const f = fx.particles, rnd = (a: number) => (Math.random() - 0.5) * 2 * a;
+  for (let k = 0; k < f.count(34); k++) f.emit(Puff.chip, at.x + rnd(1), at.y + rnd(0.8), at.z + rnd(1), rnd(13), 4 + Math.random() * 12, rnd(13), 0.4, 0.25 + Math.random() * 0.6, 0.2, 1.8 + Math.random(), 0, Math.random(), SAND, 1, 9.8, -1e5, Math.random());
+  for (let k = 0; k < f.count(12); k++) f.emit(Puff.puff, at.x + rnd(2), at.y + rnd(1), at.z + rnd(2), rnd(5), 1 + Math.random() * 4, rnd(5), 1.3, 1.5, 6, 2.2, 0, Math.random(), SAND, 0.7, 0, -1e5);
+}
 function placeTarget(i: number) {
   if (drill === 'defend') return false;
   if (!drill || i >= DRILL[drill][2] || (drill === 'hunt' && drillKills >= EASY_HUNT)) return false;
@@ -569,10 +595,10 @@ function tendDrill(dt: number) {
 // Each kind moves in its own way (drones/fly.ts), at about 100 km/h in the air and 40 on the road; far from the suit they turn back
 // toward it, past 5 km they reappear near it (so most stay around the player). Film drones come to the player by themselves, not while a lesson is flown.
 function moveEnemies(dt: number) {
-  tendDrill(dt);
+  tendDrill(dt); tendJob(dt);
   const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z); const ray = aimRay(); star.rise = ray.y / Math.max(0.2, Math.hypot(ray.x, ray.z));
   enemies.forEach((e, i) => {
-    if (!alive(i)) return;
+    if (!alive(i) || race.run?.job?.foes[i]) return;
     if (drones.isFilm(i) && (training.now || race.on) && drill !== 'hunt') { e.set(0, -1000, 0); respawnAt[i] = performance.now() + 3000; return; }
     drones.step(i, e, star, dt, easy[i] < 1);
     const d = Math.hypot(e.x - suit.pos.x, e.z - suit.pos.z);
@@ -590,7 +616,7 @@ const alive = (i: number) => respawnAt[i] === 0;
 const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
 const CONTACT = 4000, LOCK_RANGE = 3000; // m: radar contacts (green boxes, radar disc); lock-on, in every mode
-const lockMax = () => (drill === 'rocket' ? 300 : LOCK_RANGE); // the sniper lesson needs a target that does not lock
+const lockMax = () => (drill === 'rocket' ? 300 : Math.min(LOCK_RANGE, race.run?.job?.reach ?? LOCK_RANGE)); // the sniper lesson needs a target that does not lock
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, a glowing point with a smoke trail (`s`: its slot in fx.smoke).
@@ -720,11 +746,12 @@ function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
   if (by === 'missile' || by === 'rocket') buzz(0.25 + 0.6 * Math.max(0, near), 0.4, 160); // the beams' own kick is felt already
   const at = enemies[i].clone();
-  training.hit(by); race.hit(); if (drill) drillKills++;
-  const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
+  const rock = !!race.run?.job?.foes[i]?.rock; training.hit(by); race.hit(i); if (drill) drillKills++;
+  const wreck = rock ? null : drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
   if (by !== 'missile' && by !== 'rocket' && wreck) audio?.turn('boom', { ...heard(at), g: 0.6, r: 1.35 }); // burnt through: a smaller, sharper burst
   if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
-  if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
+  if (rock) shatter(at);
+  if (!calmMotion && !rock && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
   respawnAt[i] = drill === 'defend' || drill === 'call' ? Infinity : performance.now() + (drill && i < DRILL[drill][2] ? 900 : drones.isFilm(i) ? (drill ? 4000 : 9000) + Math.random() * 6000 : 5000); easy[i] = 1; enemies[i].set(0, -1000, 0);
   locked.delete(i); detected.delete(i); hidden.delete(i);
 }
@@ -1433,15 +1460,15 @@ const training: Training = new Training({
   pause: (v) => (paused = v),
 });
 
-// Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons, no slow motion.
+// Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons (but for `armed` ones), no slow motion.
 const race: RaceUI = new RaceUI({
   suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
-  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(c.kind === 'alarm' ? 'call' : 'calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
+  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(armed(c) ? 'call' : 'calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
 function startOver() { if (race.on) { race.start(); return; } if (wild) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
-const course = new CourseView(scene);
+const course = new CourseView(scene), jobView = land ? new JobView(scene) : null;
 // The settings panel (the gear at the top left). Letter keys do the same.
 const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
 { const v = store.get('padFeel'); if (isPadLevel(v)) padFeel.level = v; }
@@ -1604,7 +1631,7 @@ function frame(now: number) {
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
     if (turn) { dragYaw -= turn; suit.look += turn; if (byPc) pc.yaw += turn; } // the view; a body at rest goes with it
     if (land && suit.onGround) { const k = ride(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z); if (k) { suit.pos.x += k[0]; suit.pos.y += k[1]; suit.pos.z += k[2]; suit.free.copy(suit.pos); camera.position.x += k[0]; camera.position.y += k[1]; camera.position.z += k[2]; } } // standing on a car of the train
-    suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
+    suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); if (race.run?.job) suit.obstacles = [...suit.obstacles, ...race.run.job.solids()]; // covers the wall look-ahead at top speed
     suit.water = waterAt(suit.pos.x, suit.pos.z);
     suit.faceLook = aims.length > 0 || chestT > 0 || !!snipe || stance > 0;
     for (let n = 0; acc >= DT && n < 8; n++) {
@@ -2386,7 +2413,7 @@ function frame(now: number) {
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
   course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion);
-  drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
+  jobView?.update(race.run?.job ?? null, suit); layRocks?.((race.run?.job?.foes ?? []).flatMap((q) => (q.rock ? [{ x: q.x, y: q.on || q.out > 0 ? q.y - q.size * 0.3 : -5000, z: q.z, size: q.size, yaw: q.yaw, roll: q.out * 2.6 }] : []))); drones.draw((i) => alive(i) && !race.run?.job?.foes[i]?.rock, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (city && post) {
     // the eye: how sunny is it where one looks?
     camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1 + landY(tmp2.x, tmp2.z)); sunny += city.sunAt(tmp2); w++; }
