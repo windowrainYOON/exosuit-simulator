@@ -41,9 +41,10 @@ describe('time attack', () => {
     if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train') it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
       const g = c.m.course!, bad: string[] = [];
       g.forEach((q, i) => {
-        if (q.kind === 'spot') { if (Math.abs(land.at(q.x, q.z) - q.y) > 1) bad.push('place off the ground'); return; }
+        if (q.kind === 'spot') { if (Math.abs((c.map === 'canyon' ? land.at(q.x, q.z) : c.map === 'ruins' ? hills.at(q.x, q.z) : 0) - q.y) > 1) bad.push('place off the ground'); return; }
         if (c.map === 'canyon') { for (let a = 0; a < 6.28; a += 0.4) { const u = Math.cos(a) * q.r, x = q.x + Math.cos(q.yaw) * u, z = q.z - Math.sin(q.yaw) * u; if (land.at(x, z) > q.y + Math.sin(a) * q.r - 3) { bad.push(`ring ${i} in the rock`); break; } } return; }
-        for (const b of city) { if (b.h < q.y - q.r) continue; const nx = Math.cos(q.yaw), nz = -Math.sin(q.yaw); for (const u of [-q.r, 0, q.r]) if (Math.abs(q.x + nx * u - b.x) < b.hx && Math.abs(q.z + nz * u - b.z) < b.hz) bad.push(`ring ${i} at ${u}`); } });
+        if (c.map === 'ruins' && hills.at(q.x, q.z) > q.y - q.r - 3) bad.push(`ring ${i} in the hill`);
+        for (const b of c.map === 'ruins' ? ruins : city) { if (b.h < q.y - q.r) continue; const nx = Math.cos(q.yaw), nz = -Math.sin(q.yaw); for (const u of [-q.r, 0, q.r]) if (Math.abs(q.x + nx * u - b.x) < b.hx && Math.abs(q.z + nz * u - b.z) < b.hz) bad.push(`ring ${i} at ${u}`); } });
       expect(bad).toEqual([]);
     });
     if (!c.kind) it(`${c.id}: a clean run at 85, 70 and 40 m/s is worth gold, at least silver, and bronze`, () => {
@@ -51,18 +52,26 @@ describe('time attack', () => {
       expect(o.map((q) => q.slice(0, 3))).toEqual([0, 1, 2].map(() => [true, 0, 0])); expect([o[0][3], (o[1][3] as number) < 2, o[2][3], `${o.map((q) => q[4])}`]).toEqual([0, true, 2, expect.anything()]);
     });
     if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train') it(`${c.id}: shaky thumbs get round too`, () => {
-      const o = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => { const h = thumbs(i, 0.7), { r } = fly(c, 45, (p) => h(p)); return { ok: r.done, t: Math.round(r.t), missed: r.missed, crashes: r.crashes }; });
+      const o = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => { const h = thumbs(i, 0.7), { r } = fly(c, 45, (p) => h(p)); return { ok: r.done || (c.id !== 'low' && !!c.lid && r.gate === c.m.course!.length - 1), t: Math.round(r.t), missed: r.missed, crashes: r.crashes }; }); // the way itself; this player's landings are tried with the first low run
       expect([o.filter((q) => q.ok).length >= 7, JSON.stringify(o)]).toEqual([true, expect.anything()]);
     }, 60000);
   }
-  it('the alarm: to every place, drones down, landings', () => {
-    const c = courseOf('alarm')!, { r, log } = fly(c, 80); expect([r.done, r.crashes, r.t < 400, `${r.t.toFixed(0)} ${r.at.map(Math.round)} ${log}`]).toEqual([true, 0, true, expect.anything()]);
+  for (const id of ['alarm', 'patrol', 'nest']) it(`${id}: to every place, drones down, landings`, () => {
+    const c = courseOf(id)!, { r, log } = fly(c, 80); expect([r.done, r.crashes, medal(c, r.t) !== null, `${r.t.toFixed(0)} ${r.at.map(Math.round)} ${log}`]).toEqual([true, 0, true, expect.anything()]);
   });
   it('the search: every signal is outside of the walls, can be reached and is recorded only when he lingers', () => {
     const c = courseOf('signs')!; for (const g of c.m.course!) expect(ruins.filter((b) => Math.abs(b.x - g.x) < b.hx && Math.abs(b.z - g.z) < b.hz && b.h > g.y)).toEqual([]);
     let k = 5; survey.rnd = () => (k = (k * 16807) % 2147483647) / 2147483647; const o = Array.from({ length: 12 }, (_, i) => { const { r, log } = fly(c, i % 2 ? 80 : 60); return { done: r.done, crashes: r.crashes, t: Math.round(r.t), medal: medal(c, r.t), at: r.at.map(Math.round), to: c.m.course!.map((g) => g.text), log }; });
     expect([o.every((q) => q.done && q.crashes <= 1 && q.medal !== null), JSON.stringify(o)]).toEqual([true, expect.anything()]);
     const s = new Suit(); stage(s, c.m.start, 0, 0, 0); const q = new Run(c, s), g = c.m.course![0], far = q.signal; s.pos.set(g.x, g.y, g.z); expect(q.signal).toBeGreaterThan(far); s.vel.set(20, 0, 0); for (let i = 0; i < 400; i++) q.tick(); expect(q.gate).toBe(0); s.vel.set(0, 0, 0); let n = 0; while (!q.gate && n++ < 999) q.tick(); expect(n * DT).toBeCloseTo(1.5, 1);
+  });
+  for (const id of ['trace', 'distress']) it(`${id}: five places, others every time, all free and reached`, () => {
+    const c = courseOf(id)!; for (const g of c.pool!.spots) { if (c.map === 'canyon') expect(Math.abs(land.at(g.x, g.z) - g.y)).toBeLessThan(6); else expect(city.filter((b) => Math.abs(b.x - g.x) < b.hx && Math.abs(b.z - g.z) < b.hz && b.h > g.y)).toEqual([]); }
+    let k = 9; survey.rnd = () => (k = (k * 16807) % 2147483647) / 2147483647; const o = Array.from({ length: 10 }, (_, i) => { const { r, log } = fly(c, i % 2 ? 80 : 60, undefined, 600); return { done: r.done, crashes: r.crashes, t: Math.round(r.t), medal: medal(c, r.t), to: c.m.course!.map((g) => g.text), log }; });
+    expect([o.every((q) => q.done && q.crashes <= 1 && q.medal !== null), new Set(o.map((q) => q.to.join())).size > 6, JSON.stringify(o)]).toEqual([true, true, expect.anything()]);
+  }, 60000);
+  for (const id of ['alley', 'fence']) it(`${id}: under the lid to the landing`, () => {
+    const c = courseOf(id)!, o = [70, 45].map((v) => { const { r, log } = fly(c, v); return [r.done, r.missed, r.crashes, r.caught, medal(c, r.t), Math.round(r.t), `${log}`]; }); expect([o.every((q) => q[0] && !q[1] && !q[2] && !q[3] && q[4] !== null), JSON.stringify(o)]).toEqual([true, expect.anything()]);
   });
   it('the low run: under the lid to the landing; above it he is seen and goes on from the last ring', () => {
     const c = courseOf('low')!; for (const v of [70, 45]) { const { r, log } = fly(c, v); expect([r.done, r.missed, r.crashes, r.caught, medal(c, r.t) !== null, `${log}`]).toEqual([true, 0, 0, 0, true, expect.anything()]); }

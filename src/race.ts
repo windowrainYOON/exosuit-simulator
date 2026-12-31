@@ -5,7 +5,8 @@ import { DT } from './flight/config';
 import type { Suit } from './flight';
 import { at as onLine, hole, near, opening, sideOf, STATION } from './canyon/line';
 import { SIZE, traffic } from './canyon/train';
-import { pick, put, SITES } from './ruins/sites';
+import { pick, put, SITES, survey } from './ruins/sites';
+import { draw, MORE, type Pool, sought } from './moremissions';
 import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
 
 /** s added for a ring flown past; s from a crash to going on at the last ring (the clock runs). */
@@ -14,7 +15,7 @@ export const MEDALS = ['금', '은', '동'] as const;
 /** A course belongs to one map. */
 export type RaceMap = 'manhattan' | 'canyon' | 'ruins';
 /** An alarm: places to land at, drones to shoot down. A low run: under `lid` m above the line of the rings, or he is seen. A search: hidden signals, only their strength is shown. A train: runs away from him (CHASE). */
-export type Course = { kind?: 'alarm' | 'low' | 'search' | 'train'; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
+export type Course = { pool?: Pool; kind?: 'alarm' | 'low' | 'search' | 'train'; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
 /** Best run: the time and the clock at every ring. */
 export type Best = { t: number; at: number[] };
 
@@ -62,6 +63,7 @@ export const COURSES: Course[] = [
 ];
 { const c = COURSES.find((q) => q.id === 'train')!, q = onLine(STATION + 190), d = sideOf(q); Object.assign(c.m.start, { y: q.p[1] + 24, at: [q.p[0] + d[0] * 26, q.p[2] + d[2] * 26, Math.atan2(-q.d[0], -q.d[2])] }); }
 { const c = COURSES.find((q) => q.id === 'low')!; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
+COURSES.push(...MORE);
 export const courseOf = (id: string | null) => COURSES.find((c) => c.id === id) ?? null;
 
 export type Medal = 0 | 1 | 2 | null;
@@ -79,7 +81,7 @@ export class Run {
   readonly track: Track;
   /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
   marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
   /** m the train has left. */
   get left() { return Math.max(0, traffic.s - hole()[1]); }
   /** Which car the stage i is about: the last, the marked ones, the engine. */
