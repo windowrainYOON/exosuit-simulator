@@ -31,7 +31,7 @@ function hunt(r: Run, s: Suit, fast: number): Pose {
 /** What the hands do now. fast: m/s on the straights. */
 export function pilot(r: Run, s: Suit, fast: number): Pose {
   const c = r.c, at = c.m.start.at!, g = c.m.course!, way = [{ x: at[0], y: c.m.start.y, z: at[1] }, ...g]; if (r.done) return {}; if (c.kind === 'train') return hunt(r, s, fast);
-  { const q = g[r.gate]; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.kind === 'low' ? q.y + 40 : c.kind === 'search' ? 150 : Math.max(q.y, 450), c.kind === 'low'); }
+  { const q = g[r.gate]; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.kind === 'low' ? q.y + 40 : c.kind === 'search' ? (q.y > 140 || s.pos.y > 200 ? 380 : 150) : Math.max(q.y, 450), c.kind === 'low'); }
   const i = r.gate, v = s.vel.length(); let left = 8 + v * 0.55, k = i, px = s.pos.x, py = s.pos.y, pz = s.pos.z; const a = way[i];
   // the point `left` m further along the line of the rings, from the nearest point of the present stretch
   { const b = g[k], dx = b.x - a.x, dz = b.z - a.z, u = cl(((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz)), q = Math.max(0, u); px = a.x + dx * q; pz = a.z + dz * q; py = a.y + (b.y - a.y) * q; }

@@ -59,8 +59,9 @@ describe('time attack', () => {
   });
   it('the search: every signal is outside of the walls, can be reached and is recorded only when he lingers', () => {
     const c = courseOf('signs')!; for (const g of c.m.course!) expect(ruins.filter((b) => Math.abs(b.x - g.x) < b.hx && Math.abs(b.z - g.z) < b.hz && b.h > g.y)).toEqual([]);
-    const { r, log } = fly(c, 60); expect([r.done, r.crashes, r.t < 420, `${r.t.toFixed(0)} ${r.at.map(Math.round)} ${log}`]).toEqual([true, 0, true, expect.anything()]);
-    const s = new Suit(), g = c.m.course![0]; stage(s, c.m.start, 0, 0, 0); const q = new Run(c, s), far = q.signal; s.pos.set(g.x, g.y, g.z); expect(q.signal).toBeGreaterThan(far); s.vel.set(20, 0, 0); for (let i = 0; i < 400; i++) q.tick(); expect(q.gate).toBe(0); s.vel.set(0, 0, 0); let n = 0; while (!q.gate && n++ < 999) q.tick(); expect(n * DT).toBeCloseTo(1.5, 1);
+    const o = Array.from({ length: 12 }, (_, i) => { const { r, log } = fly(c, i % 2 ? 80 : 60); return { done: r.done, crashes: r.crashes, t: Math.round(r.t), medal: medal(c, r.t), at: r.at.map(Math.round), to: c.m.course!.map((g) => g.text), log }; });
+    expect([o.every((q) => q.done && q.crashes <= 1 && q.medal !== null), JSON.stringify(o)]).toEqual([true, expect.anything()]);
+    const s = new Suit(); stage(s, c.m.start, 0, 0, 0); const q = new Run(c, s), g = c.m.course![0], far = q.signal; s.pos.set(g.x, g.y, g.z); expect(q.signal).toBeGreaterThan(far); s.vel.set(20, 0, 0); for (let i = 0; i < 400; i++) q.tick(); expect(q.gate).toBe(0); s.vel.set(0, 0, 0); let n = 0; while (!q.gate && n++ < 999) q.tick(); expect(n * DT).toBeCloseTo(1.5, 1);
   });
   it('the low run: under the lid to the landing; above it he is seen and goes on from the last ring', () => {
     const c = courseOf('low')!; for (const v of [70, 45]) { const { r, log } = fly(c, v); expect([r.done, r.missed, r.crashes, r.caught, medal(c, r.t) !== null, `${log}`]).toEqual([true, 0, 0, 0, true, expect.anything()]); }

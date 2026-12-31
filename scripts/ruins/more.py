@@ -227,7 +227,7 @@ def camp():
     m.solid = [(-.9, .9, -5.9, -4.1, 14.5)]; return m
 S['camp'] = camp()
 def heli():  # a small rescue helicopter that came down long ago
-    m = M(); B = M(); B.lathe([(.1, -3.4), (1, -3), (1.5, -1.4), (1.6, .6), (.8, 2.4), (.35, 3.2), (.28, 8.4), (.1, 8.6)], 12, OCHRE, 4); rot(B, 'x', 90); m.add(B, 0, 1.6, 0); m.box(-.12, 1.5, 7.6, .12, 4.4, 8.6, OCHRE, 2, bottom=True); m.box(-1.1, 1.7, -3, 1.1, 2.9, -1.5, GLASS, 3); m.box(-.4, 3, -.8, .4, 3.7, .8, RUST, 1)
+    m = M(); B = M(); B.lathe([(.1, -3.4), (1, -3), (1.5, -1.4), (1.6, .6), (.8, 2.4), (.35, 3.2), (.28, 8.4), (.1, 8.6)], 12, BAND, 4); rot(B, 'x', 90); m.add(B, 0, 1.6, 0); m.box(-.12, 1.5, 7.6, .12, 4.4, 8.6, BAND, 2, bottom=True); m.box(-1.1, 1.7, -3, 1.1, 2.9, -1.5, GLASS, 3); m.box(-.4, 3, -.8, .4, 3.7, .8, RUST, 1)
     for a, L in ((.5, 6.6), (3.5, 5.2), (2.1, 2.2)): d = np.array((math.sin(a), -.12, math.cos(a))); m.beam((0, 3.7, 0), np.array((0, 3.7, 0)) + d * L, .3, PLATE)
     [m.beam((x, .15, -2.6), (x, .15, 2.2), .14, RUST) for x in (-1.5, 1.5)]; rot(m, 'z', 14); m.p = [p + (0, .3, 0) for p in m.p]; m.solid = [(-1.7, 1.7, -3.2, 3, 3.4)]; return m
 S['heli'] = heli()

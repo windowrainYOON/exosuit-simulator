@@ -2,6 +2,7 @@
 import { type Input, type Suit, ZERO_INPUT } from './flight';
 import type { Gate, Mission, Start } from './missions';
 import { traffic } from './canyon/train';
+import { put } from './ruins/sites';
 import { type Best, CHASE, clock, type Course, courseOf, COURSES, delta, medal, MEDALS, PENALTY, readBest, Run } from './race';
 
 export type RaceHooks = {
@@ -75,7 +76,7 @@ export class RaceUI {
     this.bar.hidden = false; document.body.classList.add('racing'); document.body.classList.toggle('quiet', this.c.kind !== 'alarm'); this.big.hidden = true; this.next(); this.put(this.g, ''); this.draw(); (document.activeElement as HTMLElement | null)?.blur?.();
   }
   private next() { const r = this.run!, g = r.c.m.course![r.gate]; if (g?.foes) this.h.call(g); }
-  stop() { if (!this.run) return; this.run = null; traffic.free(); this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.end(); }
+  stop() { if (!this.run) return; this.run = null; traffic.free(); put(null); this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.end(); }
   /** During the count the hands do nothing; they may be held ready. */
   hands(inp: Input): Input { return this.run && this.wait > 0 ? { ...ZERO_INPUT } : inp; }
   /** After every physics step. */

@@ -5,6 +5,7 @@ import { DT } from './flight/config';
 import type { Suit } from './flight';
 import { at as onLine, hole, near, opening, sideOf, STATION } from './canyon/line';
 import { SIZE, traffic } from './canyon/train';
+import { pick, put, SITES } from './ruins/sites';
 import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
 
 /** s added for a ring flown past; s from a crash to going on at the last ring (the clock runs). */
@@ -40,9 +41,8 @@ const call = (x: number, y: number, z: number, foes: number): Gate => ({ kind: '
 const ALARM: Gate[] = [call(-250, 90, 520, 2), land(-46, 1640, 20), call(330, 75, 2060, 3), land(645, 1993, 20), call(860, 330, 1690, 3), land(500, 600, 22), call(0, 90, 0, 4)];
 // Down the river from the east, then up the side canyon to flat ground.
 const LOW: [number, number, number][] = [[3672, 39, 1084], [3270, 39, 884], [2910, 38, 632], [2544, 38, 373], [2178, 37, 115], [1860, 37, -60], [1507, 38, -214], [1092, 38, -320], [648, 38, -347], [300, 42, -98], [190, 62, -72], [122, 95, -128], [84, 92, -215], [36, 80, -400], [38, 78, -600]];
-const sign = (x: number, y: number, z: number, text: string): Gate => ({ kind: 'spot', x, y, z, r: 15, yaw: 0, scan: 1.5, text });
-// The wheel, a roof on the avenue, the school yard, inside the broken cooling tower, beside the open core.
-const SIGNS: Gate[] = [sign(-248, 50.5, 44, '멈춘 관람차 근처'), sign(46, 90.8, 210, '큰길가 고층 아파트 옥상'), sign(-250, 74.5, -408, '북쪽 학교 안마당'), sign(-285, 27, 1150, '금 간 냉각탑 안쪽'), sign(130, 37, 1115, '무너진 원자로 안')];
+/** The survey: any five of the places in ruins/sites.ts, drawn when a run begins. */
+const signs = (now: number[]): Gate[] => now.map((i) => ({ kind: 'spot', x: SITES[i].x, y: SITES[i].y + 3, z: SITES[i].z, r: 15, yaw: 0, scan: 1.5, text: SITES[i].text }));
 const UP = new Vector3(0, 1, 0), LEAN = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.5); // against the nose, leaning into it
 /** The runaway train: its speed (m/s) and what each braked car takes from it; how near to a car (m, m/s) for how long (s); the push at its nose (m/s²); s given back for a flight under a bridge. */
 export const CHASE = { v: 42, slow: 2.6, near: 15, match: 14, hold: 5, push: 1.8, under: 5 };
@@ -55,8 +55,8 @@ export const COURSES: Course[] = [
   { id: 'alarm', kind: 'alarm', map: 'manhattan', name: '긴급 출동', about: '도시 곳곳에서 신호가 일곱 번 뜹니다. 빛기둥이 선 곳의 드론을 격추하거나 그 자리에 착지하세요. 드론은 멀리서 미사일로 맞혀도 됩니다.', medals: [210, 270, 360],
     m: run({ id: 'alarm', title: '긴급 출동', start: { mode: 'hover', y: 60, at: [60, -260, -0.38] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: ALARM }, '신호') },
   { ...course('canyon', 'low', '저공 침투', '강을 따라 낮게 숨어 들어가 옆 골짜기의 빛기둥에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 5.0 km.', [115, 140, 180], [3888, 40, 1147], LOW, 20), kind: 'low', lid: 38 },
-  { id: 'signs', kind: 'search', map: 'ruins', name: '조사', about: '버려진 도시와 연구소에 숨은 신호 다섯 개를 찾으세요. 탐지기는 방향 없이 세기만 알려 줍니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [180, 240, 330],
-    m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 68, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: SIGNS }, '신호') },
+  { id: 'signs', kind: 'search', map: 'ruins', name: '조사', about: '도시와 연구소, 산 위에 흩어진 조사 지점 다섯 곳을 찾으세요. 장소는 할 때마다 바뀌고, 추락한 캡슐, 관측 풍선, 야영지, 구조 헬기가 표시입니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [240, 330, 480],
+    m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 68, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: signs([0, 2, 10, 3, 18]) }, '신호') },
   { id: 'train', kind: 'train', map: 'canyon', name: '폭주 열차', about: '제동이 풀린 무인 화물 열차가 끊어진 서쪽 다리로 달려갑니다. 따라잡아 표시된 화물칸 네 곳에 차례로 붙어 제동을 걸고, 맨 앞에서 밀어 세우세요.', medals: [100, 130, 200],
     m: run({ id: 'train', title: '폭주 열차', start: { mode: 'hover', y: 0, at: [0, 0, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: [live(4, '열차를 따라잡으세요'), ...[1, 2, 3, 4].map(() => live(4, '표시된 칸 옆에 붙으세요')), live(4, '기관차 앞으로 가서 밀어 세우세요')] }, '제동') },
 ];
@@ -79,7 +79,7 @@ export class Run {
   readonly track: Track;
   /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
   marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
   /** m the train has left. */
   get left() { return Math.max(0, traffic.s - hole()[1]); }
   /** Which car the stage i is about: the last, the marked ones, the engine. */

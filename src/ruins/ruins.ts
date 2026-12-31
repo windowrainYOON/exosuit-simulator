@@ -6,20 +6,21 @@ import type { Place, Quality } from '../canyon/canyon';
 import type { Suit } from '../flight';
 import { type Box, boxes, type Layout, type Prop } from './layout';
 import { HillLand } from './land';
+import { BIG, SITES, solidAt, survey } from './sites';
 import { random } from '../canyon/land';
 import { Squares } from '../terrain';
 import * as S from './shaders';
 
-/** small: m to the last small thing; tree: m to the last tree, how many at most. */
-const LEVEL = { high: { surf: 1024, sky: 512, small: 420, tree: 620, trees: 7500, under: 230, scrub: 4200, grid: 48, leaf: 72, near: 1.9 }, low: { surf: 512, sky: 256, small: 240, tree: 330, trees: 1700, under: 130, scrub: 1300, grid: 32, leaf: 96, near: 1.4 }, lite: { surf: 512, sky: 256, small: 150, tree: 190, trees: 650, under: 80, scrub: 500, grid: 24, leaf: 96, near: 1.2 } };
+/** small, big: m to the last small thing, to the last house (landmarks are seen from everywhere); tree: m to the last tree, how many at most. */
+const LEVEL = { high: { surf: 1024, sky: 512, small: 420, big: 2600, tree: 620, trees: 7500, under: 230, scrub: 4200, grid: 48, leaf: 72, near: 1.9 }, low: { surf: 512, sky: 256, small: 210, big: 1500, tree: 320, trees: 1450, under: 115, scrub: 950, grid: 32, leaf: 96, near: 1.4 }, lite: { surf: 512, sky: 256, small: 130, big: 1050, tree: 180, trees: 480, under: 65, scrub: 320, grid: 24, leaf: 96, near: 1.2 } };
 const FAR = 2600, url = (f: string) => `${import.meta.env.BASE_URL}ruins/${f}`, cityUrl = (f: string) => `${import.meta.env.BASE_URL}city/${f}`;
 async function get(u: string) { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r; }
 async function picture(u: string) { const im = new Image(); im.src = u; await im.decode(); return im; }
-let kept: Promise<{ props: Prop[]; layout: Layout; solid: Box[]; land: HillLand }> | null = null;
+let kept: Promise<{ props: Prop[]; layout: Layout; solid: Box[]; marks: Box[][]; land: HillLand }> | null = null;
 /** The plan alone (for the flight), fetched once. */
 export const ruinsPlan = () => (kept ??= Promise.all([get(url('props.json')).then((r) => r.json() as Promise<Prop[]>), get(url('layout.json')).then((r) => r.json() as Promise<Layout>), get(url('height.bin.gz')).then((r) => r.arrayBuffer())]).then(([props, layout, h]) => {
   const raw = new Uint8Array(h), b = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw; // some servers unpack it on the way
-  return { props, layout, solid: boxes(props, layout), land: new HillLand(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, layout.origin) };
+  return { props, layout, solid: boxes(props, layout), marks: solidAt(props), land: new HillLand(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, layout.origin) };
 }));
 /** Square pictures one under the other in some files, as one stack. */
 async function stack(files: string[], srgb: boolean) {
@@ -27,7 +28,7 @@ async function stack(files: string[], srgb: boolean) {
   for (const u of files) { const im = await picture(u), c = document.createElement('canvas'); n = c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, n, c.height).data; all ??= new Uint8Array(d.length * files.length); all.set(d, at); at += d.length; c.width = c.height = 0; }
   const t = new THREE.DataArrayTexture(all!, n, n, at / (n * n * 4)); t.format = THREE.RGBAFormat; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t;
 }
-interface Kind { p: Prop; m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute; list: Layout['things'] }
+interface Kind { p: Prop; m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute; list: Layout['things']; /** seen from everywhere */ far?: boolean }
 
 export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place> {
   const Q = { ...LEVEL[quality] }, low = quality !== 'high', tail = low ? '-low' : '', root = new THREE.Group(), dead: (() => void)[] = [];
@@ -55,6 +56,7 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
   }
   const TREES = ['tree0', 'tree1', 'tree2', 'dead', 'gnarlA', 'gnarlB', 'gnarlC', 'bushA', 'bushB', 'scrub', 'fallen'], LOW = 7, brush = { value: Q.under as number }, frag = S.thingFrag(!low), kinds: Kind[] = [];
   props.forEach((p) => { const n = layout.names.indexOf(p.name); if (n < 0) return; const list = layout.things.filter((t) => t[0] === n); kinds.push({ ...shape(p, list.length, S.THING_VERT, frag, { uLift: { value: p.name.startsWith('span') ? 20 : 0 } }, THREE.DoubleSide), list }); });
+  const marks = [...new Set(SITES.map((q) => q.mark))].map((n) => { const p = props.find((q) => q.name === n)!; const k: Kind = { ...shape(p, SITES.length, S.THING_VERT, frag, { uLift: { value: 0 } }, THREE.DoubleSide), list: [], far: true }; kinds.push(k); return { n, k }; }); let marked = -1;
   const wood = TREES.map((n, i) => shape(props.find((p) => p.name === n)!, i < LOW ? Q.trees : Q.scrub, S.TREE_VERT, S.TREE_FRAG, { uLeaf: { value: leafT }, uFar: i < LOW ? far : brush, uDead: { value: /dead|gnarl|scrub|fallen/.test(n) ? 1 : n === 'bushB' ? 0.6 : 0 } }, THREE.DoubleSide));
   // the trees by squares of 60 m: those of the town from the file, the wood on the hills grown on the spot. Five numbers each: x, y, z, kind, size
   const T16 = new Int16Array(trees), T8 = new Uint8Array(trees), count = trees.byteLength / 6, CELL = 60, sown = new Map<number, number[]>(), cells = new Map<number, Float32Array>(), key = (i: number, j: number) => i * 4096 + j + 2048, [X0, Z0, W] = layout.rect;
@@ -73,7 +75,7 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
     const n = TREES.map(() => 0), R = Q.tree, near: [number, number, number][] = []; for (let i = Math.floor((c.x - R) / CELL); i <= (c.x + R) / CELL; i++) for (let j = Math.floor((c.z - R) / CELL); j <= (c.z + R) / CELL; j++) { const d = Math.hypot((i + 0.5) * CELL - c.x, (j + 0.5) * CELL - c.z); if (d < R + CELL * 0.71) near.push([d, i, j]); }
     near.sort((a, b) => a[0] - b[0]); let all = 0, low = 0;
     for (const [, i, j] of near) { const T = cell(i, j); for (let t = 0; t < T.length; t += 5) {
-      const x = T[t], z = T[t + 2], d = Math.hypot(x - c.x, z - c.z); if (T[t + 3] >= LOW) { if (d > Q.under || low++ >= Q.scrub) continue; } else if (d > R || all++ >= Q.trees) continue; const q = T[t + 3], o = n[q]++, w = wood[q], A = w.at.array as Float32Array, B = w.turn.array as Float32Array;
+      const x = T[t], z = T[t + 2], d = Math.hypot(x - c.x, z - c.z); if (SITES.some((q) => Math.abs(q.x - x) < 9 && Math.abs(q.z - z) < 9)) continue; if (T[t + 3] >= LOW) { if (d > Q.under || low++ >= Q.scrub) continue; } else if (d > R || all++ >= Q.trees) continue; const q = T[t + 3], o = n[q]++, w = wood[q], A = w.at.array as Float32Array, B = w.turn.array as Float32Array;
       A[o * 4] = x; A[o * 4 + 1] = T[t + 1] - 0.15; A[o * 4 + 2] = z; A[o * 4 + 3] = T[t + 4] * (q < LOW ? 1.32 : 1.45); B[o * 2] = (((x * 7.13 + z * 3.71) % 6.283) + 6.283) % 6.283; B[o * 2 + 1] = ((((x * 0.71 + z * 1.37) % 1) + 1) % 1);
     } }
     far.value = all > Q.trees ? Math.min(R, Math.sqrt(Q.trees / all) * R) : R; wood.forEach((w, i) => { (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount = n[i]; w.m.visible = n[i] > 0; for (const [a, z] of [[w.at, 4], [w.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, n[i] * z); a.needsUpdate = true; } }); last.copy(c);
@@ -82,8 +84,9 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
   const fr = new THREE.Frustum(), pv = new THREE.Matrix4(), ball = new THREE.Sphere();
   function show(cam: THREE.PerspectiveCamera) {
     cam.updateMatrixWorld(); fr.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    if (marked !== survey.changed) { marked = survey.changed; for (const { n, k } of marks) k.list = survey.now.filter((i) => SITES[i].mark === n).map((i) => { const q = SITES[i]; return [0, q.x, q.z, q.turn, (i * 37) % 256, BIG[q.mark], q.y]; }); }
     for (const k of kinds) {
-      let n = 0; const A = k.at.array as Float32Array, B = k.turn.array as Float32Array, reach = k.p.r < 12 ? Q.small : FAR;
+      let n = 0; const A = k.at.array as Float32Array, B = k.turn.array as Float32Array, reach = k.p.r < 12 && !k.far ? Q.small : k.p.r < 45 && !k.far ? Q.big : FAR;
       for (const [, x, z, turn, seed, s, y] of k.list) { const r = k.p.r * s; ball.center.set(x, y, z); ball.radius = r; if (Math.hypot(x - cam.position.x, z - cam.position.z) > reach + r || !fr.intersectsSphere(ball)) continue; A[n * 4] = x; A[n * 4 + 1] = y; A[n * 4 + 2] = z; A[n * 4 + 3] = s; B[n * 2] = turn; B[n * 2 + 1] = seed / 256; n++; }
       (k.m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; k.m.visible = n > 0; for (const [a, w] of [[k.at, 4], [k.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, n * w); a.needsUpdate = true; }
     }
@@ -92,7 +95,7 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
   const light = { sun: [1, 0.93, 0.8] as [number, number, number], sunMin: 0.9, sunAdd: 0.3, sky: [0.88, 0.97, 1] as [number, number, number], ground: [0.42, 0.42, 0.34] as [number, number, number], hemiMin: 1.25, hemiAdd: 0.1, env: 0.95 };
   return {
     feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: true, wet: 0.25, expose: 0.8, bright: [1.0, 0.8] as const,
-    lite() { brush.value = 80; Object.assign(Q, { small: 150, tree: 190, trees: 650, under: 80, scrub: 500, near: 1.2 }); last.x = 1e9; }, sunAt: () => 1, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light, step: () => 0, drawn: () => false, walls() {},
+    lite() { brush.value = 65; Object.assign(Q, { small: 130, big: 1050, tree: 180, trees: 480, under: 65, scrub: 320, near: 1.2 }); last.x = 1e9; }, sunAt: () => 1, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light, step: () => 0, drawn: () => false, walls() {},
     stats: () => ({ share: 1, pieces: squares.pieces, trees: wood.map((w) => (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount), things: kinds.reduce((s, k) => s + (k.m.geometry as THREE.InstancedBufferGeometry).instanceCount, 0) }),
     update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }) {
       time.value = (time.value + dt) % 3600; core.w = 0.85 + 0.15 * Math.sin(time.value * 1.7) * Math.sin(time.value * 0.6); const s = suit as Suit; if (s.q) { foot.set(0, -1.35, 0).applyQuaternion(s.q).add(s.pos); U.uSuit.value.set(foot.x, foot.y, foot.z, 0); }

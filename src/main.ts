@@ -11,6 +11,7 @@ import { PaintUI } from './paintui';
 import { RaceUI } from './raceui';
 import { canyonLand, createCanyon, type Place } from './canyon/canyon';
 import { ride, traffic } from './canyon/train';
+import { SITES, survey } from './ruins/sites';
 import { createRuins, ruinsPlan } from './ruins/ruins';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
@@ -119,6 +120,7 @@ let weather: Weather = [params.get('weather'), store.get('weather')].find(isWeat
 let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
 const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
+let siteSolids: Building[][] = []; // ruins: the marks of the survey
 let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => []; // the canyon's: big stones, bridges, cars of the train
 /** The light on the suit and everything else that is not the city. */
 const cityLight = () => {
@@ -137,7 +139,7 @@ if (land) {
   const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a>'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (mapName === 'ruins') {
-  ground.visible = gridLines.visible = false; waterAt = (x, z) => hills!.water(x, z); const { solid, layout } = await ruinsPlan(); buildings.push(...solid); layout.nodes.forEach(([x, z]) => { road.x.push(x); road.z.push(z); road.adj.push([]); }); for (const [a, b] of layout.edges) { road.adj[a].push(b); road.adj[b].push(a); }
+  ground.visible = gridLines.visible = false; waterAt = (x, z) => hills!.water(x, z); const { solid, layout, marks } = await ruinsPlan(); siteSolids = marks; buildings.push(...solid); layout.nodes.forEach(([x, z]) => { road.x.push(x); road.z.push(z); road.adj.push([]); }); for (const [a, b] of layout.edges) { road.adj[a].push(b); road.adj[b].push(a); }
   buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; city = await createRuins(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
   const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> · reactor core: <a href="https://opengameart.org/content/reactor-0" target="_blank" rel="noopener">MidFag</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, modified)'; credit.className = 'credit';
@@ -257,6 +259,7 @@ function nearBuildings(x: number, z: number, r: number): Building[] {
   const out = new Set<Building>();
   for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) grid.get(cellKey(i, j))?.forEach((b) => out.add(b));
+  for (const i of siteSolids.length ? survey.now : []) if (Math.abs(SITES[i].x - x) < r + 8 && Math.abs(SITES[i].z - z) < r + 8) siteSolids[i].forEach((b) => out.add(b));
   return [...out];
 }
 const tileMeshes: { m: THREE.InstancedMesh; x: number; z: number }[] = []; // tiles past the fog are hidden each frame
