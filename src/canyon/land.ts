@@ -48,13 +48,16 @@ export class CanyonLand implements Land {
     return row(j - 1) * b * (-0.5 + b * (1 - 0.5 * b)) + row(j) * (1 + b * b * (-2.5 + 1.5 * b)) + row(j + 1) * b * (0.5 + b * (2 - 1.5 * b)) + row(j + 2) * b * b * (-0.5 + 0.5 * b);
   }
   /** m above the river at the start. What one stands on and flies into. */
-  at(x: number, z: number) {
+  at(x: number, z: number) { return this.bed ? this.laid(x, z, this.bare(x, z)) : this.bare(x, z); }
+  private bare(x: number, z: number) {
     const s = this.soft(this.rock, x, z); if (s < 0.004) return this.smooth(x, z) + (this.water(x, z) ? 0 : 0.12 * noise(x * 0.31, z * 0.31));
     const wx = noise(x * 0.085, z * 0.085) + 0.5 * noise(x * 0.23 + 9, z * 0.23), wz = noise(x * 0.085 + 40, z * 0.085 + 17) + 0.5 * noise(x * 0.23, z * 0.23 + 31);
     let y = this.smooth(x + wx * 2.6 * s, z + wz * 2.6 * s); // ribs and gullies
     const t = 5.5, q = y / t + 0.35 * noise(x * 0.03, z * 0.03 + 77), f = q - fl(q), e = f < 0.5 ? 8 * f * f * f * f : 1 - 8 * (1 - f) ** 4; y += (e - f) * t * 0.42 * s; // ledges
     return y + 0.35 * s * noise(x * 0.6, z * 0.6);
   }
+  /** The railway's bed at a point near it (rail.ts): distance to the middle, height of the bed, 1 where it lies in a cutting, 2 where on a bank, 0 neither. */ bed: ((x: number, z: number) => [number, number, number] | null) | null = null;
+  private laid(x: number, z: number, y: number) { const b = this.bed?.(x, z); if (!b || !b[2]) return y; return b[2] === 1 ? Math.min(y, b[1] + Math.max(0, b[0] - 4.2) * 1.5) : y < b[1] ? Math.max(y, b[1] - Math.max(0, b[0] - 3.4) * 0.72) : Math.min(y, b[1] + Math.max(0, b[0] - 4.2) * 1.5); }
   water(x: number, z: number) { return !!this.wet && this.pick(this.wet, x, z) > 128; }
   /** Is the way from a to b (points above the land) free? `step` m between looks. */
   clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number, step = 12) {

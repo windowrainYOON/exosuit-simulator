@@ -8,6 +8,7 @@ import { type CanyonLand, loadLand, ORIGIN } from './land';
 import { CELL, type Cell, fillCell, KINDS, type Stone, TALL, WIDE } from './scatter';
 import * as S from './shaders';
 import { Squares } from '../terrain';
+import { createRail } from './rail';
 
 type Full = Awaited<ReturnType<typeof createCity>>;
 /** What main.ts needs of a place to fly in. */
@@ -43,7 +44,7 @@ let kept: Promise<CanyonLand> | null = null;
 /** The land alone (for the flight), fetched once. */
 export const canyonLand = () => (kept ??= loadLand(url('height.bin.gz'), gunzipSync));
 
-export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place & { solids: (x: number, z: number, r: number) => { x: number; z: number; hx: number; hz: number; h: number }[] }> {
+export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place & { rail: any; solids: (x: number, z: number, r: number) => { x: number; z: number; hx: number; hz: number; h: number }[] }> {
   const Q = { ...LEVEL[quality] }, low = quality !== 'high', tail = low ? '-low' : '', root = new THREE.Group(), dead: (() => void)[] = [];
   const [land, light, rockA, rockB, stoneA, stoneB, bushA, stoneBin] = await Promise.all([canyonLand(), picture(`light${tail}.webp`), layers(`rock-a${tail}.webp`, Q.rock, true), layers(`rock-b${tail}.webp`, Q.rock, false), flat('stones-a.webp', true), flat('stones-b.webp', false), flat(`shrubs${tail}.webp`, true), fetch(url('stones.bin')).then((r) => r.arrayBuffer())]);
   // ---------------------------------------------------------------- light and river, seen from above
@@ -63,7 +64,7 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
   const pm = new THREE.PMREMGenerator(renderer), envRT = pm.fromScene(stage, 0.01, 0.1, 100); pm.dispose(); renderer.toneMapping = tone; dome.geometry.dispose(); (dome.material as THREE.Material).dispose(); under.geometry.dispose(); (under.material as THREE.Material).dispose();
   dead.push(() => { [skyRT, envRT, landT, wetT, strataT, rockA, rockB, stoneA, stoneB, bushA].forEach((t) => t.dispose()); });
   // ---------------------------------------------------------------- materials
-  const U = { uLand: { value: landT }, uWet: { value: wetT }, uStrata: { value: strataT }, uMap: { value: new THREE.Vector4(1 / land.size, (ORIGIN[0] + 0.5) / land.n, (ORIGIN[1] + 0.5) / land.n, 0) }, uSuit: { value: new THREE.Vector4(0, -99, 0, 0) }, uHead: { value: new THREE.Vector4(0, -99, 0, 0) }, uTime: { value: 0 }, uRockA: { value: rockA }, uRockB: { value: rockB }, uSky: { value: skyRT.texture } };
+  const U: Record<string, { value: any }> = { uCast: { value: null }, uCastM: { value: new THREE.Matrix4() }, uCastS: { value: new THREE.Vector2(1 / 4096, 0.05) }, uLand: { value: landT }, uWet: { value: wetT }, uStrata: { value: strataT }, uMap: { value: new THREE.Vector4(1 / land.size, (ORIGIN[0] + 0.5) / land.n, (ORIGIN[1] + 0.5) / land.n, 0) }, uSuit: { value: new THREE.Vector4(0, -99, 0, 0) }, uHead: { value: new THREE.Vector4(0, -99, 0, 0) }, uTime: { value: 0 }, uRockA: { value: rockA }, uRockB: { value: rockB }, uSky: { value: skyRT.texture } };
   const landM = new THREE.ShaderMaterial({ name: 'canyon', vertexShader: S.LAND_VERT, fragmentShader: S.landFrag(!low), uniforms: U }); dead.push(() => landM.dispose());
   // ---------------------------------------------------------------- the land in squares
   const squares = new Squares(root, land, landM, Q), ground = squares.look;
@@ -99,12 +100,13 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
     if (cells.size > 500) for (const [k, v] of cells) if (tick - v.used > 400) cells.delete(k);
     if (!short) last.copy(c);
   }
+  const rail = await createRail(renderer, root, land, U, (x, y, z) => sunAt({ x, y, z }));
   scene.add(root); let first = true; const head = new THREE.Vector3(), eye = new THREE.Vector3();
   const light0 = { sun: [1, 0.72, 0.47] as [number, number, number], sunMin: 0.12, sunAdd: 3.3, sky: [0.6, 0.72, 1] as [number, number, number], ground: [0.62, 0.36, 0.24] as [number, number, number], hemiMin: 0.75, hemiAdd: 0.25, env: 0.95 };
   /** 0..1: does the sun get to this point? */
   function sunAt(p: { x: number; y: number; z: number }) { let k = 1; for (let t = 9, s = 9; t < 5200; t += s, s = Math.min(s * 1.13, 130)) { const y = p.y + 1 + S.SUN[1] * t; if (y > 1620) break; k = Math.min(k, (y - land.raw(p.x + S.SUN[0] * t, p.z + S.SUN[2] * t)) / (t * 0.012) + 0.4); if (k <= 0) return 0; } return k; }
   return {
-    feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: false, wet: 0, expose: 0.76, bright: [1.1, 0.62] as const,
+    rail, feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: false, wet: 0, expose: 0.76, bright: [1.1, 0.62] as const,
     lite() { Object.assign(Q, { near: 1.25, loose: 80, bush: 110, fine: 0 }); last.x = 1e9; for (const p of parts) (p.m.material as THREE.ShaderMaterial).uniforms.uFar.value = Q.loose; (bush.material as THREE.ShaderMaterial).uniforms.uFar.value = Q.bush; },
     sunAt, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light0, step: () => 0, drawn: () => false, walls() {}, stats: () => ({ share: 1, pieces: squares.pieces, shown: root.children.filter((m) => m.visible).length, stones: parts.map((p) => (p.m.geometry as THREE.InstancedBufferGeometry).instanceCount), bushes: bushG.instanceCount }),
     update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }) {

@@ -22,6 +22,12 @@ vec3 strata(float y) { return texture2D(uStrata, vec2(y / 1700.0 + 0.02, 0.5)).r
 float suitShade(vec3 P) {
   float k = 1.0; for (int i = 0; i < 4; i++) { vec3 s = mix(uSuit.xyz, uHead.xyz, (float(i) + 0.3) / 3.6) - P; float t = dot(s, SUN); if (t < 0.0) continue; float r = 0.16 + t * 0.012; k = min(k, smoothstep(r * 0.55, r + 0.16 + t * 0.02, length(s - SUN * t)) + smoothstep(12.0, 34.0, t)); }
   return k;
+}
+/** The shadow of the railway and its train. */
+uniform sampler2D uCast; uniform mat4 uCastM; uniform vec2 uCastS;
+float hid(vec3 P, vec3 N) {
+  vec3 q = (uCastM * vec4(P + N * uCastS.y, 1.0)).xyz; if (any(lessThan(q, vec3(0.01))) || any(greaterThan(q, vec3(0.99)))) return 1.0; float k = 0.0;
+  for (int i = 0; i < 9; i++) k += step(q.z - 0.0004, texture2D(uCast, q.xy + (vec2(float(i % 3), float(i / 3)) - 1.0) * uCastS.x).r); return k / 9.0;
 }`;
 export const LAND_VERT = /* glsl */ `
 #include <common>
@@ -58,7 +64,7 @@ void main() {
   float dots = A(P.xz / 57.0, 1.0).r * A(P.zx / 19.0, 2.0).g, fade = smoothstep(90.0, 320.0, d); col = mix(col, vec3(0.055, 0.062, 0.028), smoothstep(1.12, 1.5, dots) * (1.0 - steep) * smoothstep(100.0, 300.0, P.y) * 0.75 * fade);
   col = mix(col, vec3(0.022, 0.032, 0.013), smoothstep(0.86, 1.2, dots) * (1.0 - steep) * smoothstep(1230.0, 1310.0, P.y) * (0.35 + 0.55 * fade));
   float wet = texture2D(uWet, uv).r; col *= 1.0 - 0.45 * smoothstep(0.05, 0.4, wet);
-  float shade = suitShade(P), sun = max(dot(N, SUN), 0.0) * smoothstep(-0.05, 0.15, dot(G, SUN)) * L.z * shade, sky = L.w * mix(0.45, 1.0, hollow) * (0.75 + 0.25 * shade);
+  float shade = suitShade(P) * hid(P, G), sun = max(dot(N, SUN), 0.0) * smoothstep(-0.05, 0.15, dot(G, SUN)) * L.z * shade, sky = L.w * mix(0.45, 1.0, hollow) * (0.75 + 0.25 * shade);
   vec3 o = col * (sun * SUNLIGHT + sky * (SKYLIGHT * (0.6 + 0.4 * N.y) + BOUNCE * (1.0 - 0.6 * N.y)));
   if (wet > 0.3) { // the river: slow, green, the sky in it
     float w = smoothstep(0.35, 0.6, wet), k = 1.0 / (1.0 + d * 0.02); vec2 q = P.xz + vec2(-uTime * 1.6, uTime * 0.5);
@@ -131,4 +137,34 @@ void main() {
     vec3 cl = mix(vec3(0.30, 0.20, 0.25), vec3(1.25, 0.56, 0.32), 0.25 + 0.75 * e) * (0.75 + 1.6 * pow(s, 3.0)); c = mix(c, cl, k * (0.45 + 0.55 * e));
   }
   c += vec3(1.0, 0.75, 0.5) * 26.0 * smoothstep(0.99962, 0.99982, s); gl_FragColor = vec4(c, 1.0);
+}`;
+
+/** Railway and train: painted steel, timber, stone. aK: ao, gloss, lamp. uAt.w: sun on the whole car, or -1: baked per vertex. */
+export const RAIL_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 aN, aC, aK; varying vec3 vP, vN, vL; varying vec4 vC, vK; uniform float uSunK;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vL = position; vN = mat3(modelMatrix) * aN.xyz; vC = vec4(pow(aC.rgb, vec3(2.2)), aC.a); vK = vec4(aK.rgb, uSunK < 0.0 ? aK.a : uSunK); gl_Position = projectionMatrix * viewMatrix * w;
+#include <logdepthbuf_vertex>
+}`;
+export const RAIL_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${AIR}${GROUND}
+uniform sampler2DArray uRockA; uniform float uSunK; varying vec3 vP, vN, vL; varying vec4 vC, vK;
+float T(vec2 p, float l) { return dot(texture(uRockA, vec3(p, l)).rgb, vec3(1.333)); }
+void main() {
+#include <logdepthbuf_fragment>
+  vec3 P = vP, V = P - cameraPosition; float d = length(V); V /= d; vec3 N = normalize(vN); vec3 col = vC.rgb, l = vL; float worn = vC.a, gloss = vK.y;
+  vec2 c = abs(normalize(vN).y) > 0.7 ? l.xz : vec2(l.x + l.z, l.y); float big = T(c / 5.0, 1.0), mid = T(c / 1.3, 2.0), run = T(vec2(c.x * 1.7, c.y * 0.12), 2.0);
+  if (uSunK >= 0.0) { // the train: rust in patches and streaks, dust from below
+    float r = smoothstep(0.92, 1.45, big * 0.5 + run * 0.55 + (mid - 1.0) * 0.45 + (worn - 0.5) * 0.35 + 0.12 * (1.0 - vK.x)) * (0.4 + 0.6 * worn); col = mix(vec3(dot(col, vec3(0.33))), col, 0.86) * 0.62; col *= 1.0 - 0.35 * smoothstep(1.0, 1.35, run); col = mix(col * (0.72 + 0.28 * big) * (0.85 + 0.15 * mid), vec3(0.20, 0.085, 0.04) * mid, r * 0.8); gloss *= 1.0 - 0.8 * r;
+    float dust = (1.0 - smoothstep(0.4, 2.6, l.y + (big - 1.0) * 1.2)) * 0.30 + 0.14 * max(N.y, 0.0); col = mix(col, vec3(0.24, 0.15, 0.095) * (0.7 + 0.3 * mid), dust * step(vK.z, 0.5)); gloss *= 1.0 - dust;
+  } else col *= (0.55 + 0.45 * mid) * (0.7 + 0.3 * big);
+  float s = vK.w * hid(P, N), ao = max(vK.x, 0.3), sun = max(dot(N, SUN), 0.0) * s; vec3 o = col * (sun * SUNLIGHT + ao * (SKYLIGHT * (0.6 + 0.4 * N.y) + BOUNCE * (1.0 - 0.6 * N.y)));
+  vec3 R = reflect(V, N); float F = (0.04 + 0.96 * pow(1.0 - max(dot(-V, N), 0.0), 5.0)) * gloss; vec3 m = R.y > 0.0 ? heaven(R) : vec3(0.16, 0.09, 0.06); o = mix(o, m * ao, F); vec3 H = normalize(SUN - V); o += SUNLIGHT * s * gloss * pow(max(dot(N, H), 0.0), 90.0) * 0.9;
+  o += vK.z * vec3(2.6, 2.1, 1.3) * step(0.5, vK.z);
+  gl_FragColor = vec4(air(o, P, cameraPosition), 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
 }`;
