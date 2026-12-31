@@ -6,6 +6,7 @@ import { Suit, ZERO_INPUT } from './flight';
 import { stage, type Pose } from './missions';
 import { clock, courseOf, COURSES, type Course, delta, medal, PENALTY, readBest, Run, SEEN } from './race';
 import { boxes } from './ruins/layout';
+import { survey } from './ruins/sites';
 import { pilot } from './pilot';
 import { thumbs } from './thumbs';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
@@ -59,7 +60,7 @@ describe('time attack', () => {
   });
   it('the search: every signal is outside of the walls, can be reached and is recorded only when he lingers', () => {
     const c = courseOf('signs')!; for (const g of c.m.course!) expect(ruins.filter((b) => Math.abs(b.x - g.x) < b.hx && Math.abs(b.z - g.z) < b.hz && b.h > g.y)).toEqual([]);
-    const o = Array.from({ length: 12 }, (_, i) => { const { r, log } = fly(c, i % 2 ? 80 : 60); return { done: r.done, crashes: r.crashes, t: Math.round(r.t), medal: medal(c, r.t), at: r.at.map(Math.round), to: c.m.course!.map((g) => g.text), log }; });
+    let k = 5; survey.rnd = () => (k = (k * 16807) % 2147483647) / 2147483647; const o = Array.from({ length: 12 }, (_, i) => { const { r, log } = fly(c, i % 2 ? 80 : 60); return { done: r.done, crashes: r.crashes, t: Math.round(r.t), medal: medal(c, r.t), at: r.at.map(Math.round), to: c.m.course!.map((g) => g.text), log }; });
     expect([o.every((q) => q.done && q.crashes <= 1 && q.medal !== null), JSON.stringify(o)]).toEqual([true, expect.anything()]);
     const s = new Suit(); stage(s, c.m.start, 0, 0, 0); const q = new Run(c, s), g = c.m.course![0], far = q.signal; s.pos.set(g.x, g.y, g.z); expect(q.signal).toBeGreaterThan(far); s.vel.set(20, 0, 0); for (let i = 0; i < 400; i++) q.tick(); expect(q.gate).toBe(0); s.vel.set(0, 0, 0); let n = 0; while (!q.gate && n++ < 999) q.tick(); expect(n * DT).toBeCloseTo(1.5, 1);
   });

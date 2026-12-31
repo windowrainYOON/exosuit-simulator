@@ -29,12 +29,12 @@ export const SITES: Site[] = [
 export const BIG: Record<Site['mark'], number> = { lander: 1.2, balloon: 1, camp: 1, heli: 1.5 };
 export const ASK = 5, FROM: [number, number] = [0, -20];
 /** Which are there now; `changed` counts, so that the picture knows. */
-export const survey = { now: SITES.map((_, i) => i), changed: 0 };
+export const survey = { now: SITES.map((_, i) => i), changed: 0, rnd: Math.random as () => number };
 export function put(now: number[] | null) { survey.now = now ?? SITES.map((_, i) => i); survey.changed++; }
 const way = (a: number[]) => a.reduce((s, i, k) => s + Math.hypot(SITES[i].x - (k ? SITES[a[k - 1]].x : FROM[0]), SITES[i].z - (k ? SITES[a[k - 1]].z : FROM[1])), 0);
 /** Five places, each the nearest to the one before it, no two close together, one way as long as another (m), so that times can be compared; at least three that the last run did not have. */
 let last: number[] = [];
-export function pick(rnd: () => number = Math.random): number[] {
+export function pick(rnd: () => number = survey.rnd): number[] {
   for (let n = 0; n < 4000; n++) {
     const a: number[] = []; while (a.length < ASK) { const i = Math.min(SITES.length - 1, Math.floor(rnd() * SITES.length)); if (!a.includes(i)) a.push(i); }
     if (a.some((i) => a.some((j) => i !== j && Math.hypot(SITES[i].x - SITES[j].x, SITES[i].z - SITES[j].z) < 260)) || new Set(a.map((i) => SITES[i].mark)).size < 3 || a.filter((i) => last.includes(i)).length > 2) continue;

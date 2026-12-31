@@ -11,7 +11,7 @@ function visit(s: Suit, x: number, y: number, z: number, land: boolean, up: numb
   const dx = x - s.pos.x, dz = z - s.pos.z, d = Math.hypot(dx, dz), v = s.vel.length(), hv = Math.hypot(s.vel.x, s.vel.z);
   if (s.mode === 'ground') return d < 8 && land ? {} : { to: 1 };
   if (s.mode === 'cruise') {
-    if (s.pitchLatch) return { lx: -0.5, rx: 0.5 }; if (d < 12 + hv * 1.15) return s.t - s.lowT > 0.05 ? {} : { ly: 1, ry: 1 }; // the stop is a flick from neutral
+    if (s.vClimb) return s.t % 1 < 0.3 ? {} : { ly: 0.5, ry: 0.5 }; /* out of a climb gone upright */ if (s.pitchLatch) return { lx: -0.5, rx: 0.5 }; if (d < 12 + hv * 1.15) return s.t - s.lowT > 0.05 ? {} : { ly: 1, ry: 1 }; // the stop is a flick from neutral
     const e = wrap(Math.atan2(dx, dz) - Math.atan2(s.vel.x, s.vel.z)), rise = Math.asin(cl(s.vel.y / Math.max(v, 1))), pull = cl((Math.atan2(up - s.pos.y, 160) - rise) * 2.4, 0.5), side = push(e), thr = Math.abs(e) > 0.6 ? 0 : cl((Math.min(75, 18 + d * 0.2) - v) * 0.15, 0.8);
     return { ly: -pull, ry: -pull, lx: cl(side - thr), rx: cl(side + thr) };
   }
