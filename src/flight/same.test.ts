@@ -4,6 +4,7 @@ import { armThrottle, cfg } from './index';
 import { fly, thumbs, type Start } from '../../archive/flight-2026-12-30/compare';
 vi.mock('./cruise', () => import('../../archive/flight-2026-12-30/cruise')); // cruise answers the hands differently since (steady angle and turn): the old one stands in, so all around it is still checked
 vi.mock('./modes', () => import('../../archive/flight-2026-12-30/modes')); // the sticks' neutral in a vertical climb: only what both hands share since 2026-12-31
+vi.mock('./world', () => import('../../archive/flight-2026-12-30/world')); // walls: no throw through a building, no reset, since 2026-12-31
 const STARTS: Start[] = [{ mode: 'hover', y: 60, v: 0 }, { mode: 'cruise', y: 300, v: 50 }, { mode: 'cruise', y: 60, v: 40 }, { mode: 'ground', y: 1.439, v: 0 }, { mode: 'fall', y: 400, v: 30 }, { mode: 'cruise', y: 50, v: 35, town: true }, { mode: 'hover', y: 40, v: 0, town: true }, { mode: 'cruise', y: 30, v: 40, water: true }];
 const FIX = { throttleHeavy: 0.7, brakePitchDz: 0, standTiltDeg: 181, brakeHoverTime: 0.4, brakeHoverSpeed: 60 / 3.6, brakeLead: 0 }; // what was mended since: switched off, every number must agree
 it('flies exactly as before', () => {

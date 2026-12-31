@@ -86,8 +86,7 @@ export class Run {
     if (this.done) return null;
     this.t += DT; const g = this.gate, m = this.missed, s = this.suit;
     if (this.back > 0) { this.back -= DT; if (this.back > 0) return null; this.back = 0; return 'back'; }
-    if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm' && this.c.kind !== 'search')) { // where he has to land, a hard landing is one
-      this.crashes++; this.back = BACK; return null; }
+    if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm' && this.c.kind !== 'search')) this.crashes++; // he picks himself up where he is (user, 2026-12-31): the lost time is the price
     const lid = this.lid; if (lid !== null) { this.seen = Math.max(0, this.seen + (s.pos.y > lid ? DT / SEEN : -DT / 3)); if (this.seen >= 1) { this.seen = 0; this.caught++; this.back = BACK; return 'seen'; } }
     this.track.tick(); if (this.gate === g) return null;
     const miss = this.missed > m; if (miss) this.t += PENALTY;

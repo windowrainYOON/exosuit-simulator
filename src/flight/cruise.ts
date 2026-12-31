@@ -178,7 +178,7 @@ export function cruise(suit: State, f: Frame) {
     const upP = Y.clone().addScaledVector(vd, -vd.y).normalize();
     const h = back.clone().addScaledVector(upP, -back.dot(upP));
     const lv = g * Math.cos(gamma) + (steady ? suit.pullG * g : 0);
-    if (h.lengthSq() > 1e-6 && aLift > lv) lift.lerp(upP.multiplyScalar(lv).addScaledVector(h.normalize(), Math.sqrt(aLift * aLift - lv * lv)), w);
+    if (h.lengthSq() > 1e-6 && aLift > Math.abs(lv)) lift.lerp(upP.multiplyScalar(lv).addScaledVector(h.normalize(), Math.sqrt(aLift * aLift - lv * lv)), w);
   }
   if (suit.gcas) lift.copy(Y).addScaledVector(vd, -vd.y).normalize().multiplyScalar(Math.min(pullOut(), cfg.liftMaxG) * g);
   force.addScaledVector(lift, m);

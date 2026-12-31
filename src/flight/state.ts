@@ -28,6 +28,7 @@ export class State {
   inv = 0; // cruise: 0 or PI, inverted over the top of a loop (cleared when the sticks are released)
   gLoad = 1; // felt load factor (non-gravity force / mg)
   hardLanded = false; // true for the step a hard landing happens
+  free = new Vector3(); // the last place outside every wall
   crashed = false; // true for the step the suit hits a building wall hard
   wallBraking = false; // braking for a wall ahead
   obstacles: { x: number; z: number; hx: number; hz: number; h: number; y0?: number }[] = []; // buildings: box footprint (half sizes x / z), top; y0 = bottom, if there is a way under it (a bridge)

@@ -271,7 +271,7 @@ export class Track {
     if (off <= g.r) l.gate++; else if (this.m!.miss !== undefined && u < 0 && off < g.r * 9) { l.gate++; l.missed++; } // flown past: on to the next one
   }
   /** The mission cannot be finished from here (wrong mode, crash, hard landing): start it again. */
-  lost(): boolean { const s = this.l.suit, m = this.m!; return !m.modes.includes(s.mode) || s.crashed || this.l.t > (m.limit ?? Infinity) || (this.l.hard && !m.lands) || this.l.missed > (m.miss ?? Infinity) || (!!m.defend && this.l.leaks >= m.defend.leaks); }
+  lost(): boolean { const s = this.l.suit, m = this.m!; return !m.modes.includes(s.mode) || this.l.t > (m.limit ?? Infinity) || (this.l.hard && !m.lands) || this.l.missed > (m.miss ?? Infinity) || (!!m.defend && this.l.leaks >= m.defend.leaks); }
 }
 
 /** What mouse and keyboard do in part `i` of a mission (missions.pc.ts). */

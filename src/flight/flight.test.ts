@@ -1,4 +1,5 @@
 // Sign table: one row per stick direction. These gate the deploy.
+import { stage } from '../missions';
 import { describe, expect, it } from 'vitest';
 import { Euler, Vector3 } from 'three';
 import { cfg, DT } from './config';
@@ -287,6 +288,20 @@ describe('agility', () => {
   });
 });
 
+describe('walls (user, 2026-12-31: never back to the start, never through to the far side)', () => {
+  it('thrown about among buildings, no step moves the suit further than it flies', () => {
+    let sd = 7; const R = () => ((sd = (sd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (let k = 0; k < 500; k++) {
+      const s = new Suit(), a = R() * 6.28, m = (['cruise', 'cruise', 'hover'] as const)[k % 3]; stage(s, { mode: m, y: 5 + R() * 60, v: 30 + R() * 90 }, Math.sin(a) * -130, Math.cos(a) * -130, a);
+      for (let i = 0; i < 9; i++) s.obstacles.push({ x: ((i % 3) - 1) * 45 + (R() - 0.5) * 20, z: (Math.floor(i / 3) - 1) * 45 + (R() - 0.5) * 20, hx: 8 + R() * 18, hz: 8 + R() * 18, h: 8 + R() * 60 });
+      let inp: Input = ZERO_INPUT; const p = new Vector3();
+      for (let n = 0; n < 700; n++) { if (n % 25 === 0 && n) inp = { ...ZERO_INPUT, lx: R() * 2 - 1, ly: R() * 2 - 1, rx: R() * 2 - 1, ry: R() * 2 - 1 }; p.copy(s.pos); const v = s.vel.length(); s.step(inp); if (p.distanceTo(s.pos) > v / 60 + 1.9) throw new Error(`${k} ${n} ${p.toArray()} > ${s.pos.toArray()} v ${v}`); }
+    }
+  }, 60000);
+  it('put inside a building it comes out through the roof, smoothly', () => {
+    const s = new Suit(); stage(s, { mode: 'hover', y: 10 }, 0, 0, 0); s.obstacles = [{ x: 3, z: 0, hx: 20, hz: 20, h: 30 }]; let far = 0; for (let n = 0; n < 200; n++) { const p = s.pos.clone(); s.step(ZERO_INPUT); far = Math.max(far, p.distanceTo(s.pos)); } expect(far).toBeLessThan(1.6); expect(s.pos.y).toBeGreaterThan(30);
+  });
+});
 describe('cruise answers the hands (user rules)', () => {
   const D = Math.PI / 180, at = (v = 50) => { const s = new Suit(); s.mode = 'cruise'; s.pos.y = 600; s.vel.set(0, 0, v); s.q.setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2); return s; };
   const go = (s: Suit, f: (t: number) => Partial<Input>, T: number) => { for (let i = 0; i * DT < T; i++) s.step({ ...ZERO_INPUT, ...f(i * DT) }); return s; };

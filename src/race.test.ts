@@ -65,7 +65,7 @@ describe('time attack', () => {
   it('a ring flown past costs time, a crash goes on at the last ring', () => {
     const c = COURSES[0], s = new Suit(), g = c.m.course!; stage(s, c.m.start, g[0].x, g[0].z - 5, 0); s.pos.y = g[0].y; const r = new Run(c, s);
     s.pos.z += 10; expect(r.tick()).toBe('ring'); s.pos.set(g[1].x + 20, g[1].y, g[1].z - 2); expect(r.tick()).toBe(null); s.pos.z += 4; const t = r.t; expect(r.tick()).toBe('miss'); expect(r.t).toBeCloseTo(t + DT + PENALTY); expect(r.missed).toBe(1);
-    s.crashed = true; r.tick(); s.crashed = false; let k = 0; while (r.tick() !== 'back') if (++k > 1000) break; expect(r.crashes).toBe(1);
+    s.crashed = true; r.tick(); s.crashed = false; for (let k = 0; k < 300; k++) expect(r.tick()).not.toBe('back'); expect(r.crashes).toBe(1); // goes on where he hit
     const p = r.place(); expect(p).toMatchObject({ mode: 'cruise', at: [g[1].x, g[1].z, expect.any(Number)] }); stage(s, p, p.at![0], p.at![1], p.at![2]); r.placed(); r.tick(); expect([r.gate, r.missed]).toEqual([2, 1]);
   });
   it('writes and reads times', () => {

@@ -1,6 +1,6 @@
 // What the suit runs into: ground, water, roofs, walls.
 import { Vector3 } from 'three';
-import { cfg } from './config';
+import { cfg, DT } from './config';
 import type { State } from './state';
 
 export const WATER_FLOOR = 1; // m: lowest the feet go over water
@@ -51,6 +51,12 @@ export function wallAhead(suit: State): { t: number; n: Vector3 } | null {
   return best;
 }
 
+/** A number gone wrong never throws him back to the start: he goes on hovering where he last was. */
+function sane(suit: State) {
+  if ([suit.pos.x, suit.pos.y, suit.pos.z, suit.vel.x, suit.vel.y, suit.vel.z, suit.q.w].every(Number.isFinite)) return;
+  const at = suit.free.clone(), h = Number.isFinite(suit.heading) ? suit.heading : 0; suit.reset(); suit.pos.copy(at); suit.free.copy(at); suit.heading = suit.look = suit.lastLook = h; suit.q.setFromAxisAngle(new Vector3(0, 1, 0), h);
+}
+
 /** After every move: roofs, walls, water, the ground. */
 export function contact(suit: State, prevY: number) {
   // Buildings: a roof the suit came down onto is the floor; a wall pushes it out (scrape or crash).
@@ -61,11 +67,15 @@ export function contact(suit: State, prevY: number) {
     suit.crashed = true; suit.stun = cfg.hardLandTime; suit.mode = 'hover';
     suit.gcas = suit.gcasFail = suit.vClimb = false;
   };
+  // Deepest a single step can carry it into a wall; further in = it was put or turned there, and is not to be thrown out the far side.
+  const step = suit.vel.length() * DT + 0.6, was = suit.free; 
   for (const b of suit.obstacles) {
     const dx = suit.pos.x - b.x, dz = suit.pos.z - b.z, ex = b.hx + R - Math.abs(dx), ez = b.hz + R - Math.abs(dz);
     if (ex <= 0 || ez <= 0 || suit.pos.y - drop >= b.h + 0.02 || (b.y0 !== undefined && suit.pos.y + HEAD < b.y0)) continue; // standing on the roof still counts
-    if (prevY - drop >= b.h - 0.5) { floor = Math.max(floor, b.h); continue; } // came from above: roof
+    if (prevY - drop >= b.h - 0.5 || suit.pos.y >= b.h) { // (standing up on a roof brings the feet under it)
+      floor = Math.max(floor, b.h); continue; } // came from above: roof
     if (b.y0 !== undefined && prevY + HEAD <= b.y0 + 0.5) { suit.pos.y = b.y0 - HEAD - 0.01; suit.vel.y = Math.min(suit.vel.y, 0); continue; } // up against a bridge from below
+    if (Math.min(ex, ez) > step) continue;
     const n = ex < ez ? new Vector3(Math.sign(dx), 0, 0) : new Vector3(0, 0, Math.sign(dz));
     suit.pos.addScaledVector(n, Math.min(ex, ez)); // push out of the wall
     const vn = suit.vel.dot(n);
@@ -73,6 +83,12 @@ export function contact(suit: State, prevY: number) {
     if (-vn > cfg.crashSpeed) crash(n, vn); // (the wall brake could not stop it): stop, stunned, falls as hover
     else suit.vel.addScaledVector(n, -vn).multiplyScalar(0.97); // scrape: slide along, a little friction
   }
+  // Still in a wall (a corner of two buildings, or put there): back to where it was free a step ago; if that is no way out, up through the roof.
+  const stuck = (p: Vector3) => suit.obstacles.some((b) => Math.abs(p.x - b.x) < b.hx + R - 0.01 && Math.abs(p.z - b.z) < b.hz + R - 0.01 && p.y - drop < b.h - 0.5 && p.y < b.h && !(b.y0 !== undefined && p.y + HEAD < b.y0));
+  if (stuck(suit.pos)) {
+    if (!stuck(was) && was.distanceTo(suit.pos) < step + 2) { suit.pos.x = was.x; suit.pos.z = was.z; if (stuck(suit.pos)) suit.pos.y = was.y; suit.vel.x *= 0.2; suit.vel.z *= 0.2; suit.vel.y = Math.min(suit.vel.y, 0) * 0.5; }
+    else { suit.pos.y += 0.3; suit.vel.multiplyScalar(0.8); suit.vel.y = Math.max(suit.vel.y, 0); }
+  } else was.copy(suit.pos);
   // Ground (or roof): feet may not go below the floor. Landing zeroes velocity.
   let feetY = suit.pos.y - floor - cfg.comHeight * suit.up().y;
   if (suit.land && !suit.water && floor === base && feetY < 0) {
@@ -93,7 +109,7 @@ export function contact(suit: State, prevY: number) {
       if (suit.vel.y < 0) suit.vel.y = 0;
       if (suit.mode === 'flip' || suit.mode === 'fall') suit.mode = 'hover';
     }
-    if (![suit.pos.x, suit.pos.y, suit.pos.z, suit.q.w].every(Number.isFinite)) suit.reset();
+    sane(suit);
     return;
   }
   const wasGround = suit.onGround;
@@ -112,5 +128,5 @@ export function contact(suit: State, prevY: number) {
     }
   }
 
-  if (![suit.pos.x, suit.pos.y, suit.pos.z, suit.q.w].every(Number.isFinite)) suit.reset();
+  sane(suit);
 }
