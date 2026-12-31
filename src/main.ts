@@ -13,6 +13,7 @@ import { Story } from './storyui';
 import type { Sky } from './sky/sky';
 import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, jets, SEA, send, skinOf, step as jetStep } from './sky/craft';
 import { MapUI } from './mapui';
+import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
 import { at as railAt, STATION } from './canyon/line';
 import { traffic as trainNow } from './canyon/train';
 import { HOME as HOMES, LocalDrones, manner } from './drones/local';
@@ -38,7 +39,7 @@ import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
 import { Eye, glowInAlpha, Post } from './city/post';
-import { isWeather, SKIES, WEATHER, type Weather } from './city/weather';
+import { isWeather, WEATHER, type Weather } from './city/weather';
 import { LITE, nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
 import { Drones, FILMS, HillWorld, LandWorld, World } from './drones';
@@ -55,7 +56,7 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 // 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
 const params = new URLSearchParams(location.search);
 const mapName = (['blocks', 'canyon', 'ruins', 'sky'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도'], ['blocks', '연습장']];
-/** Maps without lessons, times of day and weather. */
+/** Maps without lessons. */
 const wild = mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName !== 'blocks' && !['lite', 'low', 'high', 'old'].includes(gfxAsked);
@@ -123,8 +124,9 @@ const buildings: Building[] = [];
 const road = { x: [] as number[], z: [] as number[], adj: [] as number[][] };
 let waterAt = (_x: number, _z: number) => false;
 /** Time of day: ?time=, else the one chosen last. */
-let hour: Hour = [params.get('time'), store.get('hour')].find(isHour) ?? 'gold', setHour = (_h: Hour) => {};
-let weather: Weather = [params.get('weather'), store.get('weather')].find(isWeather) ?? 'clear', setWeather = (_w: Weather) => {}, wetSkin = () => {};
+const HOME_MOOD = FIRST_MOOD[mapName] ?? FIRST_MOOD.manhattan, OWN = mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky' ? `.${mapName}` : ''; // every map keeps its own
+let hour: Hour = [params.get('time'), store.get(`hour${OWN}`)].find(isHour) ?? HOME_MOOD[0], setHour = (h: Hour) => { store.set(`hour${OWN}`, h); lent = null; relight(h, weather); };
+let weather: Weather = [params.get('weather'), store.get(`weather${OWN}`)].find((w): w is Weather => isWeather(w) && skiesOf(mapName).includes(w)) ?? HOME_MOOD[1], setWeather = (w: Weather) => { store.set(`weather${OWN}`, w); lent = null; relight(hour, w); }, wetSkin = () => {};
 let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
 const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
@@ -132,12 +134,19 @@ let mapPicture: CanvasImageSource | null = null;
 let air: Sky | null = null, washed = 0, suitSkin: Suit['skin'] = null; // the sky map
 let siteSolids: Building[][] = []; // ruins: the marks of the survey
 let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => [], layRocks: ((l: { x: number; y: number; z: number; size: number; yaw: number; roll: number }[]) => void) | null = null; // the canyon's: big stones, bridges, cars of the train
+/** Another hour and weather. `lent`: what the player had chosen, while a mission has its own (MOOD). */
+let lent: [Hour, Weather] | null = null; let dustLight = () => {};
+function relight(h: Hour, w: Weather) {
+  const h0 = hour, w0 = weather; hour = h; weather = w; if (!city || old) return;
+  if (city.mood) { city.mood(h, w).then(() => city && cityLight()); cityLight(); return; }
+  if (w !== w0) city.setWeather!(w); if (h !== h0) city.setHour!(h); cityLight();
+}
 /** The light on the suit and everything else that is not the city. */
 const cityLight = () => {
   const c = city!, l = c.suit;
   scene.background = c.background; sky.copy(c.horizon);
-  (scene.fog as THREE.Fog).near = c.foggy ? 40 : 700; (scene.fog as THREE.Fog).far = mapName === 'ruins' ? 2800 : c.foggy ? 900 : land ? 14000 : 6500;
-  wetSkin();
+  [(scene.fog as THREE.Fog).near, (scene.fog as THREE.Fog).far] = c.haze ?? (c.foggy ? [40, 900] : [700, 6500]);
+  wetSkin(); dustLight();
   scene.environment = c.environment; scene.environmentIntensity = l.env;
   sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
   hemi.color.setRGB(...l.sky); hemi.groundColor.setRGB(...l.ground);
@@ -145,22 +154,22 @@ const cityLight = () => {
 if (mapName === 'sky') {
   ground.visible = gridLines.visible = false; buildings.push(...boxesOf(await fetch(`${import.meta.env.BASE_URL}sky/jumbo.json`).then((r) => r.json())));
   suitSkin = skinOf(await fetch(`${import.meta.env.BASE_URL}sky/skin.bin`).then((r) => r.arrayBuffer()));
-  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = air = null; city = air = await (await import('./sky/sky')).createSky(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); (scene.fog as THREE.Fog).near = 20000; (scene.fog as THREE.Fog).far = 60000; };
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = air = null; city = air = await (await import('./sky/sky')).createSky(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low', hour); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
   const credit = document.createElement('div'); credit.innerHTML = 'airliner: <a href="https://github.com/FGMEMBERS/747-8i" target="_blank" rel="noopener">FlightGear 747-8</a> (<a href="https://github.com/windowrainYOON/exosuit-simulator/tree/main/public/sky" target="_blank" rel="noopener">GPL 2.0, modified</a>)'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (land) {
   ground.visible = gridLines.visible = false; waterAt = (x, z) => land.water(x, z);
-  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); city = c; boulders = c.solids; layRocks = c.rocks; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low', hour, weather); city = c; boulders = c.solids; layRocks = c.rocks; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
   const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a>'; credit.className = 'credit';
   credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (mapName === 'ruins') {
   ground.visible = gridLines.visible = false; waterAt = (x, z) => hills!.water(x, z); const { solid, layout, marks } = await ruinsPlan(); siteSolids = marks; buildings.push(...solid); layout.nodes.forEach(([x, z]) => { road.x.push(x); road.z.push(z); road.adj.push([]); }); for (const [a, b] of layout.edges) { road.adj[a].push(b); road.adj[b].push(a); }
-  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; city = await createRuins(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; city = await createRuins(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low', hour, weather); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
-  const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> · reactor core: <a href="https://opengameart.org/content/reactor-0" target="_blank" rel="noopener">MidFag</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, modified)'; credit.className = 'credit';
-  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
+  const credit = document.createElement('div'); credit.innerHTML = 'terrain: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> · reactor core: <a href="https://opengameart.org/content/reactor-0" target="_blank" rel="noopener">MidFag</a> (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, modified) · wrecks: <a href="https://github.com/windowrainYOON/exosuit-simulator/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">R. Ibrahimli, Renafox, Giallovero</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified)'; credit.className = 'credit';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;max-width:calc(100vw - 12px);white-space:normal;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
 } else if (mapName === 'manhattan') {
   const load = async (f: string) => { const r = await fetch(import.meta.env.BASE_URL + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; };
   // The city's boxes, fitted to the outlines that are drawn (src/city/data.ts); without them the old map.
@@ -223,8 +232,6 @@ if (mapName === 'sky') {
     if (look === 'lite') c.lite(); if (post) post.strength = look === 'lite' ? 0 : 1;
     cityLight();
   };
-  setWeather = (w) => { weather = w; store.set('weather', w); if (city && !old) { city.setWeather(w); cityLight(); } };
-  setHour = (h) => { hour = h; store.set('hour', h); if (city && !old) { city.setHour(h); cityLight(); } };
   if (!old) try { await buildCity(); } catch (e) { console.error('city:', e); old = true; }
   const credit = document.createElement('div');
   credit.innerHTML = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' + (old ? '' : ' · <a href="https://opendata.cityofnewyork.us" target="_blank" rel="noopener">NYC Open Data</a>');
@@ -683,6 +690,7 @@ const newSmoke = () => { smokeSlot = (smokeSlot + 1) % SMOKE_SLOTS; fx.smoke.cut
 // Hover downwash within 20 m: over water, rings spread out from under the suit at a steady beat; on land, dust blows out.
 // A low, fast cruise pass over water throws a wake of spray out to both sides (a V behind the suit) and up.
 const DUST_HEX = old ? 0xcfc6b4 : land ? 0xa8785a : 0x8f8674, DUST = new THREE.Color(DUST_HEX).convertLinearToSRGB(), WHITE = new THREE.Color(0.94, 0.97, 1), PALM = new THREE.Color(1, 0.84, 0.6);
+{ const own = [DUST, WHITE].map((c) => [c, c.clone()] as const), sand = SAND.clone(); dustLight = () => { const k = old ? 1 : { day: 1, gold: 0.95, dusk: 0.55, night: 0.26 }[hour]; for (const [c, o] of own) c.copy(o).multiplyScalar(k); SAND.copy(sand).multiplyScalar(k); }; dustLight(); } // dust and spray are not lit by themselves
 let ringT = 0, dustN = 0, wakeN = 0;
 function updateSpray(dt: number) {
   const base = landY(suit.pos.x, suit.pos.z), alt = suit.pos.y - cfg.comHeight - base, hv = new THREE.Vector3(suit.vel.x, 0, suit.vel.z), hs = hv.length(), p = fx.particles, R = Math.random;
@@ -1036,7 +1044,7 @@ const actions: Record<string, () => void> = {
   KeyH: () => document.body.classList.toggle('nohud'),
   KeyM: () => { if (!race.open && !training.open && !settings.open) mapUI.show(!mapUI.open); },
   KeyB: () => (fpv = !fpv),
-  KeyN: () => { if (wild) return; setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
+  KeyN: () => { if (!city || old) return; setHour(ORDER[(ORDER.indexOf(hour) + 1) % ORDER.length]); say(HOURS[hour].name); },
 };
 addEventListener('keydown', (e) => { if (!e.repeat) actions[e.code]?.(); });
 // Pad buttons (standard numbering; Xbox / PlayStation): Options = pause and menu, Triangle = camera view, touchpad = HUD, Circle =
@@ -1129,8 +1137,8 @@ function feel(now: number, ratio: number, speed: number) {
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
-      water: riverNear, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !wild ? WEATHER[weather].rain : 0 });
-    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old && !wild ? WEATHER[weather].rain : 0); }
+      water: riverNear, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
+    if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
   const act = gamepad()?.vibrationActuator;
@@ -1496,7 +1504,7 @@ const training: Training = new Training({
 const story = new Story({ store, map: mapName });
 const race: RaceUI = new RaceUI({
   story, suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
-  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
+  call: placeCall, begin: (c) => { training.end(); if (MOOD[c.id]) { lent ??= [hour, weather]; relight(...MOOD[c.id]); } callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 const mapUI = new MapUI({
@@ -1538,8 +1546,8 @@ const settings = new Settings(() => [
   ] },
   { name: '화면', rows: [
     { kind: 'do', name: '슈트 색 바꾸기', stay: true, act: () => { settings.show(false, true); paintUI.show(true); } },
-    ...(city && !wild ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
-    ...(city && !wild ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: SKIES.map((w) => [w, WEATHER[w].name] as [string, string]) }] : []),
+    ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
+    ...(city && skiesOf(mapName).length > 1 ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: skiesOf(mapName).map((w) => [w, skyName(mapName, w)] as [string, string]) }] : []),
     ...(mapName !== 'blocks' ? [{ kind: 'pick' as const, name: '그래픽', get: () => (gfxAuto ? 'auto' : gfxAsked), set: (v: string) => { store.set('gfx', v); store.set('gfxStep4', ''); reopen((u) => u.searchParams.delete('gfx')); }, of: [['auto', '자동'], ['lite', '더 낮음'], ['low', '낮음'], ['high', '높음'], ...(land ? [] : [['old', '이전']])] as [string, string][] }] : []),
     { kind: 'flag', name: '화면 표시 (HUD, 버튼)', key: 'H', get: () => !document.body.classList.contains('nohud'), set: (v) => document.body.classList.toggle('nohud', !v) },
     { kind: 'flag', name: '상태와 프레임 수', get: () => !hud.hidden, set: (v) => { hud.hidden = !v; store.set('stats', v ? '1' : ''); } },
@@ -2466,6 +2474,7 @@ function frame(now: number) {
   course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion);
   jobView?.update(railJob(), suit); layRocks?.((railJob()?.foes ?? []).flatMap((q) => (q.rock ? [{ x: q.x, y: q.on || q.out > 0 ? q.y - q.size * 0.3 : -5000, z: q.z, size: q.size, yaw: q.yaw, roll: q.out * 2.6 }] : [])));
   locals?.draw(drones.list, (i) => alive(i) && !railJob()?.foes[i]?.rock, paused ? 0 : real * ts); if (!air) drones.draw(locals ? () => false : alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
+  if (lent && !race.on && !race.open) { const m = lent; lent = null; relight(...m); } // the mission and its board are over: his own light again
   if (city && post) {
     // the eye: how sunny is it where one looks?
     camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1 + landY(tmp2.x, tmp2.z)); sunny += city.sunAt(tmp2); w++; }

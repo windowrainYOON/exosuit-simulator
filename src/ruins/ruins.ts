@@ -4,12 +4,15 @@ import * as THREE from 'three';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import type { Place, Quality } from '../canyon/canyon';
 import type { Suit } from '../flight';
-import { type Box, boxes, type Layout, type Prop } from './layout';
+import { type Box, boxes, type Layout, type Prop, type Wreck, wreck } from './layout';
 import { HillLand } from './land';
 import { BIG, SITES, solidAt, survey } from './sites';
 import { random } from '../canyon/land';
 import { Squares } from '../terrain';
 import * as S from './shaders';
+import { moodOf, setMood } from '../moods';
+import { Rain, type Weather } from '../city/weather';
+import type { Hour } from '../city/times';
 
 /** small, big: m to the last small thing, to the last house (landmarks are seen from everywhere); tree: m to the last tree, how many at most. */
 const LEVEL = { high: { surf: 1024, sky: 512, small: 420, big: 2600, tree: 620, trees: 7500, under: 230, scrub: 4200, grid: 48, leaf: 72, near: 1.9 }, low: { surf: 512, sky: 256, small: 210, big: 1500, tree: 320, trees: 1450, under: 115, scrub: 950, grid: 32, leaf: 96, near: 1.4 }, lite: { surf: 512, sky: 256, small: 130, big: 1050, tree: 180, trees: 480, under: 65, scrub: 320, grid: 24, leaf: 96, near: 1.2 } };
@@ -30,20 +33,25 @@ async function stack(files: string[], srgb: boolean) {
 }
 interface Kind { p: Prop; m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute; list: Layout['things']; plain?: { m: THREE.Mesh; at: THREE.InstancedBufferAttribute; turn: THREE.InstancedBufferAttribute }; /** seen from everywhere */ far?: boolean }
 
-export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place> {
+export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality, hour: Hour, weather: Weather): Promise<Place> {
   const Q = { ...LEVEL[quality] }, low = quality !== 'high', tail = low ? '-low' : '', root = new THREE.Group(), dead: (() => void)[] = [];
-  const [{ props, layout, land }, zip, trees, surf, ground, plan, leafIm] = await Promise.all([ruinsPlan(), get(url('props.bin.gz')).then((r) => r.arrayBuffer()), get(url('trees.bin')).then((r) => r.arrayBuffer()), stack([0, 1, 2].map((i) => url(`surf-${i}${tail}.webp`)), true), stack([cityUrl(`ground-a${tail}.webp`)], false), picture(url(`ground${tail}.webp`)), picture(cityUrl('tree-near.webp'))]);
+  const [{ props, layout, land }, zip, trees, surf, ground, plan, leafIm, wreckT, wreckJ, wreckZ] = await Promise.all([ruinsPlan(), get(url('props.bin.gz')).then((r) => r.arrayBuffer()), get(url('trees.bin')).then((r) => r.arrayBuffer()), stack([0, 1, 2].map((i) => url(`surf-${i}${tail}.webp`)), true), stack([cityUrl(`ground-a${tail}.webp`)], false), picture(url(`ground${tail}.webp`)), picture(cityUrl('tree-near.webp')), stack([url(`wrecks${tail}.webp`)], true), get(url('wrecks.json')).then((r) => r.json() as Promise<Wreck[]>), get(url('wrecks.bin.gz')).then((r) => r.arrayBuffer())]);
   const raw = new Uint8Array(zip), blob = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw, bin = blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength) as ArrayBuffer; // some servers unpack it on the way
   const planT = new THREE.Texture(plan); planT.flipY = false; planT.anisotropy = 4; planT.needsUpdate = true; const leafT = new THREE.Texture(leafIm); leafT.flipY = false; leafT.anisotropy = 2; leafT.needsUpdate = true;
   // ---------------------------------------------------------------- sky
-  const sunDir = new THREE.Vector3(...S.SUN).normalize(), horizon = new THREE.Color(0.5, 0.535, 0.535), core = new THREE.Vector4(...layout.core, 1), time = { value: 0 };
-  const skyRT = new THREE.WebGLCubeRenderTarget(Q.sky, { type: THREE.HalfFloatType, generateMipmaps: false }), dome = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false, uniforms: { uTime: time, uCore: { value: core } }, vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: S.SKY_FRAG }));
-  const stage = new THREE.Scene(); stage.add(dome); const tone = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; new THREE.CubeCamera(0.1, 100, skyRT).update(renderer, stage);
+  let mood = moodOf('ruins', hour, weather); const M: Record<string, { value: any }> = {}; setMood(M, mood); const sunDir = new THREE.Vector3(...mood.sun).normalize(), horizon = new THREE.Color(), core = new THREE.Vector4(...layout.core, 1), time = { value: 0 };
+  const skyRT = new THREE.WebGLCubeRenderTarget(Q.sky, { type: THREE.HalfFloatType, generateMipmaps: false }), dome = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false, uniforms: { ...M, uTime: time, uCore: { value: core } }, vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: S.SKY_FRAG }));
+  const stage = new THREE.Scene(); stage.add(dome);
   const under = new THREE.Mesh(new THREE.SphereGeometry(9, 24, 12, 0, Math.PI * 2, Math.PI * 0.49, Math.PI * 0.51), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.1, 0.1, 0.08), side: THREE.BackSide, toneMapped: false })); stage.add(under);
-  const pm = new THREE.PMREMGenerator(renderer), envRT = pm.fromScene(stage, 0.01, 0.1, 100); pm.dispose(); renderer.toneMapping = tone; for (const m of [dome, under]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
-  dead.push(() => [skyRT, envRT, surf, ground, planT, leafT].forEach((t) => t.dispose()));
+  let envRT: THREE.WebGLRenderTarget | null = null, rain: Rain | null = null;
+  function sky() {
+    const tone = renderer.toneMapping, rt = renderer.getRenderTarget(); renderer.toneMapping = THREE.NoToneMapping; under.visible = false; new THREE.CubeCamera(0.1, 100, skyRT).update(renderer, stage); under.visible = true; const l = (mood.light[1] * 0.3 + mood.sky[1]) / 1.6; (under.material as THREE.MeshBasicMaterial).color.setRGB(0.1 * l, 0.1 * l, 0.08 * l);
+    const pm = new THREE.PMREMGenerator(renderer), old = envRT; envRT = pm.fromScene(stage, 0.01, 0.1, 100); pm.dispose(); old?.dispose(); renderer.toneMapping = tone; renderer.setRenderTarget(rt); horizon.setRGB(...mood.low);
+  }
+  sky(); dead.push(() => { for (const m of [dome, under]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } envRT?.dispose(); rain?.dispose(); });
+  dead.push(() => [skyRT, wreckT, surf, ground, planT, leafT].forEach((t) => t.dispose()));
   // ---------------------------------------------------------------- ground
-  const U = { uTime: time, uCore: { value: core }, uSurf: { value: surf }, uSuit: { value: new THREE.Vector4(0, 999, 0, 0) } }, far = { value: Q.tree as number };
+  const U = { ...M, uTime: time, uCore: { value: core }, uSurf: { value: surf }, uSuit: { value: new THREE.Vector4(0, 999, 0, 0) } }, far = { value: Q.tree as number };
   const groundM = new THREE.ShaderMaterial({ name: 'ruins-ground', vertexShader: S.GROUND_VERT, fragmentShader: S.GROUND_FRAG, uniforms: { ...U, uGround: { value: ground }, uPlan: { value: planT }, uRect: { value: new THREE.Vector3(...layout.rect) }, uTrees: far } });
   const squares = new Squares(root, { at: (x, z) => land.bed(x, z), raw: (x, z) => land.raw(x, z) }, groundM, Q, 340); dead.push(() => { squares.dispose(); groundM.dispose(); });
   const river = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000, 32, 32).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ name: 'ruins-river', vertexShader: S.GROUND_VERT, fragmentShader: S.WATER_FRAG, uniforms: { ...U, uGround: { value: ground } } })); river.frustumCulled = false; river.renderOrder = 1; root.add(river); dead.push(() => { river.geometry.dispose(); river.material.dispose(); });
@@ -62,7 +70,7 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
     const order = Array.from(A.keys()).sort((q, r) => A[r] - A[q]), out: number[] = []; for (const t of order) { if (sum > share * all) break; sum += A[t]; out.push(ix[t * 3], ix[t * 3 + 1], ix[t * 3 + 2]); } return p.wide ? new Uint32Array(out) : new Uint16Array(out);
   }
   const TREES = ['tree0', 'tree1', 'tree2', 'dead', 'gnarlA', 'gnarlB', 'gnarlC', 'bushA', 'bushB', 'scrub', 'fallen'], LOW = 7, brush = { value: Q.under as number }, frag = S.thingFrag(!low), kinds: Kind[] = [];
-  props.forEach((p) => { const n = layout.names.indexOf(p.name); if (n < 0) return; const list = layout.things.filter((t) => t[0] === n), make = () => shape(p, list.length, S.THING_VERT, frag, { uLift: { value: p.name.startsWith('span') ? 20 : 0 } }, THREE.DoubleSide), k: Kind = { ...make(), list }; kinds.push(k); if (PLAIN[p.name]) { const f = make(); f.m.geometry.setIndex(new THREE.BufferAttribute(big(p, PLAIN[p.name]), 1)); k.plain = f; } });
+  props.forEach((p) => { const n = layout.names.indexOf(p.name); if (n < 0 || p.name === 'car') return; const list = layout.things.filter((t) => t[0] === n), make = () => shape(p, list.length, S.THING_VERT, frag, { uLift: { value: p.name.startsWith('span') ? 20 : 0 } }, THREE.DoubleSide), k: Kind = { ...make(), list }; kinds.push(k); if (PLAIN[p.name]) { const f = make(); f.m.geometry.setIndex(new THREE.BufferAttribute(big(p, PLAIN[p.name]), 1)); k.plain = f; } });
   const marks = [...new Set(SITES.map((q) => q.mark))].map((n) => { const p = props.find((q) => q.name === n)!; const k: Kind = { ...shape(p, SITES.length, S.THING_VERT, frag, { uLift: { value: 0 } }, THREE.DoubleSide), list: [], far: true }; kinds.push(k); return { n, k }; }); let marked = -1;
   const wood = TREES.map((n, i) => shape(props.find((p) => p.name === n)!, i < LOW ? Q.trees : Q.scrub, S.TREE_VERT, S.TREE_FRAG, { uLeaf: { value: leafT }, uFar: i < LOW ? far : brush, uDead: { value: /dead|gnarl|scrub|fallen/.test(n) ? 1 : n === 'bushB' ? 0.6 : 0 } }, THREE.DoubleSide));
   // the trees by squares of 60 m: those of the town from the file, the wood on the hills grown on the spot. Five numbers each: x, y, z, kind, size
@@ -101,16 +109,34 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
       for (const [w, m] of [[k, n], [q, f]] as const) { if (!w) continue; (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount = m; w.m.visible = m > 0; for (const [a, z] of [[w.at, 4], [w.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, m * z); a.needsUpdate = true; } }
     }
   }
+  // the abandoned cars: eight kinds, each in three shapes, which one is told by its seed (layout.ts: `wreck`)
+  const wz = new Uint8Array(wreckZ), wb = wz[0] === 0x1f && wz[1] === 0x8b ? gunzipSync(wz) : wz, wbin = wb.buffer.slice(wb.byteOffset, wb.byteOffset + wb.byteLength) as ArrayBuffer, carN = layout.names.indexOf('car'), REACH = low ? [13, 48] : [38, 130];
+  const cars = wreckJ.map((w, layer) => { const list = layout.things.filter((t) => t[0] === carN && wreck(t[4]) === layer), lod = w.lod.map((l) => {
+    const g = new THREE.InstancedBufferGeometry(); let o = l.at; g.setAttribute('position4', new THREE.BufferAttribute(new Int16Array(wbin, o, l.v * 4), 4)); o += l.v * 8; g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(wbin, o, l.v * 4), 4, true)); o += l.v * 4; g.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(wbin, o, l.v * 2), 2, true)); o += l.v * 4; g.setIndex(new THREE.BufferAttribute(new Uint16Array(wbin, o, l.i), 1));
+    const at = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4).setUsage(THREE.DynamicDrawUsage), turn = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 2), 2).setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAt', at); g.setAttribute('aTurn', turn); g.instanceCount = 0;
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ name: 'ruins-wreck', vertexShader: S.WRECK_VERT, fragmentShader: S.wreckFrag(!low), side: THREE.DoubleSide, uniforms: { ...U, uK: { value: l.k }, uWreck: { value: wreckT }, uLayer: { value: layer } } })); m.frustumCulled = false; root.add(m); dead.push(() => { g.dispose(); (m.material as THREE.Material).dispose(); }); return { m, g, at, turn };
+  }); return { list, lod }; });
+  /** Which of them are seen, and in which shape. */
+  function park(cam: THREE.PerspectiveCamera) {
+    for (const { list, lod } of cars) {
+      const n = [0, 0, 0]; for (const [, x, z, turn, seed, s, y] of list) { const d = Math.hypot(x - cam.position.x, y - cam.position.y, z - cam.position.z); if (d > Q.small + 3) continue; ball.center.set(x, y + 0.8, z); ball.radius = 3.2 * s; if (!fr.intersectsSphere(ball)) continue; const k = d < REACH[0] ? 0 : d < REACH[1] ? 1 : 2, o = n[k]++, A = lod[k].at.array as Float32Array, B = lod[k].turn.array as Float32Array; A[o * 4] = x; A[o * 4 + 1] = y; A[o * 4 + 2] = z; A[o * 4 + 3] = s; B[o * 2] = turn; B[o * 2 + 1] = seed / 256; }
+      lod.forEach((l, i) => { l.g.instanceCount = n[i]; l.m.visible = n[i] > 0; for (const [a, w] of [[l.at, 4], [l.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, n[i] * w); a.needsUpdate = true; } });
+    }
+  }
   scene.add(root); const foot = new THREE.Vector3(), eye = new THREE.Vector3(); let first = true;
-  const light = { sun: [1, 0.93, 0.8] as [number, number, number], sunMin: 0.9, sunAdd: 0.3, sky: [0.88, 0.97, 1] as [number, number, number], ground: [0.42, 0.42, 0.34] as [number, number, number], hemiMin: 1.25, hemiAdd: 0.1, env: 0.95 };
-  return {
-    feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: true, wet: 0.25, expose: 0.8, bright: [1.0, 0.8] as const,
-    lite() { brush.value = 65; Object.assign(Q, { small: 130, big: 1050, tree: 180, trees: 480, under: 65, scrub: 320, near: 1.2 }); last.x = 1e9; }, sunAt: () => 1, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light, step: () => 0, drawn: () => false, walls() {},
+  /** What of it main.ts reads. */
+  const seen = () => ({ foggy: false, wet: mood.wet, expose: mood.expose, bright: mood.bright, environment: envRT!.texture as THREE.Texture, suit: mood.suit, haze: mood.haze });
+  const me = {
+    feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, ...seen(),
+    async mood(h: Hour, w: Weather) { const m = moodOf('ruins', h, w); if (m === mood) return; mood = m; setMood(M, mood); sunDir.set(...mood.sun).normalize(); sky(); Object.assign(me, seen()); },
+    lite() { brush.value = 65; Object.assign(Q, { small: 130, big: 1050, tree: 180, trees: 480, under: 65, scrub: 320, near: 1.2 }); last.x = 1e9; }, sunAt: () => 1, background: skyRT.texture, horizon, sunDir, step: () => 0, drawn: () => false, walls() {},
     stats: () => ({ share: 1, pieces: squares.pieces, trees: wood.map((w) => (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount), things: kinds.reduce((s, k) => s + (k.m.geometry as THREE.InstancedBufferGeometry).instanceCount, 0) }),
     update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }) {
-      time.value = (time.value + dt) % 3600; core.w = 0.85 + 0.15 * Math.sin(time.value * 1.7) * Math.sin(time.value * 0.6); const s = suit as Suit; if (s.q) { foot.set(0, -1.35, 0).applyQuaternion(s.q).add(s.pos); U.uSuit.value.set(foot.x, foot.y, foot.z, 0); }
-      river.position.set(Math.round(camera.position.x / 500) * 500, 0, Math.round(camera.position.z / 500) * 500); squares.look(camera.position, first || eye.distanceTo(camera.position) > 400 ? Infinity : low ? 4 : 5); eye.copy(camera.position); first = false; if (last.distanceTo(camera.position) > 14) plant(camera.position); show(camera);
+      time.value = (time.value + dt) % 3600; core.w = (0.85 + 0.15 * Math.sin(time.value * 1.7) * Math.sin(time.value * 0.6)) * (1 - 0.45 * mood.night); const s = suit as Suit; if (s.q) { foot.set(0, -1.35, 0).applyQuaternion(s.q).add(s.pos); U.uSuit.value.set(foot.x, foot.y, foot.z, 0); }
+      river.position.set(Math.round(camera.position.x / 500) * 500, 0, Math.round(camera.position.z / 500) * 500); squares.look(camera.position, first || eye.distanceTo(camera.position) > 400 ? Infinity : low ? 4 : 5); eye.copy(camera.position); first = false; if (last.distanceTo(camera.position) > 14) plant(camera.position); show(camera); park(camera);
+      if (mood.rain && !rain) { rain = new Rain({ ...U, uAir: { value: horizon }, uLights: { value: 0 }, uLampAt: { value: me.lampAt } }, low ? 6000 : 12000, 0); root.add(rain.root); } if (rain) { rain.root.visible = mood.rain > 0; if (mood.rain) rain.update(dt, camera, renderer.domElement.height); }
     },
     dispose() { scene.remove(root); dead.forEach((d) => d()); },
   };
+  return me;
 }

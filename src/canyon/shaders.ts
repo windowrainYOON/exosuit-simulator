@@ -1,16 +1,18 @@
 // The canyon's picture. Light: one low sun (its shadows baked, `uLand`), the sky, the air. Colours in linear light, finished like the city's (three's tone mapping step).
-const f = (v: number) => v.toFixed(5);
+import { MOOD_GLSL } from '../moods';
 export const SUN: [number, number, number] = [-0.89863, 0.29237, 0.32708];
 export const AIR = /* glsl */ `
-const vec3 SUN = vec3(${SUN.map(f).join(', ')}), SUNLIGHT = vec3(4.3, 3.1, 2.02), SKYLIGHT = vec3(0.40, 0.47, 0.64), BOUNCE = vec3(0.36, 0.21, 0.14);
+${MOOD_GLSL}
 /** The sky without its clouds. */
 vec3 heaven(vec3 d) {
-  float s = max(dot(d, SUN), 0.0), u = smoothstep(-0.02, 0.36, d.y); vec3 c = mix(vec3(0.72, 0.40, 0.23), vec3(0.17, 0.27, 0.50), u); c = mix(c, vec3(0.04, 0.10, 0.31), smoothstep(0.22, 0.95, d.y));
-  return c + vec3(1.0, 0.42, 0.13) * (0.42 * pow(s, 5.0) + 0.7 * pow(s, 40.0)) + vec3(1.0, 0.62, 0.32) * 1.6 * pow(s, 400.0);
+  float s = max(dot(d, SUN), 0.0), u = smoothstep(-0.02, 0.36, d.y); vec3 c = mix(hLow, hMid, u); c = mix(c, hTop, smoothstep(0.22, 0.95, d.y));
+  return c + hGlow * (0.42 * pow(s, 5.0) + 0.7 * pow(s, 40.0)) + hCore * 1.6 * pow(s, 400.0);
 }
+/** How light it is against the map's first evening. */
+float daylight() { return dot(SUNLIGHT + SKYLIGHT, vec3(0.0915)); }
 /** Air between the eye and a thing: thicker low down. */
 vec3 air(vec3 c, vec3 P, vec3 eye) {
-  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float k = 1.0 - exp(-d * (0.000042 + 0.00005 * exp(-max(min(P.y, eye.y), 0.0) / 420.0)));
+  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float k = 1.0 - exp(-d * uAirK.x * (0.000042 + 0.00005 * exp(-max(min(P.y, eye.y), 0.0) / 420.0)));
   return mix(c, heaven(normalize(vec3(v.x, max(v.y, 0.0) * 0.5 + 0.03, v.z))), k);
 }`;
 /** What the land is made of at a height, and how much sun and sky gets to a place. */
@@ -23,6 +25,9 @@ float suitShade(vec3 P) {
   float k = 1.0; for (int i = 0; i < 4; i++) { vec3 s = mix(uSuit.xyz, uHead.xyz, (float(i) + 0.3) / 3.6) - P; float t = dot(s, SUN); if (t < 0.0) continue; float r = 0.16 + t * 0.012; k = min(k, smoothstep(r * 0.55, r + 0.16 + t * 0.02, length(s - SUN * t)) + smoothstep(12.0, 34.0, t)); }
   return k;
 }
+/** The engine's lamp after dark. uBeamP: where, how strong. */
+uniform vec4 uBeamP; uniform vec3 uBeamD;
+vec3 beam(vec3 P, vec3 N) { if (uBeamP.w < 0.01) return vec3(0.0); vec3 v = P - uBeamP.xyz; float d = length(v); v /= max(d, 0.1); return vec3(1.0, 0.8, 0.5) * uBeamP.w * smoothstep(0.93, 0.995, dot(v, uBeamD)) * (0.25 + 0.75 * max(dot(N, -v), 0.0)) * 900.0 / (90.0 + d * d); }
 /** The shadow of the railway and its train. */
 uniform sampler2D uCast; uniform mat4 uCastM; uniform vec2 uCastS;
 float hid(vec3 P, vec3 N) {
@@ -63,14 +68,15 @@ void main() {
   // from afar: bushes as dots, the forest on the rim
   float dots = A(P.xz / 57.0, 1.0).r * A(P.zx / 19.0, 2.0).g, fade = smoothstep(90.0, 320.0, d); col = mix(col, vec3(0.055, 0.062, 0.028), smoothstep(1.12, 1.5, dots) * (1.0 - steep) * smoothstep(100.0, 300.0, P.y) * 0.75 * fade);
   col = mix(col, vec3(0.022, 0.032, 0.013), smoothstep(0.86, 1.2, dots) * (1.0 - steep) * smoothstep(1230.0, 1310.0, P.y) * (0.35 + 0.55 * fade));
-  float wet = texture2D(uWet, uv).r; col *= 1.0 - 0.45 * smoothstep(0.05, 0.4, wet);
+  float wet = texture2D(uWet, uv).r; col *= (1.0 - 0.45 * smoothstep(0.05, 0.4, wet)) * (1.0 - 0.42 * uAirK.y);
   float shade = suitShade(P) * hid(P, G), sun = max(dot(N, SUN), 0.0) * smoothstep(-0.05, 0.15, dot(G, SUN)) * L.z * shade, sky = L.w * mix(0.45, 1.0, hollow) * (0.75 + 0.25 * shade);
   vec3 o = col * (sun * SUNLIGHT + sky * (SKYLIGHT * (0.6 + 0.4 * N.y) + BOUNCE * (1.0 - 0.6 * N.y)));
+  o += col * beam(P, N); if (uAirK.y > 0.5 && d < 400.0) { vec3 R = reflect(V, normalize(N + vec3(0.0, 1.5, 0.0))); o += heaven(vec3(R.x, abs(R.y), R.z)) * pow(1.0 - max(dot(-V, N), 0.0), 4.0) * 0.45 * (1.0 - steep) * L.w * smoothstep(400.0, 100.0, d); } // rain on it
   if (wet > 0.3) { // the river: slow, green, the sky in it
     float w = smoothstep(0.35, 0.6, wet), k = 1.0 / (1.0 + d * 0.02); vec2 q = P.xz + vec2(-uTime * 1.6, uTime * 0.5);
     vec2 r = (B(q / 23.0, 1.0).xy - 0.5) * 0.10 * (0.3 + 0.7 * k) + (B(q.yx / 7.0 + uTime * 0.03, 1.0).xy - 0.5) * 0.10 * k; vec3 W = normalize(vec3(r.x, 1.0, r.y)), R = reflect(V, W); R.y = abs(R.y);
-    float F = 0.03 + 0.97 * pow(1.0 - max(dot(-V, W), 0.0), 5.0), wall = smoothstep(0.0, 0.42 + 0.35 * (1.0 - L.w), R.y); vec3 m = mix(vec3(0.10, 0.058, 0.038), min(textureCube(uSky, vec3(-R.x, R.yz)).rgb, vec3(6.0)), wall);
-    o = mix(o, mix(vec3(0.026, 0.042, 0.032) * (0.5 + 1.6 * L.z), m, F) , w);
+    float F = 0.03 + 0.97 * pow(1.0 - max(dot(-V, W), 0.0), 5.0), wall = smoothstep(0.0, 0.42 + 0.35 * (1.0 - L.w), R.y); vec3 m = mix(BOUNCE * vec3(0.278, 0.276, 0.271), min(textureCube(uSky, vec3(-R.x, R.yz)).rgb, vec3(6.0)), wall);
+    o = mix(o, mix(vec3(0.026, 0.042, 0.032) * daylight() * (0.5 + 1.6 * L.z), m, F) , w);
   }
   gl_FragColor = vec4(air(o, P, cameraPosition), 1.0);
 #include <tonemapping_fragment>
@@ -131,12 +137,12 @@ float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
 float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 6; i++) { s += a * n(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return s; }
 void main() {
-  vec3 d = normalize(vP), c = heaven(d); float s = max(dot(d, SUN), 0.0);
+  vec3 d = normalize(vP), c = heaven(d) + starry(d) * uMore.y * vec3(1.0, 1.05, 1.2); float s = max(dot(d, SUN), 0.0);
   if (d.y > 0.015) { // thin high cloud, lit from below its edge
-    vec2 q = d.xz / (d.y + 0.09); float m = fbm(q * vec2(0.55, 1.5) + 3.7 + fbm(q * 0.7) * 1.4), k = smoothstep(0.50, 0.78, m) * smoothstep(0.015, 0.12, d.y) * 0.75, e = smoothstep(0.78, 0.52, m);
-    vec3 cl = mix(vec3(0.30, 0.20, 0.25), vec3(1.25, 0.56, 0.32), 0.25 + 0.75 * e) * (0.75 + 1.6 * pow(s, 3.0)); c = mix(c, cl, k * (0.45 + 0.55 * e));
+    vec2 q = d.xz / (d.y + 0.09); float m = fbm(q * vec2(0.55, 1.5) + 3.7 + fbm(q * 0.7) * 1.4), k = smoothstep(0.74 - 0.48 * uMore.x, 1.02 - 0.48 * uMore.x, m) * smoothstep(0.015, 0.12, d.y) * mix(0.75, 0.95, smoothstep(0.6, 1.0, uMore.x)), e = smoothstep(0.78, 0.52, m);
+    vec3 cl = mix(hShade, hLit, 0.25 + 0.75 * e) * (0.75 + 1.6 * pow(s, 3.0)); c = mix(c, cl, k * (0.45 + 0.55 * e));
   }
-  c += vec3(1.0, 0.75, 0.5) * 26.0 * smoothstep(0.99962, 0.99982, s); gl_FragColor = vec4(c, 1.0);
+  c += hDisc * smoothstep(0.99962, 0.99982, s); gl_FragColor = vec4(c, 1.0);
 }`;
 
 /** Railway and train: painted steel, timber, stone. aK: ao, gloss. uSunK: sun on the whole car (its aN.w: a lamp), or -1: baked per vertex in aN.w. */
@@ -162,7 +168,8 @@ void main() {
     float dust = (1.0 - smoothstep(0.4, 2.6, l.y + (big - 1.0) * 1.2)) * 0.30 + 0.14 * max(N.y, 0.0); col = mix(col, vec3(0.24, 0.15, 0.095) * (0.7 + 0.3 * mid), dust * step(vK.z, 0.5)); gloss *= 1.0 - dust;
   } else col *= (0.55 + 0.45 * mid) * (0.7 + 0.3 * big);
   float s = vK.w * hid(P, N), ao = max(vK.x, 0.3), sun = max(dot(N, SUN), 0.0) * s; vec3 o = col * (sun * SUNLIGHT + ao * (SKYLIGHT * (0.6 + 0.4 * N.y) + BOUNCE * (1.0 - 0.6 * N.y)));
-  vec3 R = reflect(V, N); float F = (0.04 + 0.96 * pow(1.0 - max(dot(-V, N), 0.0), 5.0)) * gloss; vec3 m = R.y > 0.0 ? heaven(R) : vec3(0.16, 0.09, 0.06); o = mix(o, m * ao, F); vec3 H = normalize(SUN - V); o += SUNLIGHT * s * gloss * pow(max(dot(N, H), 0.0), 90.0) * 0.9;
+  vec3 R = reflect(V, N); float F = (0.04 + 0.96 * pow(1.0 - max(dot(-V, N), 0.0), 5.0)) * gloss; vec3 m = R.y > 0.0 ? heaven(R) : BOUNCE * 0.43; o = mix(o, m * ao, F); vec3 H = normalize(SUN - V); o += SUNLIGHT * s * gloss * pow(max(dot(N, H), 0.0), 90.0) * 0.9;
+  o += col * beam(P, N) * step(uSunK, -0.5);
   o += vK.z * vec3(2.6, 2.1, 1.3) * step(0.5, vK.z);
   gl_FragColor = vec4(air(o, P, cameraPosition), 1.0);
 #include <tonemapping_fragment>
@@ -184,7 +191,7 @@ varying vec3 vP; varying vec2 vLook;
 void main() {
 #include <logdepthbuf_fragment>
   float r = length(gl_PointCoord - 0.5) * 2.0, a = max(1.0 - r, 0.0); a *= a * vLook.x; if (a < 0.004) discard;
-  gl_FragColor = vec4(vLook.y > 0.5 ? vec3(1.5, 1.05, 0.55) : air(vec3(0.045, 0.038, 0.034), vP, cameraPosition), 1.0);
+  gl_FragColor = vec4(vLook.y > 0.5 ? vec3(1.5, 1.05, 0.55) : air(vec3(0.045, 0.038, 0.034) * min(daylight(), 1.2), vP, cameraPosition), 1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
   gl_FragColor = vec4(gl_FragColor.rgb * a, vLook.y > 0.5 ? 0.0 : a);

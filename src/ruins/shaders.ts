@@ -1,11 +1,12 @@
 // The ruined city's picture: a grey morning, a veiled low sun, mist that lies on the ground. Colours in linear light, finished like the city's.
+import { MOOD_GLSL } from '../moods';
 const f = (v: number) => v.toFixed(5);
-export const SUN: [number, number, number] = [-0.62, 0.36, 0.697];
 const AIR = /* glsl */ `
-const vec3 SUN = vec3(${SUN.map(f).join(', ')}), SUNLIGHT = vec3(2.0, 1.72, 1.36), SKYLIGHT = vec3(0.98, 1.08, 1.16), BOUNCE = vec3(0.24, 0.25, 0.20);
-vec3 heaven(vec3 d) { float s = max(dot(d, SUN), 0.0); return mix(vec3(0.50, 0.535, 0.535), vec3(0.36, 0.42, 0.47), smoothstep(0.0, 0.7, d.y)) + vec3(0.34, 0.27, 0.17) * pow(s, 6.0) + vec3(0.4, 0.34, 0.24) * pow(s, 60.0); }
+${MOOD_GLSL}
+vec3 heaven(vec3 d) { float s = max(dot(d, SUN), 0.0); return mix(hLow, hMid, smoothstep(0.0, 0.7, d.y)) + hGlow * pow(s, 6.0) + hCore * pow(s, 60.0); }
+float daylight() { return dot(SUNLIGHT + SKYLIGHT, vec3(0.1205)); } // against the grey morning
 vec3 air(vec3 c, vec3 P, vec3 eye) {
-  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float a = exp(-max(min(P.y, eye.y), 0.0) / 60.0), b = exp(-max(max(P.y, eye.y), 0.0) / 60.0), k = 1.0 - exp(-d * (0.00020 + 0.00110 * 0.5 * (a + b))); // thick over the river, thin on the ridges
+  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float a = exp(-max(min(P.y, eye.y), 0.0) / 60.0), b = exp(-max(max(P.y, eye.y), 0.0) / 60.0), k = 1.0 - exp(-d * uAirK.x * (0.00020 + 0.00110 * 0.5 * (a + b))); // thick over the river, thin on the ridges
   return mix(c, heaven(normalize(vec3(v.x, max(v.y, 0.0) * 0.6 + 0.02, v.z))), k);
 }
 uniform float uTime; uniform vec4 uCore;
@@ -70,7 +71,7 @@ void main() {
   col = mix(col, vec3(0.115, 0.105, 0.085) * G(p / 4.0, 4.0), smoothstep(2.4, 0.2, vP.y) * (1.0 - road)); col *= mix(0.45, 1.0, smoothstep(-0.2, 0.7, vP.y)); // the banks: mud and gravel
   float shade = 1.0, up = max(uSuit.y - vP.y, 0.0), k = length(vec2(p - uSuit.xz)) ; shade -= 0.55 * smoothstep(1.3 + up * 0.25, 0.1, k) * smoothstep(14.0, 0.0, up); float open = mix(0.30, 1.0, m.b);
   vec3 o = col * ((SUNLIGHT * max(dot(N, SUN), 0.0) * 1.15 + SKYLIGHT * (0.55 + 0.45 * N.y)) * open * shade + embers(vP, N));
-  float hard = max(road, m.g * (1.0 - eat)), wet = hard * smoothstep(0.93, 0.80, lum(G(p / 61.0, 1.0)) * 0.6 + n2 * 0.38); // standing water
+  float hard = max(road, m.g * (1.0 - eat)), wet = hard * smoothstep(0.93, 0.80, lum(G(p / 61.0, 1.0)) * 0.6 + n2 * 0.38); wet = max(wet, hard * 0.8 * smoothstep(0.4, 1.0, uAirK.y)); o *= 1.0 - 0.3 * smoothstep(0.4, 1.0, uAirK.y); // standing water
   if (wet > 0.01) { vec3 V = normalize(vP - cameraPosition), R = reflect(V, vec3(0.0, 1.0, 0.0)); float F = 0.03 + 0.97 * pow(1.0 - max(-V.y, 0.0), 5.0); o = mix(o, o * 0.35 + heaven(R) * F * open, wet); }
   gl_FragColor = vec4(air(o, vP, cameraPosition), 1.0);${TAIL}`;
 /** The river: slow and grey, the sky and the dark of the banks in it. */
@@ -80,9 +81,27 @@ void main() {
 #include <logdepthbuf_fragment>
   vec3 V = vP - cameraPosition; float d = length(V); V /= d; vec2 p = vP.xz + vec2(uTime * 0.5, uTime * 0.12); float k = 1.0 / (1.0 + d * 0.012);
   vec2 r = (texture(uGround, vec3(p / 37.0, 3.0)).rg - texture(uGround, vec3(p.yx / 29.0 - uTime * 0.008, 4.0)).gr) * 0.16 + (texture(uGround, vec3(p.yx / 7.0 + uTime * 0.02, 3.0)).rg - texture(uGround, vec3(p / 6.0 - uTime * 0.017, 4.0)).gr) * 0.22 * k; vec3 W = normalize(vec3(r.x, 1.0, r.y)), R = reflect(V, W); R.y = abs(R.y);
-  float F = 0.03 + 0.97 * pow(1.0 - max(dot(-V, W), 0.0), 5.0); vec3 sky = mix(vec3(0.075, 0.078, 0.062), heaven(R), smoothstep(0.015, 0.16, R.y)), o = mix(vec3(0.040, 0.046, 0.036), sky, F);
+  float F = 0.03 + 0.97 * pow(1.0 - max(dot(-V, W), 0.0), 5.0); vec3 sky = mix(vec3(0.075, 0.078, 0.062) * daylight(), heaven(R), smoothstep(0.015, 0.16, R.y)), o = mix(vec3(0.040, 0.046, 0.036) * daylight(), sky, F);
   float up = max(uSuit.y - vP.y, 0.0); o *= 1.0 - 0.35 * smoothstep(1.3 + up * 0.25, 0.1, length(vP.xz - uSuit.xz)) * smoothstep(14.0, 0.0, up);
   gl_FragColor = vec4(air(o, vP, cameraPosition), 1.0);${TAIL}`;
+/** An abandoned car: its own picture (aAt.xyz foot, w size; aTurn quarter turn, seed: a little askew, another tone, grown over). */
+export const WRECK_VERT = /* glsl */ `${V0}
+attribute vec4 position4; attribute vec4 aAt; attribute vec2 aTurn; uniform float uK; varying vec3 vP, vN, vO; varying vec2 vUv; varying float vSeed;
+void main() {
+  vSeed = aTurn.y; float a = aTurn.x * 1.5707963 + (fract(vSeed * 7.31) - 0.5) * 0.5, c = cos(a), s = sin(a); vec3 p = position4.xyz * uK, n = normal; vO = p;
+  vP = aAt.xyz + vec3(p.x * c + p.z * s, p.y - 0.05, p.z * c - p.x * s) * aAt.w; vN = vec3(n.x * c + n.z * s, n.y, n.z * c - n.x * s); vUv = vec2(uv.x, 1.0 - uv.y); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);${V1}`;
+export const wreckFrag = (rich: boolean) => /* glsl */ `${HEAD}
+uniform sampler2DArray uWreck; uniform float uLayer; varying vec3 vP, vN, vO; varying vec2 vUv; varying float vSeed;
+void main() {
+#include <logdepthbuf_fragment>
+  vec3 N = normalize(gl_FrontFacing ? vN : -vN), a = texture(uWreck, vec3(vUv, uLayer)).rgb; float d = distance(vP, cameraPosition);
+  ${rich ? 'if (d < 40.0) { float h = lum(a); vec3 px = dFdx(vP), py = dFdy(vP), r1 = cross(py, N), r2 = cross(N, px); float det = dot(px, r1); vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); N = normalize(abs(det) * N - clamp(g * 0.02, -abs(det), abs(det))); }' : ''}
+  vec2 w = abs(N.y) > 0.6 ? vO.xz : abs(N.x) > abs(N.z) ? vO.zy : vO.xy; float big = lum(texture(uSurf, vec3(w / 3.1 + vSeed * 5.0, 13.0)).rgb), fine = lum(texture(uSurf, vec3(w / 0.9, 13.0)).rgb), tone = fract(vSeed * 3.77), y = vO.y;
+  a = mix(vec3(lum(a)), a, 0.55 + 0.4 * fract(vSeed * 11.3)) * mix(vec3(1.10, 0.98, 0.84), vec3(0.88, 0.98, 1.06), tone) * (0.75 + 0.4 * fract(vSeed * 5.1)); a = max(a, 0.012);
+  float rust = smoothstep(0.42, 0.75, big + 0.3 * (fine - 0.4) + 0.12 * (fract(vSeed * 17.0) - 0.5)); a = mix(a, vec3(0.115, 0.050, 0.024) * (0.5 + 1.2 * fine), rust * 0.75 * smoothstep(0.02, 0.09, lum(a))); // paint gives way to rust, tyres and hollows stay
+  float moss = smoothstep(0.55, 0.95, big * 0.8 + 0.40 * max(N.y, 0.0) * fine * 1.6 + 0.30 * exp(-y * 2.4)); a = mix(a, vec3(0.050, 0.064, 0.026) * (0.6 + 1.3 * fine), moss * 0.7); a = mix(a, vec3(0.10, 0.09, 0.07) * (0.6 + fine), 0.45 * exp(-y * 4.0)); // moss, mud
+  float sky = (0.60 + 0.40 * N.y) * mix(0.45, 1.0, smoothstep(0.0, 0.8, y)); vec3 V = normalize(vP - cameraPosition), R = reflect(V, N), o = a * (max(dot(N, SUN), 0.0) * SUNLIGHT + sky * SKYLIGHT + BOUNCE * (0.5 - 0.5 * N.y) + embers(vP, N));
+  o += heaven(vec3(R.x, abs(R.y), R.z)) * (0.03 + 0.35 * pow(1.0 - max(dot(-V, N), 0.0), 5.0)) * (1.0 - rust) * (1.0 - moss) * (0.25 + uAirK.y) * sky; gl_FragColor = vec4(air(o, vP, cameraPosition), 1.0);${TAIL}`;
 /** Trees: position.w 0, 1 = a leafy bough, 2 = bark. aAt.w = size, aTurn = angle, seed. */
 export const TREE_VERT = /* glsl */ `${V0}
 attribute vec4 position4; attribute vec4 aAt; attribute vec2 aTurn; uniform float uK, uFar, uTime; varying vec3 vP, vN; varying vec2 vUv; varying float vL, vSeed, vH;
@@ -106,6 +125,6 @@ varying vec3 vP; float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) 
 float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
 float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 6; i++) { s += a * n(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return s; }
 void main() {
-  vec3 d = normalize(vP), c = heaven(d); if (d.y > 0.0) { vec2 q = d.xz / (d.y + 0.16); float m = fbm(q * 1.1 + 2.0 + fbm(q * 0.6) * 1.3); c *= mix(1.0, 0.62 + 0.76 * m, smoothstep(0.02, 0.3, d.y)); }
+  vec3 d = normalize(vP), c = heaven(d) + starry(d) * uMore.y * vec3(1.0, 1.05, 1.2); if (d.y > 0.0) { vec2 q = d.xz / (d.y + 0.16); float m = fbm(q * 1.1 + 2.0 + fbm(q * 0.6) * 1.3); c = mix(c, hLow * 1.05 + hGlow * pow(max(dot(d, SUN), 0.0), 3.0), smoothstep(0.66 - 0.30 * uMore.x, 0.92 - 0.30 * uMore.x, m) * 0.85 * step(uMore.x, 0.99) * smoothstep(0.0, 0.12, d.y)); c *= mix(1.0, 0.62 + 0.76 * m, smoothstep(0.02, 0.3, d.y)); }
   gl_FragColor = vec4(c, 1.0);
 }`;

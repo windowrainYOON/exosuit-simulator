@@ -17,6 +17,11 @@ What the New York graphics (`src/city/`, `public/city/`, `scripts/city/`, `scrip
 - `height.bin.gz`: made from the **USGS 3D Elevation Program** (https://www.usgs.gov/3d-elevation-program), U.S. Geological Survey, public domain (`scripts/ruins/land.py`): the Susquehanna river north of Harrisburg, changed.
 - CC0 from OpenGameArt: "Soviet Panel Apartment House 3D" by GGBotNet, "Residential building (lowpoly apartment block)" by Mixazzz (M. Khludeev), "Unfinished Buildings" by loafbrr_1, "PBR Industrial Asset Pack" by a52 after rubberduck, "Nature eating an old factory" by Écrivain. All modified (`scripts/ruins/`).
 - CC0 surfaces: ambientCG (concrete, corrugated steel, rust, metal plates, bricks, painted plaster). Everything else there is made for this project.
+- Abandoned cars (`wrecks.*`), all **CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/), modified (scaled, simplified, smaller pictures, makers' signs and number plates painted over, own rust and moss; `scripts/ruins/wrecks.py`), taken in the reduced form of https://github.com/N-Shovel/scrapyard-kingdom-v2. Named on the screen of that map:
+  - "Crashed Abandoned Car - Game Ready" (https://sketchfab.com/3d-models/66ef51a84c9843dda53bf0b4b9020011), "Abandoned Generic Sedan 1 - Game Ready" (https://sketchfab.com/3d-models/6a2169dafc254f399387a679305bb1bf), "Abandoned Generic Sedan 2 - Game Ready" (https://sketchfab.com/3d-models/db2df46c49f9441286c84c66208ef7ac), "Rusty Abandoned Truck with Interior - Game Ready" (https://sketchfab.com/3d-models/68f715c39c07464db59e099bb8dc2d4e) by **Rashad Ibrahimli**
+  - "Destroyed Car 03 / Backrooms Car (Gameready ver)" (https://sketchfab.com/3d-models/efc4dfe2c7284a64bc9281eb4f61d402), "Pirozhok Scan Retopo (Free Scan)" (https://sketchfab.com/3d-models/07bc48134b364d4f8a43d288b3a0282d) by **Renafox**
+  - "Crushed Van" (https://sketchfab.com/3d-models/97175219685b4fa39990e1708c03a98a) by **Giallovero**
+  - Car under a cover: "Covered Car" by Poly Haven (https://polyhaven.com/a/covered_car), CC0
 
 ## Canyon (`public/canyon/`)
 
