@@ -6,6 +6,8 @@ import type { Suit } from './flight';
 import { at as onLine, hole, near, opening, sideOf, STATION } from './canyon/line';
 import { SIZE, traffic } from './canyon/train';
 import { pick, put, SITES, survey } from './ruins/sites';
+import { type SkyEvent, type SkyJob, type SkyKind, takeSkyJob } from './sky/jobs';
+import { SKY } from './sky/missions';
 import { draw, MORE, type Pool, sought } from './moremissions';
 import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
 
@@ -13,9 +15,9 @@ import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } f
 export const PENALTY = 3, BACK = 1.1, SEEN = 1.8; // SEEN: s above the lid until he is found out
 export const MEDALS = ['금', '은', '동'] as const;
 /** A course belongs to one map. */
-export type RaceMap = 'manhattan' | 'canyon' | 'ruins';
+export type RaceMap = 'manhattan' | 'canyon' | 'ruins' | 'sky';
 /** An alarm: places to land at, drones to shoot down. A low run: under `lid` m above the line of the rings, or he is seen. A search: hidden signals, only their strength is shown. A train: runs away from him (CHASE). */
-export type Course = { pool?: Pool; kind?: 'alarm' | 'low' | 'search' | 'train'; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
+export type Course = { pool?: Pool; kind?: 'alarm' | 'low' | 'search' | 'train' | 'check' | SkyKind; /** for its board */ rule?: string; tip?: string; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
 /** Best run: the time and the clock at every ring. */
 export type Best = { t: number; at: number[] };
 
@@ -63,7 +65,7 @@ export const COURSES: Course[] = [
 ];
 { const c = COURSES.find((q) => q.id === 'train')!, q = onLine(STATION + 190), d = sideOf(q); Object.assign(c.m.start, { y: q.p[1] + 24, at: [q.p[0] + d[0] * 26, q.p[2] + d[2] * 26, Math.atan2(-q.d[0], -q.d[2])] }); }
 { const c = COURSES.find((q) => q.id === 'low')!; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
-COURSES.push(...MORE);
+COURSES.push(...MORE, ...SKY);
 export const courseOf = (id: string | null) => COURSES.find((c) => c.id === id) ?? null;
 
 export type Medal = 0 | 1 | 2 | null;
@@ -81,7 +83,9 @@ export class Run {
   readonly track: Track;
   /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
   marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  /** The rules of a mission of the sky. */
+  job: SkyJob | null = null;
+  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'guard' || c.kind === 'cargo') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
   /** m the train has left. */
   get left() { return Math.max(0, traffic.s - hole()[1]); }
   /** Which car the stage i is about: the last, the marked ones, the engine. */
@@ -103,6 +107,9 @@ export class Run {
     const n = near(s.pos.x, s.pos.z); if (n) { const o = onLine(n.s), e = sideOf(o), side = Math.sign((s.pos.x - o.p[0]) * e[0] + (s.pos.z - o.p[2]) * e[2]), k = opening(n.s); if (side !== this.sideWas && this.sideWas && n.d < 4 && k >= 0 && !this.ways.has(k) && s.pos.y < o.p[1] - 7) { this.ways.add(k); this.under++; this.t = Math.max(0, this.t - CHASE.under); this.sideWas = side; return 'under'; } this.sideWas = side; } else this.sideWas = 0;
     return null;
   }
+  private work(j: SkyJob): SkyEvent {
+    if (this.suit.crashed) this.crashes++; const e = j.step(this.gate); this.t += j.extra; j.extra = 0; if (e === 'ring') { this.track.l.gate++; this.at.push(this.t); } else if (e === 'fail') this.failed = true; return e;
+  }
   get gate() { return this.track.l.gate; }
   get missed() { return this.track.l.missed; }
   get done() { return this.gate >= this.c.m.course!.length; }
@@ -115,13 +122,13 @@ export class Run {
   /** A search: 0..1, how strong the next signal is here. */
   get signal() { const g = this.c.m.course![this.gate], p = this.suit.pos; return !g?.scan ? 0 : Math.max(0.02, 1 - Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z) / 620) ** 2; }
   /** What to do now, in words. */
-  get hint() { const g = this.c.m.course![this.gate]; if (g?.live) return this.pushing ? `밀어 세우는 중 ${Math.round(traffic.v * 3.6)} km/h` : this.hold > 0 ? `제동 거는 중 ${Math.round((this.hold / CHASE.hold) * 100)}%` : this.gate ? g.text! : `${g.text} · ${Math.round(Math.hypot(g.x - this.suit.pos.x, g.y - this.suit.pos.y, g.z - this.suit.pos.z))} m`; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
+  get hint() { if (this.job) return this.done ? '' : this.job.hint; const g = this.c.m.course![this.gate]; if (g?.live && !g.scan) return this.pushing ? `밀어 세우는 중 ${Math.round(traffic.v * 3.6)} km/h` : this.hold > 0 ? `제동 거는 중 ${Math.round((this.hold / CHASE.hold) * 100)}%` : this.gate ? g.text! : `${g.text} · ${Math.round(Math.hypot(g.x - this.suit.pos.x, g.y - this.suit.pos.y, g.z - this.suit.pos.z))} m`; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : this.c.kind === 'check' ? g.text! : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
   /** After every physics step. 'ring' / 'miss': one more behind; 'back': put the suit at `place()`. */
-  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | 'fail' | null {
+  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | 'lost' | 'fail' | null {
     if (this.done || this.failed) return null;
-    this.t += DT; if (this.c.kind === 'train') return this.chase(); const g = this.gate, m = this.missed, s = this.suit;
+    this.t += DT; if (this.job) return this.work(this.job); if (this.c.kind === 'train') return this.chase(); const g = this.gate, m = this.missed, s = this.suit;
     if (this.back > 0) { this.back -= DT; if (this.back > 0) return null; this.back = 0; return 'back'; }
-    if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm' && this.c.kind !== 'search')) this.crashes++; // he picks himself up where he is (user, 2026-12-31): the lost time is the price
+    if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm' && this.c.kind !== 'check' && this.c.kind !== 'search')) this.crashes++; // he picks himself up where he is (user, 2026-12-31): the lost time is the price
     const lid = this.lid; if (lid !== null) { this.seen = Math.max(0, this.seen + (s.pos.y > lid ? DT / SEEN : -DT / 3)); if (this.seen >= 1) { this.seen = 0; this.caught++; this.back = BACK; return 'seen'; } }
     this.track.tick(); if (this.gate === g) return null;
     const miss = this.missed > m; if (miss) this.t += PENALTY;

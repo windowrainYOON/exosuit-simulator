@@ -5,7 +5,7 @@ import type { RaceMap } from './race';
 export const TESSA = { name: '테사', title: 'TESSA' };
 /** mission: one of COURSES. brief: on its board; go: at the start; at: once so many gates are behind; done: on the result; lost: after a failure. */
 export interface Step { mission: string; brief: string; go: string; at?: Record<number, string>; done: string; lost?: string }
-export interface Chapter { name: string; map: RaceMap | 'sky'; intro: string[]; steps: Step[]; end: string }
+export interface Chapter { name: string; map: RaceMap; intro: string[]; steps: Step[]; end: string }
 export const STORY: Chapter[] = [
   { name: '시험 비행', map: 'manhattan', intro: ['안녕하세요, 조종사님. 슈트 보조 인공지능 테사입니다.', '오늘은 뉴욕에서 시험 비행을 합니다. 첫 지점을 지도에 표시했어요.'], steps: [
     { mission: 'midtown', brief: '첫 시험입니다. 거리 사이를 한 바퀴 돌면서 슈트의 반응을 재겠습니다. 기록은 제가 할게요.', go: '계측을 시작합니다. 편하게 날아 보세요.', at: { 4: '타임스스퀘어예요. 전광판에 한눈팔지 마시고요.', 12: '좋아요. 5번가를 따라 공원으로 돌아갑니다.' }, done: '반응 속도가 예상보다 좋네요. 이제 더 높은 곳에서 해 볼까요?' },
@@ -27,7 +27,14 @@ export const STORY: Chapter[] = [
     { mission: 'nest', brief: '도시에 숨어 있던 드론이 모두 떠올랐습니다. 놀이공원 쪽부터 정리하죠.', go: '대관람차 옆에 두 대!', at: { 4: '경기장 위에 세 대 더 있어요.', 6: '마지막은 원자로 위입니다. 조심하세요.' }, done: '조용해졌습니다. 이제 연구소 안의 주 단말기에 접근할 수 있어요.' },
     { mission: 'fence', brief: '연구소의 감시 장치는 아직 살아 있습니다. 강을 따라 낮게 돌아 뒤편으로 들어가 주세요.', go: '강 위로 낮게요.', at: { 7: '연구소 쪽으로 꺾습니다. 거의 다 왔어요.' }, done: '찾았습니다. 명령은 하늘에서 왔어요. 사람 없이 며칠째 날고 있는 여객기 한 대. 그게 본부입니다.' },
   ], end: '구름 위로 올라가야 해요. 슈트를 손봐 둘게요.' },
-  { name: '구름 위의 본부', map: 'sky', intro: [], steps: [], end: '' },
+  { name: '구름 위의 본부', map: 'sky', intro: ['고도 만 미터입니다. 저 여객기, 응답이 없어요. 조종석도 비어 있습니다.', '여객기와 같은 속도로 붙어 날고 있어요. 지도에 첫 지점을 표시했습니다.'], steps: [
+    { mission: 'skyring', brief: '먼저 가까이 붙는 연습부터 하죠. 날개 밑과 엔진 사이, 꼬리 뒤를 지나갑니다. 엔진 바로 뒤는 바람이 밀어내니 조심하세요.', go: '날개 밑으로 들어갑니다.', at: { 6: '엔진 뒤는 피하세요. 뜨거워요.', 18: '거의 한 몸처럼 나네요.' }, done: '좋아요. 이제 겉을 자세히 보죠. 신호가 어디서 나오는지 찾아야 해요.' },
+    { mission: 'skycheck', brief: '여객기 여덟 곳을 가까이서 살펴봐 주세요. 제가 하나씩 읽어 볼게요.', go: '오른쪽 날개 끝부터요.', at: { 3: '조종석이에요. 역시 아무도 없습니다.', 7: '마지막은 꼬리 꼭대기예요. 안테나가 있을 거예요.' }, done: '찾았어요. 꼬리의 안테나가 명령을 보내고 있습니다. 어, 짐칸 문이 열리는데요?' },
+    { mission: 'skydrop', brief: '기록 장치가 든 상자들을 버리려고 해요! 증거가 구름 속으로 사라지기 전에 붙잡아 동체 위에 올려 주세요.', go: '떨어집니다! 쫓아가세요!', at: { 1: '하나 잡았어요. 다음 상자가 옵니다.' }, done: '기록을 읽었어요. 오래전에 끝난 실험의 자동 프로그램이 혼자서 명령을 되풀이하고 있었네요.' },
+    { mission: 'skyace', brief: '우리를 알아챘습니다. 제트 드론이 떴어요. 날개와 엔진 사이로 도망칠 테니 바짝 붙으세요.', go: '두 대가 먼저 옵니다.', at: { 2: '세 대 더요. 이번엔 뒤쪽입니다.' }, done: '전부 떨어뜨렸어요. 그런데 프로그램이 마지막 명령을 내렸습니다. 여객기째로 없애라고요.' },
+    { mission: 'skyguard', brief: '남은 드론이 모두 여객기로 날아듭니다. 여기서 떨어지면 아래 도시가 위험해요. 끝까지 지켜 주세요.', go: '옵니다. 제가 가장 가까운 쪽을 표시할게요.', at: { 3: '마지막 무리예요!' }, done: '막았습니다. 이제 프로그램을 끌 차례예요. 직접 연결해야 합니다.', lost: '여객기가 못 버텼어요. 다시 해 봐요.' },
+    { mission: 'skydeck', brief: '등판의 다섯 곳에 내려 주세요. 발이 닿을 때마다 제가 하나씩 꺼 나가겠습니다. 마지막은 조종석 바로 뒤예요.', go: '가운데 등판부터요. 살살 내려앉으세요.', at: { 4: '하나 남았어요. 조종석 뒤입니다.' }, done: '꺼졌습니다. 여객기는 제가 가까운 공항으로 데려갈게요. 드론도, 열차도, 도시도 이제 조용하네요.' },
+  ], end: '시험 비행 결과는 합격입니다, 조종사님. 돌아가면 충전 좀 시켜 주세요.' },
 ];
 /** All steps in order. */
 export const STEPS = STORY.flatMap((c, k) => c.steps.map((s, i) => ({ ...s, chapter: k, i, of: c.steps.length })));

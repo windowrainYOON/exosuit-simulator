@@ -13,6 +13,7 @@ import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { CanyonLand, readHeights } from './canyon/land';
 import { layRail } from './canyon/line';
 import { solids as railway, traffic } from './canyon/train';
+import { boxesOf } from './sky/craft';
 import { HillLand } from './ruins/land';
 
 const raw = readFileSync('public/city/nyc.bin'), city = [...readCity(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer)].filter((b) => Math.abs(b.x) < 1200 && b.z > -200 && b.z < 2600);
@@ -22,29 +23,30 @@ const plan = JSON.parse(readFileSync('public/ruins/layout.json', 'utf8')), hills
 const ruins = boxes(JSON.parse(readFileSync('public/ruins/props.json', 'utf8')), plan);
 const near = (x: number, z: number, all = city as { x: number; z: number; hx: number; hz: number; h: number }[]) => all.filter((b) => Math.abs(b.x - x) < b.hx + 200 && Math.abs(b.z - z) < b.hz + 200);
 
+const craft = boxesOf(JSON.parse(readFileSync('public/sky/jumbo.json', 'utf8')));
 /** A player who looks a little ahead along the way. fast: m/s on the straights. */
 export function fly(c: Course, fast: number, hand: (p: Pose) => Pose = (p) => p, max = 400) {
   const s = new Suit(), at = c.m.start.at!, g = c.m.course!, dry = c.map === 'canyon', log: string[] = []; if (dry) s.land = land; else if (c.map === 'ruins') s.land = hills; stage(s, c.m.start, at[0], at[1], at[2]); const r = new Run(c, s); let n = 0;
   for (; !r.done && r.t < max; n++) {
-    if (n % 12 === 0 && !dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'ruins' ? ruins : city);
+    if (n % 12 === 0 && !dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'sky' ? craft : c.map === 'ruins' ? ruins : city);
     if (c.map === 'canyon' && n % 2 === 0) s.obstacles = railway(s.pos.x, s.pos.y, s.pos.z, 90);
     const p = pilot(r, s, fast);
     const c0 = r.crashes; s.step({ ...ZERO_INPUT, ...hand(p) }); { const q = g[r.gate]; if (q?.foes && Math.hypot(s.pos.x - q.x, s.pos.z - q.z) < 300 && n % 180 === 0) r.track.l.kills++; } const ev = r.tick();
     if (r.crashes > c0) log.push(`crash@${r.t.toFixed(0)} gate ${r.gate} ${s.pos.toArray().map(Math.round)}`); if (ev === 'seen') log.push(`seen@${r.t.toFixed(0)} gate ${r.gate}`); if (ev === 'miss') log.push(`miss ${r.gate - 1}@${r.t.toFixed(0)}`);
-    if (ev === 'back') { const st = r.place(); stage(s, st, st.at![0], st.at![1], st.at![2]); if (!dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'ruins' ? ruins : city); r.placed(); }
+    if (ev === 'back') { const st = r.place(); stage(s, st, st.at![0], st.at![1], st.at![2]); if (!dry) s.obstacles = near(s.pos.x, s.pos.z, c.map === 'sky' ? craft : c.map === 'ruins' ? ruins : city); r.placed(); }
   }
   return { r, log };
 }
 
 describe('time attack', () => {
-  for (const c of COURSES) {
+  for (const c of COURSES.filter((q) => q.map !== 'sky')) {
     if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train') it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
       const g = c.m.course!, bad: string[] = [];
       g.forEach((q, i) => {
         if (q.kind === 'spot') { if (Math.abs((c.map === 'canyon' ? land.at(q.x, q.z) : c.map === 'ruins' ? hills.at(q.x, q.z) : 0) - q.y) > 1) bad.push('place off the ground'); return; }
         if (c.map === 'canyon') { for (let a = 0; a < 6.28; a += 0.4) { const u = Math.cos(a) * q.r, x = q.x + Math.cos(q.yaw) * u, z = q.z - Math.sin(q.yaw) * u; if (land.at(x, z) > q.y + Math.sin(a) * q.r - 3) { bad.push(`ring ${i} in the rock`); break; } } return; }
         if (c.map === 'ruins' && hills.at(q.x, q.z) > q.y - q.r - 3) bad.push(`ring ${i} in the hill`);
-        for (const b of c.map === 'ruins' ? ruins : city) { if (b.h < q.y - q.r) continue; const nx = Math.cos(q.yaw), nz = -Math.sin(q.yaw); for (const u of [-q.r, 0, q.r]) if (Math.abs(q.x + nx * u - b.x) < b.hx && Math.abs(q.z + nz * u - b.z) < b.hz) bad.push(`ring ${i} at ${u}`); } });
+        for (const b of c.map === 'sky' ? craft : c.map === 'ruins' ? ruins : city) { if (b.h < q.y - q.r) continue; const nx = Math.cos(q.yaw), nz = -Math.sin(q.yaw); for (const u of [-q.r, 0, q.r]) if (Math.abs(q.x + nx * u - b.x) < b.hx && Math.abs(q.z + nz * u - b.z) < b.hz) bad.push(`ring ${i} at ${u}`); } });
       expect(bad).toEqual([]);
     });
     if (!c.kind) it(`${c.id}: a clean run at 85, 70 and 40 m/s is worth gold, at least silver, and bronze`, () => {

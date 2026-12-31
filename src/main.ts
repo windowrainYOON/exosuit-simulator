@@ -8,8 +8,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
-import { RaceUI } from './raceui';
+import { armed, RaceUI } from './raceui';
 import { Story } from './storyui';
+import type { Sky } from './sky/sky';
+import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, idle, jets, SEA, send, step as jetStep } from './sky/craft';
 import { MapUI } from './mapui';
 import { at as railAt, STATION } from './canyon/line';
 import { traffic as trainNow } from './canyon/train';
@@ -50,9 +52,9 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 // Look of the Manhattan map: 'lite' / 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
 // 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
 const params = new URLSearchParams(location.search);
-const mapName = (['blocks', 'canyon', 'ruins'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['blocks', '연습장']];
+const mapName = (['blocks', 'canyon', 'ruins', 'sky'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도'], ['blocks', '연습장']];
 /** Maps without lessons, times of day and weather. */
-const wild = mapName === 'canyon' || mapName === 'ruins';
+const wild = mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 const gfxAsked = params.get('gfx') ?? store.get('gfx') ?? 'auto', gfxAuto = mapName !== 'blocks' && !['lite', 'low', 'high', 'old'].includes(gfxAsked);
 let gfxStep = mapName === 'blocks' || gfxAsked === 'old' ? OLD : gfxAsked === 'low' ? PHONE : gfxAsked === 'lite' ? LITE : gfxAsked === 'high' ? 0 : remembered(store.get('gfxStep4'), Date.now()) ?? (mobile ? PHONE : 0);
@@ -86,7 +88,7 @@ const scene = new THREE.Scene();
 const sky = new THREE.Color(0x9fb4c8);
 scene.background = sky;
 scene.fog = new THREE.Fog(sky, 200, 1800);
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, mapName === 'canyon' ? 20000 : 6000); // far: sniper locks out to 5 km
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, mapName === 'canyon' || mapName === 'sky' ? 20000 : 6000); // far: sniper locks out to 5 km
 const hemi = new THREE.HemisphereLight(0xffffff, 0x445544, 2.5);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -125,6 +127,7 @@ let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
 const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
 let mapPicture: CanvasImageSource | null = null;
+let air: Sky | null = null, washed = 0; // the sky map
 let siteSolids: Building[][] = []; // ruins: the marks of the survey
 let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => []; // the canyon's: big stones, bridges, cars of the train
 /** The light on the suit and everything else that is not the city. */
@@ -137,7 +140,13 @@ const cityLight = () => {
   sun.position.copy(c.sunDir).multiplyScalar(200); sun.color.setRGB(...l.sun);
   hemi.color.setRGB(...l.sky); hemi.groundColor.setRGB(...l.ground);
 };
-if (land) {
+if (mapName === 'sky') {
+  ground.visible = gridLines.visible = false; buildings.push(...boxesOf(await fetch(`${import.meta.env.BASE_URL}sky/jumbo.json`).then((r) => r.json())));
+  buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = air = null; city = air = await (await import('./sky/sky')).createSky(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); (scene.fog as THREE.Fog).near = 20000; (scene.fog as THREE.Fog).far = 60000; };
+  await buildCity(); idle();
+  const credit = document.createElement('div'); credit.innerHTML = 'airliner: <a href="https://github.com/FGMEMBERS/747-8i" target="_blank" rel="noopener">FlightGear 747-8</a> (<a href="https://github.com/windowrainYOON/exosuit-simulator/tree/main/public/sky" target="_blank" rel="noopener">GPL 2.0, modified</a>)'; credit.className = 'credit';
+  credit.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(credit);
+} else if (land) {
   ground.visible = gridLines.visible = false; waterAt = (x, z) => land.water(x, z);
   buildCity = async () => { const { look } = STEPS[gfxStep]; city?.dispose(); city = null; const c = await createCanyon(renderer, scene, look === 'high' ? 'high' : look === 'lite' ? 'lite' : 'low'); city = c; boulders = c.solids; if (post) post.strength = look === 'lite' ? 0 : 1; cityLight(); };
   await buildCity();
@@ -516,8 +525,9 @@ function tendRaid(dt: number) {
   for (let k = 0; k < n; k++) { wave.sent++; placeRaider(free[k]); respawnAt[free[k]] = 0; } wave.wait = 11;
 }
 /** An alarm: its drones circle the place, in sight from afar. */
-let callAt: Gate | null = null;
+let callAt: Gate | null = null, callN = 0; // callN: groups of jets so far
 function placeCall(g: Gate) {
+  if (air) { callAt = g; jets.forEach((j) => (j.on = false)); for (let k = 0; k < g.foes!; k++) { let l = (k + callN) % 4, at = 0.1; for (let q = 0; q < 1; q += 0.1) { send(k, l, q, 34 + 2 * callN); if (jets[k].pos.distanceTo(suit.pos) > 90 && jets[k].pos.distanceTo(suit.pos) < 190) { at = q; break; } } send(k, l, at, 32 + 2 * callN); } callN++; return; }
   callAt = g; for (let k = 0; k < g.foes!; k++) { const a = (k / g.foes!) * Math.PI * 2; enemies[k].set(g.x + Math.sin(a) * 26, g.y + (k % 2 ? 5 : -3), g.z + Math.cos(a) * 26); respawnAt[k] = 0; easy[k] = 0.25; drones.place(k, enemies[k], star, k % 3 === 2 ? 'lifter' : 'quad'); drones.list[k].easy = 0.25; }
 }
 function tendCall() {
@@ -573,7 +583,16 @@ function tendDrill(dt: number) {
 }
 // Each kind moves in its own way (drones/fly.ts), at about 100 km/h in the air and 40 on the road; far from the suit they turn back
 // toward it, past 5 km they reappear near it (so most stay around the player). Film drones come to the player by themselves, not while a lesson is flown.
+/** Up there the targets are the jets: where they are, and in free flight again and again. */
+function jetTargets(dt: number) {
+  for (let i = 0; i < enemies.length; i++) {
+    const j = jets[i]; if (!j) { enemies[i].set(0, -1000, 0); continue; } if (!race.run?.job) jetStep(j, dt);
+    if (!j.on && !race.on && !drill && respawnAt[i] && performance.now() > respawnAt[i]) { respawnAt[i] = 0; send(i, i % 4, Math.random(), 30 + (i % 3) * 5); }
+    if (j.on) { enemies[i].copy(j.pos); drones.list[i].pos.copy(j.pos); drones.list[i].vel.copy(j.vel); easy[i] = 0.5; } else if (enemies[i].y > 0) { enemies[i].set(0, -1000, 0); locked.delete(i); detected.delete(i); }
+  }
+}
 function moveEnemies(dt: number) {
+  if (air) { jetTargets(dt); return; }
   tendDrill(dt);
   const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z); const ray = aimRay(); star.rise = ray.y / Math.max(0.2, Math.hypot(ray.x, ray.z));
   enemies.forEach((e, i) => {
@@ -725,8 +744,8 @@ function kill(i: number, by: Kind) {
   const near = 1 - enemies[i].distanceTo(suit.pos) / 220; if (near > 0) shotCam.shoot('blast', Math.random() < 0.5 ? 1 : -1, near); // a hit close by is felt
   if (by === 'missile' || by === 'rocket') buzz(0.25 + 0.6 * Math.max(0, near), 0.4, 160); // the beams' own kick is felt already
   const at = enemies[i].clone();
-  training.hit(by); race.hit(); if (drill) drillKills++;
-  const wreck = drones.renderer ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
+  training.hit(by); race.hit(i); if (air) jets[i].on = false; if (drill) drillKills++;
+  const wreck = drones.renderer && !air ? drones.crash(i, suit.pos, by === 'missile' || by === 'rocket', by !== 'missile' && by !== 'rocket') : null;
   if (by !== 'missile' && by !== 'rocket' && wreck) audio?.turn('boom', { ...heard(at), g: 0.6, r: 1.35 }); // burnt through: a smaller, sharper burst
   if (by === 'missile' || by === 'rocket' || !wreck) explode(at, by === 'rocket' ? 8 : by === 'missile' ? 5 : 3);
   if (!calmMotion && killT > KILL.gap) { killT = 0; killAt = wreck?.pos ?? at; }
@@ -948,7 +967,7 @@ let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama stat
 /** The canyon's start: over the river, the red walls ahead. */
 const CANYON = { x: 0, up: 330, z: 0, heading: 2.6 };
 function resetAll() {
-  suit.reset(); pcAnew = true; suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9;
+  suit.reset(); pcAnew = true; suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9; if (mapName === 'sky') { suit.pos.set(HOME[0], HOME[1], HOME[2]); suit.heading = suit.look = suit.lastLook = HOME[3]; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), HOME[3]); }
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -1035,7 +1054,7 @@ function fit() {
 function audioRole() { const a = (navigator as Navigator & { audioSession?: { type: string } }).audioSession; if (a) try { a.type = sound.on ? 'playback' : 'ambient'; } catch { /* older iOS */ } }
 function startAudio() {
   if (audio) return; audioRole();
-  audio = new Sound(new AudioContext({ latencyHint: 'interactive' }), mapName === 'canyon' || mapName === 'ruins' ? mapName : 'city'); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
+  audio = new Sound(new AudioContext({ latencyHint: 'interactive' }), mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky' ? mapName : 'city'); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
 }
 // Phones stop the sound on a call or a locked screen: any touch wakes it.
 // iOS takes only the end of a touch for a press that may start sound, so every kind is listened to.
@@ -1442,7 +1461,7 @@ const training: Training = new Training({
 const story = new Story({ store, map: mapName });
 const race: RaceUI = new RaceUI({
   story, suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
-  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(c.kind === 'alarm' ? 'call' : 'calm'); slow = false; shot = look = null; }, end: () => setDrill(null), buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
+  call: placeCall, begin: (c) => { training.end(); callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { idle(); respawnAt.fill(0); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
 const mapUI = new MapUI({
@@ -1450,6 +1469,10 @@ const mapUI = new MapUI({
   rail: () => { if (!land) return []; const o: [number, number][] = []; for (let s = 0; s <= STATION; s += 40) { const p = railAt(s).p; o.push([p[0], p[2]]); } return o; },
   run: () => race.run, open: (c) => race.show(true, null, c), story, paused: () => paused, pause: (v) => (paused = v), store, say,
 });
+/** The clouds have him, or he is far behind: beside the airliner again. */
+function backUp() {
+  const v = race.run && !race.run.done ? race.run : null; suit.mode = 'hover'; suit.vel.set(0, 0, 0); suit.pos.set(HOME[0], HOME[1], HOME[2]); suit.free.copy(suit.pos); suit.heading = suit.look = suit.lastLook = HOME[3]; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), HOME[3]); camYaw = lastHeading = HOME[3]; camOff.set(0, 3, -8).applyAxisAngle(Y, HOME[3]); pcAnew = true; recenterTouch(); if (v && !v.job) v.placed(); say('여객기 옆으로 돌아왔습니다');
+}
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
 function startOver() { if (race.on) { race.start(); return; } if (wild) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
 const course = new CourseView(scene);
@@ -1626,6 +1649,7 @@ function frame(now: number) {
       airbrake.step(DT, suit);
       const push = thrustFeel.step(DT, suit);
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
+      if (air) { washed = blow(suit, DT, now / 1000); if (washed > 0.05) landShake = Math.max(landShake, 0.10 * washed); if (suit.pos.y < FLOOR || Math.hypot(suit.pos.x, suit.pos.z) > 3500) backUp(); }
       training.tick(); race.tick();
       if (suit.jumped) perform('jump', 'Jump_Start', { rate: 1.6, fast: suit.running }); // the clip's air time squeezed into the ~0.8 s jump
       if (suit.jumpLanded) audio?.play('land', { g: 0.7, r: 1.08 }), perform('jumpLand', 'Jump_Land'), body.beat('land', 0.6);
@@ -1661,7 +1685,7 @@ function frame(now: number) {
   if (!paused) {
     updateSpray(real * ts);
     // Vapour cone only while accelerating through 300-310 km/h (not when slowing, not outside the band).
-    const on = suit.mode === 'cruise' && suit.throttle > 0.05 && speed > lastSpeed && speed > 300 / 3.6 && speed < 310 / 3.6, d = tmp.copy(suit.vel).divideScalar(Math.max(speed, 1));
+    const gains = suit.throttle > 0.05 && speed > lastSpeed, on = air ? suit.mode === 'cruise' && airspeed(suit.vel) > CONE : suit.mode === 'cruise' && gains && speed > 300 / 3.6 && speed < 310 / 3.6, d = tmp.copy(suit.vel); if (air) d.z += FLOW; d.normalize(); if (speed < 1 && !air) d.set(0, 0, 0);
     lastSpeed = speed;
     if (on && !coneOn && fx.cone.strength < 0.02) { // forming: the pressure ring breaks off
       fx.cone.ring(suit.pos, d);
@@ -1670,7 +1694,7 @@ function frame(now: number) {
     }
     coneOn = on;
     const pull = suit.mode === 'cruise' ? THREE.MathUtils.smoothstep(suit.pullG, 3, 5.5) * THREE.MathUtils.smoothstep(speed, 40, 70) : 0; // hard pull: a cloud over the back
-    fx.cone.set(suit.pos, d, tmp2.set(0, 0, -1).applyQuaternion(suit.q), on, pull);
+    fx.cone.set(suit.pos, d, tmp2.set(0, 0, -1).applyQuaternion(suit.q), on, pull, air && !gains ? 0.38 : 1);
   }
   suitObj.position.copy(suit.pos);
   suitObj.quaternion.copy(suit.q);
@@ -2365,16 +2389,16 @@ function frame(now: number) {
   }
 
   drawHud(att.pitch, att.roll, suit.mode === 'ground' ? (360 - ((suit.look * 57.3) % 360)) % 360 : att.hdg,
-    [(speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
-    [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`], suit.mode === 'ground' ? null : flightPath(att.nose, att.up, suit.vel));
+    [(air ? airspeed(suit.vel) : speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
+    [air ? (suit.pos.y + SEA).toFixed(0) : suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`], suit.mode === 'ground' ? null : flightPath(att.nose, att.up, suit.vel));
   drawTargets();
   feel(now, ratio, speed);
   // Speed: streaks rush past the camera along the relative wind, and the screen edges wash out, from ~110 km/h.
-  const sp = THREE.MathUtils.clamp((speed - 30) / 70, 0, 1);
+  const sp = air ? 0.3 + 0.7 * THREE.MathUtils.clamp((speed - 15) / 70, 0, 1) : THREE.MathUtils.clamp((speed - 30) / 70, 0, 1);
   (streaks.material as THREE.LineBasicMaterial).opacity = 0.45 * sp;
   streaks.visible = sp > 0.01 && !paused;
   if (streaks.visible) {
-    const vc = suit.vel.clone().applyQuaternion(camera.quaternion.clone().invert());
+    const vc = suit.vel.clone().add(air ? new THREE.Vector3(0, 0, 45) : new THREE.Vector3()).applyQuaternion(camera.quaternion.clone().invert());
     const pa = streaks.geometry.attributes.position as THREE.BufferAttribute;
     streakP.forEach((p, i) => {
       p.addScaledVector(vc, -real * ts);
@@ -2399,13 +2423,14 @@ function frame(now: number) {
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
   course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion);
-  drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
+  if (!air) drones.draw(alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (city && post) {
     // the eye: how sunny is it where one looks?
     camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1 + landY(tmp2.x, tmp2.z)); sunny += city.sunAt(tmp2); w++; }
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
     city.weather(paused ? 0 : real * ts, camera);
+    if (air) { air.put(race.run?.job?.crate?.p ?? null); post.heat(calmMotion ? null : air.hot(camera), new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorldInverse), camera, now / 1000); }
     city.look(camera); post.render(scene, camera, now / 1000); city.looked();
   } else renderer.render(scene, camera);
 

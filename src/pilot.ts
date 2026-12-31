@@ -7,7 +7,8 @@ import { traffic } from './canyon/train';
 
 const push = (e: number) => Math.sign(e) * Math.min(1, 0.04 + Math.abs(e * 4) ** 0.6), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), cl = (x: number, m = 1) => Math.max(-m, Math.min(m, x));
 /** Straight to a place at height `up` over the roofs, then stopped above it, then down (land) or waiting there. */
-function visit(s: Suit, x: number, y: number, z: number, land: boolean, up: number, low: boolean): Pose {
+function visit(s: Suit, x: number, y: number, z: number, land: boolean, up: number, low: boolean, lift = false): Pose { if (lift && land && s.mode === 'hover' && s.pos.y < y + 6 && Math.hypot(x - s.pos.x, z - s.pos.z) > 4) return { lx: -0.5, rx: 0.5 }; // up off the back first
+ 
   const dx = x - s.pos.x, dz = z - s.pos.z, d = Math.hypot(dx, dz), v = s.vel.length(), hv = Math.hypot(s.vel.x, s.vel.z);
   if (s.mode === 'ground') return d < 8 && land ? {} : { to: 1 };
   if (s.mode === 'cruise') {
@@ -17,7 +18,7 @@ function visit(s: Suit, x: number, y: number, z: number, land: boolean, up: numb
   }
   const h = s.heading, f = dx * Math.sin(h) + dz * Math.cos(h), l = dx * Math.cos(h) - dz * Math.sin(h), vf = s.vel.x * Math.sin(h) + s.vel.z * Math.cos(h), vl = s.vel.x * Math.cos(h) - s.vel.z * Math.sin(h);
   if (d > 130 && !low) { const e = wrap(Math.atan2(dx, dz) - h); if (s.pos.y < up - 15) return { lx: -1, rx: 1 }; if (Math.abs(e) > 0.3) return { ly: -cl(-e, 0.7), ry: cl(-e, 0.7) }; return { ly: -1, ry: -1 }; }
-  const go = cl((cl(f * 0.25, 14) - vf) * 0.12, 0.6), left = cl((cl(l * 0.25, 9) - vl) * 0.12, 0.6), want = d < 7 || (land && s.pos.y < y + 20 && d < 12) ? (land ? -Math.min(20, 1.4 + (s.pos.y - y) * 0.3) : cl((y - s.pos.y) * 0.5, 12)) : 0, climb = cl((want - s.vel.y) * 0.2, 0.55);
+  const go = cl((cl(f * 0.25, 14) - vf) * 0.12, 0.6), left = cl((cl(l * 0.25, 9) - vl) * 0.12, 0.6), want = lift && !land ? cl((y - s.pos.y) * 0.5, 12) : d < (lift ? 3.4 : 7) || (land && s.pos.y < y + 20 && d < 12 && !lift) ? (land ? -Math.min(20, 1.4 + (s.pos.y - y) * 0.3) : cl((y - s.pos.y) * 0.5, 12)) : 0, climb = cl((want - s.vel.y) * 0.2, 0.55);
   return { ly: -go, ry: -go, lx: cl(left - climb), rx: cl(left + climb) };
 }
 /** Along the railway beside the wanted car, then ahead of the engine and onto its nose. */
@@ -31,7 +32,7 @@ function hunt(r: Run, s: Suit, fast: number): Pose {
 /** What the hands do now. fast: m/s on the straights. */
 export function pilot(r: Run, s: Suit, fast: number): Pose {
   const c = r.c, at = c.m.start.at!, g = c.m.course!, way = [{ x: at[0], y: c.m.start.y, z: at[1] }, ...g]; if (r.done) return {}; if (c.kind === 'train') return hunt(r, s, fast);
-  { const q = g[r.gate]; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.kind === 'low' ? q.y + 40 : c.pool ? (c.map === 'canyon' ? 560 : 460) : c.kind === 'search' ? (q.y > 140 || s.pos.y > 200 ? 380 : 150) : Math.max(q.y, c.map === 'canyon' ? 600 : 450), c.id === 'low'); }
+  { const q = g[r.gate]; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.map === 'sky' ? q.y + (q.scan ? 0 : 14) : c.kind === 'low' ? q.y + 40 : c.pool ? (c.map === 'canyon' ? 560 : 460) : c.kind === 'search' ? (q.y > 140 || s.pos.y > 200 ? 380 : 150) : Math.max(q.y, c.map === 'canyon' ? 600 : 450), c.id === 'low', c.map === 'sky'); }
   const i = r.gate, v = s.vel.length(); let left = 8 + v * 0.55, k = i, px = s.pos.x, py = s.pos.y, pz = s.pos.z; const a = way[i];
   // the point `left` m further along the line of the rings, from the nearest point of the present stretch
   { const b = g[k], dx = b.x - a.x, dz = b.z - a.z, u = cl(((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz)), q = Math.max(0, u); px = a.x + dx * q; pz = a.z + dz * q; py = a.y + (b.y - a.y) * q; }

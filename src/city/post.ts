@@ -32,8 +32,17 @@ export class Post {
   private up = pass(/* glsl */ `uniform sampler2D uT; uniform vec2 uPx; uniform float uK;
     void main() { vec2 h = uPx; vec3 c = texture2D(uT, vUv + vec2(-h.x * 2.0, 0.0)).rgb + texture2D(uT, vUv + vec2(h.x * 2.0, 0.0)).rgb + texture2D(uT, vUv + vec2(0.0, h.y * 2.0)).rgb + texture2D(uT, vUv + vec2(0.0, -h.y * 2.0)).rgb;
       c += (texture2D(uT, vUv + vec2(-h.x, h.y)).rgb + texture2D(uT, vUv + h).rgb + texture2D(uT, vUv - h).rgb + texture2D(uT, vUv + vec2(h.x, -h.y)).rgb) * 2.0; gl_FragColor = vec4(c / 12.0 * uK, 1.0); }`, { uT: { value: null }, uPx: { value: new THREE.Vector2() }, uK: { value: 1 } });
-  private last = pass(/* glsl */ `uniform sampler2D uT, uB; uniform vec2 uPx; uniform float uOn, uSharp, uTime;
+  private last = pass(/* glsl */ `uniform sampler2D uT, uB; uniform vec2 uPx; uniform float uOn, uSharp, uTime, uHot, uClock; uniform vec4 uHeat[4]; uniform vec3 uAft; uniform vec2 uLens;
+    // hot air behind engines (the sky map): where the eye's ray passes one of the plumes, what is seen there trembles
+    vec2 tremble() {
+      vec3 d = normalize(vec3((vUv * 2.0 - 1.0) * uLens, -1.0)); vec2 o = vec2(0.0);
+      for (int i = 0; i < 4; i++) { vec3 w = uHeat[i].xyz; float b = dot(d, uAft), dw = dot(d, w), aw = dot(uAft, w), k = max(1.0 - b * b, 1e-3), s = clamp((b * dw - aw) / k, 0.0, 34.0), t = max(dw + s * b, 0.0), r = length(w + uAft * s - d * t);
+        float a = uHeat[i].w * smoothstep(1.5 + s * 0.06, 0.2, r) * (1.0 - smoothstep(10.0, 34.0, s)) * smoothstep(0.0, 1.2, s); if (a <= 0.0 || t < 0.5) continue;
+        vec3 p = d * t; float q = s * 1.9 - uClock * 38.0; o += a / max(t, 5.0) * vec2(sin(q + p.y * 3.1 + sin(q * 0.37) * 2.0), sin(q * 1.31 + p.x * 2.7 + 1.7)) * 0.050; }
+      return o;
+    }
     void main() {
+      vec2 vUv = vUv; if (uHot > 0.0) vUv += tremble();
       vec3 c = texture2D(uT, vUv).rgb;
       if (uSharp > 0.0) { // contrast adaptive: more where there is little to begin with, so edges do not ring
         vec3 n = texture2D(uT, vUv + vec2(0.0, uPx.y)).rgb, s = texture2D(uT, vUv - vec2(0.0, uPx.y)).rgb, e = texture2D(uT, vUv + vec2(uPx.x, 0.0)).rgb, w = texture2D(uT, vUv - vec2(uPx.x, 0.0)).rgb;
@@ -44,7 +53,9 @@ export class Post {
       vec2 q = vUv - 0.5; c *= 1.0 - 0.22 * smoothstep(0.25, 0.85, dot(q, q) * 2.0);
       float r = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uTime, vec2(0.06711056, 0.00583715)))) - 0.5; c += r * (0.006 + 0.014 * (1.0 - c) * step(0.001, uOn));
       gl_FragColor = vec4(c, 1.0);
-    }`, { uT: { value: null }, uB: { value: null }, uPx: { value: new THREE.Vector2() }, uOn: { value: 1 }, uSharp: { value: 0.1 }, uTime: { value: 0 } });
+    }`, { uT: { value: null }, uB: { value: null }, uPx: { value: new THREE.Vector2() }, uOn: { value: 1 }, uSharp: { value: 0.1 }, uTime: { value: 0 }, uHot: { value: 0 }, uClock: { value: 0 }, uHeat: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uAft: { value: new THREE.Vector3() }, uLens: { value: new THREE.Vector2(1, 1) } });
+  /** Hot air: where four plumes begin (seen from the camera, w: how strong), which way they go, s. null: none. */
+  heat(at: THREE.Vector4[] | null, aft?: THREE.Vector3, camera?: THREE.PerspectiveCamera, clock = 0) { const u = this.last.uniforms; u.uHot.value = at?.some((h) => h.w > 0) ? 1 : 0; if (!at || !camera) return; at.forEach((h, i) => u.uHeat.value[i].copy(h)); u.uAft.value.copy(aft!); u.uClock.value = clock % 100; const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / camera.zoom; u.uLens.value.set(t * camera.aspect, t); }
   constructor(private renderer: THREE.WebGLRenderer, samples: number, private levels = 5) {
     this.quad.frustumCulled = false;
     this.rt = new THREE.WebGLRenderTarget(4, 4, { samples, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, stencilBuffer: false });

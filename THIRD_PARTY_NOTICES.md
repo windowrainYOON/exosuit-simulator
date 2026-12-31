@@ -70,3 +70,7 @@ SOFTWARE.
 ## Sounds
 
 - `public/sounds/`: made from recordings by Kenney, rubberduck, felix.blume, gluckose, chainsaw_dinner_party and The Motion Monkey and from OpenGameArt packs (all CC0 1.0) and gezortenplotz (`city.mp3`), alex36917 (`rain.mp3`) and Teh_Bucket (`charge.mp3`, with the authors named in `public/sounds/CREDITS.md`), all Creative Commons Attribution. List with links: `public/sounds/CREDITS.md`.
+
+## Airliner of the sky map
+
+`public/sky/jumbo*` and `scripts/sky/747-8i.ac.gz`: from FlightGear's 747-8 by Grupo FGBr, John Williams and Gijs de Rooy (https://github.com/FGMEMBERS/747-8i), GNU General Public License 2.0, modified. Licence, changes and source: `public/sky/README.md`.

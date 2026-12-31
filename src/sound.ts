@@ -19,13 +19,14 @@ export type SoundState = {
   place?: Place; water?: number; // where it is; canyon: m to the river
   train?: [away: number, speed: number]; // canyon: m to the nearest car, m/s
 };
-export type Place = 'city' | 'canyon' | 'ruins';
+export type Place = 'city' | 'canyon' | 'ruins' | 'sky';
 export const LOOPS = ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'charge', 'sizzle', 'rain', 'patter', 'gorge', 'insects', 'river', 'rails', 'diesel', 'hollow'] as const;
 export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'servo', 'flaps', 'ring', 'lock', 'splash', 'bird1', 'bird2', 'crow', 'creak1', 'creak2', 'clang', 'horn'] as const;
 /** What only one place needs; the others do not load it. calls = heard now and then: [sound, how often, loudness], every so many s. */
 export const PLACES: Record<Place, { only: string[]; every: [number, number]; calls: [Shot, number, number][] }> = {
   city: { only: ['city', 'traffic'], every: [0, 0], calls: [] },
   canyon: { only: ['gorge', 'insects', 'river', 'rails', 'diesel', 'horn', 'bird1', 'bird2'], every: [7, 18], calls: [['bird1', 1, 0.34], ['bird2', 1, 0.3]] },
+  sky: { only: [], every: [0, 0], calls: [] },
   ruins: { only: ['hollow', 'crow', 'creak1', 'creak2', 'clang'], every: [6, 16], calls: [['crow', 1.2, 0.3], ['creak1', 1, 0.42], ['creak2', 1, 0.42], ['clang', 0.7, 0.36]] },
 };
 export const loads = (n: string, place: Place) => PLACES[place].only.includes(n) || !Object.values(PLACES).some((p) => p.only.includes(n));

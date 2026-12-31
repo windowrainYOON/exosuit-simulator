@@ -73,12 +73,12 @@ export class VapourCone implements Fx {
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 9; scene.add(this.mesh);
   }
   get strength() { return this.k; }
-  /** Every frame: the shoulders, the unit flight direction, the way out of the back, whether the air condenses now, and the cloud of a hard pull 0..1. */
-  set(at: THREE.Vector3, dir: THREE.Vector3, back: THREE.Vector3, on: boolean, pull = 0) {
+  /** Every frame: the shoulders, the unit flight direction, the way out of the back, whether the air condenses now, the cloud of a hard pull 0..1, how thick the vapour is. */
+  set(at: THREE.Vector3, dir: THREE.Vector3, back: THREE.Vector3, on: boolean, pull = 0, thick = 1) {
     this.z.copy(dir).negate(); this.x.crossVectors(back, this.z); if (this.x.lengthSq() < 1e-6) this.x.set(1, 0, 0); this.x.normalize(); this.y.crossVectors(this.z, this.x);
     this.mesh.position.copy(at); this.mesh.quaternion.setFromRotationMatrix(this.m.makeBasis(this.x, this.y, this.z));
     if (on && !this.want && this.k < 0.02) this.mesh.material.uniforms.uSeed.value = (this.mesh.material.uniforms.uSeed.value + 0.618) % 1; // no two alike
-    this.want = on ? 1 : 0; this.wantG = Math.max(0, Math.min(1, pull));
+    this.want = on ? thick : 0; this.wantG = Math.max(0, Math.min(1, pull));
   }
   /** The pressure ring that breaks off as the cone forms: barely there. */
   ring(at: THREE.Vector3, dir: THREE.Vector3) {

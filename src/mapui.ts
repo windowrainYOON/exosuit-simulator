@@ -10,8 +10,8 @@ export type MapHooks = {
   run: () => Run | null; open: (c: Course) => void; story: Story; paused: () => boolean; pause: (v: boolean) => void; store: { get(k: string): string | null }; say: (t: string) => void;
 };
 /** x0, z0, x1, z1 (m) of the picture; north (-z) is up, east (+x) is right. */
-export const AREA: Record<RaceMap, [number, number, number, number]> = { manhattan: [-1500, -900, 1700, 2700], canyon: [-2700, -2750, 4200, 2700], ruins: [-1600, -1300, 1500, 1950] };
-const NAMES: Partial<Record<string, [string, number, number][]>> = { manhattan: [['센트럴파크', 150, -250], ['타임스스퀘어', -46, 1640], ['브라이언트 파크', 330, 2060], ['콜럼버스 서클', -250, 520]], canyon: [['강', 300, -60], ['옆 골짜기', 640, -1560], ['철길', 217, 957]], ruins: [['광장', 0, 40], ['놀이공원', -860, 75], ['경기장', 850, -180], ['연구소', 130, 1100], ['전파망원경', -232, -835]] };
+export const AREA: Record<RaceMap, [number, number, number, number]> = { manhattan: [-1500, -900, 1700, 2700], canyon: [-2700, -2750, 4200, 2700], ruins: [-1600, -1300, 1500, 1950], sky: [-150, -170, 150, 170] };
+const NAMES: Partial<Record<string, [string, number, number][]>> = { sky: [['기수', 0, 45], ['꼬리', 0, -54]], manhattan: [['센트럴파크', 150, -250], ['타임스스퀘어', -46, 1640], ['브라이언트 파크', 330, 2060], ['콜럼버스 서클', -250, 520]], canyon: [['강', 300, -60], ['옆 골짜기', 640, -1560], ['철길', 217, 957]], ruins: [['광장', 0, 40], ['놀이공원', -860, 75], ['경기장', 850, -180], ['연구소', 130, 1100], ['전파망원경', -232, -835]] };
 /** Where a search is told to look: a circle around the place, not its middle. */
 export const NEARBY = 130;
 export const about = (x: number, z: number): [number, number] => { const a = (Math.abs(x * 7.3 + z * 3.1) % 6.283), r = NEARBY * 0.55; return [x + Math.cos(a) * r, z + Math.sin(a) * r]; };
@@ -40,7 +40,7 @@ export class MapUI {
   private get area() { return AREA[this.h.map as RaceMap]; }
   private clamp() { const a = this.area; this.cx = Math.max(a[0], Math.min(a[2], this.cx)); this.cz = Math.max(a[1], Math.min(a[3], this.cz)); }
   private get fit() { const a = this.area; return Math.min(this.cv.clientWidth / (a[2] - a[0]), this.cv.clientHeight / (a[3] - a[1])); }
-  private zoom(f: number) { this.k = Math.max(this.fit * 0.95, Math.min(1.2, this.k * f)); this.clamp(); }
+  private zoom(f: number) { this.k = Math.max(this.fit * 0.95, Math.min(this.h.map === 'sky' ? 8 : 1.2, this.k * f)); this.clamp(); }
   show(v: boolean) {
     if (v === this.open || !this.area) return; this.open = v; this.board.hidden = !v; if (!v) { this.fingers.clear(); this.h.pause(this.was); return; }
     this.was = this.h.paused(); this.h.pause(true); this.base ??= this.paint(); this.sel = this.h.story.target?.id ?? null; const a = this.area; this.cx = (a[0] + a[2]) / 2; this.cz = (a[1] + a[3]) / 2; this.k = this.fit; this.fill(); this.draw();
@@ -68,6 +68,9 @@ export class MapUI {
       const im = this.h.ground() as (CanvasImageSource & { width: number; height: number }) | null; g.fillStyle = '#4a5560'; g.fillRect(0, 0, W, H); if (im) { const px = im.width / 10000, pz = im.height / 26000; g.drawImage(im, (x0 + 5000) * px, (z0 + 15000) * pz, (x1 - x0) * px, (z1 - z0) * pz, 0, 0, W, H); g.fillStyle = 'rgba(12, 22, 34, 0.35)'; g.fillRect(0, 0, W, H); }
       for (const b of this.h.solids()) { if (b.x < x0 || b.x > x1 || b.z < z0 || b.z > z1 || b.h < 6) continue; const v = Math.round(62 + Math.min(1, b.h / 260) ** 0.6 * 150); g.fillStyle = `rgb(${v - 14}, ${v}, ${v + 14})`; g.fillRect((b.x - b.hx - x0) / m, (b.z - b.hz - z0) / m, (2 * b.hx) / m, (2 * b.hz) / m); }
       return c;
+    }
+    if (this.h.map === 'sky') { // the airliner from above, its nose down as it flies: +z
+      const l = g.createLinearGradient(0, 0, W, H); l.addColorStop(0, '#5f8db8'); l.addColorStop(1, '#a9c4da'); g.fillStyle = l; g.fillRect(0, 0, W, H); g.fillStyle = '#f4f7fa'; for (const b of this.h.solids()) g.fillRect((b.x - b.hx - x0) / m - 0.5, (b.z - b.hz - z0) / m - 0.5, (2 * b.hx) / m + 1, (2 * b.hz) / m + 1); return c;
     }
     const h = new Float32Array((W + 1) * (H + 1)); let lo = Infinity, hi = -Infinity; for (let j = 0; j <= H; j++) for (let i = 0; i <= W; i++) { const v = (h[j * (W + 1) + i] = this.h.at(x0 + i * m, z0 + j * m)); if (v < lo) lo = v; if (v > hi) hi = v; }
     const im = g.createImageData(W, H), low = this.h.map === 'canyon' ? [150, 92, 62] : [66, 78, 56], top = this.h.map === 'canyon' ? [214, 178, 138] : [150, 150, 132];
