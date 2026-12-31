@@ -15,7 +15,7 @@ export type RaceHooks = {
   tone: (f: number, long?: boolean) => void; buzz: () => void; store: { get(k: string): string | null; set(k: string, v: string): void };
 };
 /** Missions that are flown with the weapons. */
-export const armed = (c: Course) => c.kind === 'alarm' || c.kind === 'guard';
+export const armed = (c: Course) => c.kind === 'alarm' || c.kind === 'guard' || c.kind === 'escort' || c.kind === 'rocks';
 const HOLD = 3.2; // s of counting
 const UNIT: Record<string, string> = { skycheck: '점검', skydrop: '짐', skyace: '무리', skyguard: '무리', skydeck: '지점' };
 const PLACES: [Course['map'], string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도']];
@@ -101,13 +101,14 @@ export class RaceUI {
     const e = r.tick(); if (!e) return;
     if (e === 'under') { this.gapT = 2; this.g.className = 'g early'; this.put(this.g, `다리 밑 통과 −${CHASE.under}초`); this.h.tone(1046); this.h.buzz(); return; }
     if (e === 'fail') { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, '실패'); this.h.tone(150, true); return; }
-    if (e === 'lost') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, r.c.kind === 'guard' ? '여객기에 부딪혔습니다' : '짐을 놓쳤습니다'); this.h.tone(196, true); return; }
+    if (e === 'drop') { this.gapT = 2.2; this.g.className = 'g late'; this.put(this.g, '상자가 깨졌습니다'); this.h.tone(196, true); return; }
+    if (e === 'lost') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, r.c.kind === 'guard' ? '여객기에 부딪혔습니다' : r.c.kind === 'escort' ? '화물칸을 잃었습니다 +20초' : '짐을 놓쳤습니다'); this.h.tone(196, true); return; }
     if (e === 'back') { const p = r.place(); this.h.stage(r.c.m, p); r.placed(); return; }
     if (e === 'seen') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, '들켰습니다'); this.h.tone(196, true); return; }
     if (this.h.story.now(r.c)) { const t = this.h.story.step!.at?.[r.gate]; if (t && !r.done) this.h.story.say(t); }
     this.next(); const i = r.gate - 1, d = this.best ? r.at[i] - this.best.at[i] : null; this.gapT = 2.2; this.g.className = `g ${e === 'miss' || (d !== null && d > 0) ? 'late' : 'early'}`;
     this.put(this.g, `${e === 'miss' ? `놓침 +${PENALTY}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
-    if (r.done) { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, r.c.kind === 'train' ? '정지!' : '완주!'); }
+    if (r.done) { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, r.c.kind === 'train' ? '정지!' : r.job && r.c.kind !== 'bridges' ? '성공!' : '완주!'); }
   }
   /** Once per drawn frame. */
   update(dt: number, paused: boolean) {
@@ -124,6 +125,6 @@ export class RaceUI {
     if (this.wait <= 0 && !r.done && !r.failed && r.gate > 0) this.big.hidden = true;
     this.draw(); if ((r.done || r.failed) && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
   }
-  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : `${r.job?.status ? `${r.job.status} · ` : ''}${UNIT[r.c.id] ? UNIT[r.c.id] : r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
+  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.job && r.c.map === 'canyon' ? r.job.status : r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : `${r.job?.status ? `${r.job.status} · ` : ''}${UNIT[r.c.id] ? UNIT[r.c.id] : r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
   private put(e: HTMLElement, s: string) { if (e.textContent !== s) e.textContent = s; }
 }

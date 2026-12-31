@@ -16,14 +16,14 @@ export class Traffic {
   private last = -1; private stand = 0;
   constructor(public rnd: () => number = Math.random) { this.next(); this.s = 7200 + this.rnd() * 2600; }
   /** Makes up another train, never with the engine of the last one. */
-  compose() {
+  compose(open = 0) {
     const r = this.rnd, pick = <T>(a: readonly T[]) => a[Math.min(a.length - 1, Math.floor(r() * a.length))]; let e = Math.floor(r() * 4); if (e === this.last) e = (e + 1 + Math.floor(r() * 3)) % 4; this.last = e; const k = ENGINES[e], list: Kind[] = [k]; if (k !== 'c' && r() < 0.6) list.push(k);
-    const n = 8 + Math.floor(r() * 5); while (list.length < n + 1) { const q = pick(['box', 'box', 'hopper', 'tank', 'logs'] as const), m = 1 + Math.floor(r() * 3); for (let i = 0; i < m && list.length < n + 1; i++) list.push(q); } list.push('caboose');
+    const n = 8 + Math.floor(r() * 5); while (list.length < n + 1) { const q = pick(['box', 'box', 'hopper', 'tank', 'logs'] as const), m = 1 + Math.floor(r() * 3); for (let i = 0; i < m && list.length < n + 1; i++) list.push(q); } for (let i = list.length - 1, m = open - list.filter((q) => q === 'hopper').length; m > 0 && i > 1; i -= 2) if (list[i] !== 'hopper') { list[i] = 'hopper'; m--; } list.push('caboose');
     let b = 0; const two = list[1] === k; this.cars = list.map((kind, i) => { const l = SIZE[kind][0], back = b + l / 2; b += l; return { kind, back, turned: two && i === 1, tint: kind === 'box' ? pick(PAINT) : kind === 'tank' ? pick([[1, 1, 1], [0.35, 0.36, 0.4], [1.25, 0.85, 0.6]] as P3[]) : [1, 1, 1] }; }); this.len = b; this.made++;
   }
   next() { this.compose(); this.way = this.rnd() < 0.5 ? 1 : -1; this.s = this.way > 0 ? this.len + 1 : LEN - this.len - 1; this.v = CALM; this.rest = 0; }
-  /** For the chase: westwards, its front at s. */
-  stage(s: number, v: number) { this.compose(); this.way = -1; this.s = s; this.v = v; this.held = this.broken = true; this.rest = 0; }
+  /** For a mission: westwards, its front at s. broken: the last bridge has its hole; open: at least so many open cars. */
+  stage(s: number, v: number, broken = true, open = 0) { this.compose(open); this.way = -1; this.s = s; this.v = v; this.held = true; this.broken = broken; this.rest = 0; }
   /** The chase is over: it stands a while, or goes on. */
   free() { if (!this.held) return; this.held = this.broken = false; this.stand = this.v < 1 ? 15 : 0; }
   move(dt: number) { this.went = this.v * dt * this.way; this.s += this.went; }

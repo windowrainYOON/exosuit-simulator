@@ -9,6 +9,7 @@ import { pick, put, SITES, survey } from './ruins/sites';
 import { type SkyEvent, type SkyJob, type SkyKind, takeSkyJob } from './sky/jobs';
 import { SKY } from './sky/missions';
 import { draw, MORE, type Pool, sought } from './moremissions';
+import { type Job, type JobEvent, type JobKind, stages, takeJob } from './railjobs';
 import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
 
 /** s added for a ring flown past; s from a crash to going on at the last ring (the clock runs). */
@@ -17,7 +18,7 @@ export const MEDALS = ['금', '은', '동'] as const;
 /** A course belongs to one map. */
 export type RaceMap = 'manhattan' | 'canyon' | 'ruins' | 'sky';
 /** An alarm: places to land at, drones to shoot down. A low run: under `lid` m above the line of the rings, or he is seen. A search: hidden signals, only their strength is shown. A train: runs away from him (CHASE). */
-export type Course = { pool?: Pool; kind?: 'alarm' | 'low' | 'search' | 'train' | 'check' | SkyKind; /** for its board */ rule?: string; tip?: string; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
+export type Course = { pool?: Pool; kind?: 'alarm' | 'low' | 'search' | 'train' | 'check' | SkyKind | JobKind; /** for its board */ rule?: string; tip?: string; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
 /** Best run: the time and the clock at every ring. */
 export type Best = { t: number; at: number[] };
 
@@ -49,6 +50,10 @@ const signs = (now: number[]): Gate[] => now.map((i) => ({ kind: 'spot', x: SITE
 const UP = new Vector3(0, 1, 0), LEAN = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.5); // against the nose, leaning into it
 /** The runaway train: its speed (m/s) and what each braked car takes from it; how near to a car (m, m/s) for how long (s); the push at its nose (m/s²); s given back for a flight under a bridge. */
 export const CHASE = { v: 42, slow: 2.6, near: 28, match: 22, hold: 3, slip: 0.15, push: 1.8, under: 5 };
+/** Another mission with the train; dx: m from the station where he starts, up over the rails, aside. */
+const railway = (kind: JobKind, name: string, about: string, rule: string, tip: string, medals: Course['medals'], ds: number, up = 24, aside = 26): Course => {
+  const q = onLine(STATION + ds), d = sideOf(q); return { id: kind, kind, map: 'canyon', name, about, rule, tip, medals, m: run({ id: kind, title: name, start: { mode: 'hover', y: q.p[1] + up, at: [q.p[0] + d[0] * aside, q.p[2] + d[2] * aside, Math.atan2(-q.d[0], -q.d[2])] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: stages(kind) }, '단계') };
+};
 const live = (r: number, text: string): Gate => ({ kind: 'spot', x: 0, y: 0, z: 0, r, yaw: 0, live: true, text });
 export const COURSES: Course[] = [
   course('manhattan', 'midtown', '도심 타임어택', '센트럴파크에서 7번가, 타임스스퀘어, 42번가, 5번가를 돌아 공원으로. 고리 21개, 4.3 km.', [80, 95, 120], START, MIDTOWN, 11.5),
@@ -62,6 +67,10 @@ export const COURSES: Course[] = [
     m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 68, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: signs([0, 2, 10, 3, 18]) }, '신호') },
   { id: 'train', kind: 'train', map: 'canyon', name: '폭주 열차', about: '제동이 풀린 무인 화물 열차가 끊어진 서쪽 다리로 달려갑니다. 따라잡아 표시된 화물칸 네 곳에 차례로 붙어 제동을 걸고, 맨 앞에서 밀어 세우세요.', medals: [100, 130, 200],
     m: run({ id: 'train', title: '폭주 열차', start: { mode: 'hover', y: 0, at: [0, 0, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: [live(4, '열차를 따라잡으세요'), ...[1, 2, 3, 4].map(() => live(4, '표시된 칸 옆에 붙으세요')), live(4, '기관차 앞으로 가서 밀어 세우세요')] }, '제동') },
+  railway('escort', '열차 호위', '무인 드론 떼가 달리는 화물 열차에 달라붙어 화물칸의 제동을 풀려고 합니다. 붙은 드론이 9초를 버티기 전에 떨어뜨리세요. 다섯 무리가 옵니다.', '한 칸을 잃을 때마다 20초가 더해지고, 네 칸을 잃으면 실패입니다.', '열차는 시속 54 km로 갑니다. 옆에서 같이 날거나 지붕 위에 서서 쏘세요. 드론은 원 안에 1초 두면 락온됩니다. 초록 고리가 가장 급한 칸입니다.', [85, 115, 160], 40),
+  railway('deliver', '화물 배달', '역에 있는 상자 세 개를 한 개씩 들고 날아가, 달리는 열차의 표시된 화물칸에 살살 내려놓으세요. 열차는 그동안 계속 멀어집니다.', '상자를 든 채로 부딪히거나 세게 떨어지면 상자가 깨져서 다시 가져와야 합니다.', '상자 위로 낮게 내려가 멈추면 저절로 집습니다. 열차는 시속 32 km입니다. 칸 바로 위 4 m 안에서 속도를 맞추고 1초를 버티거나, 칸 위에 그대로 내려서도 됩니다.', [175, 220, 290], 40, 12, 26),
+  railway('bridges', '다리 경주', '열차와 서쪽 끝까지 경주합니다. 가는 길의 깊은 다리 아홉 곳은 모두 트러스 밑으로 빠져나가야 합니다. 11 km.', '열차가 먼저 도착하면 실패입니다. 다리 밑을 빠져나가지 않으면 다음 다리로 넘어가지 않습니다.', '열차는 시속 144 km로 달립니다. 다리 앞에서 선로 옆으로 비켜 내려간 다음, 고리를 지나 반대쪽으로 비스듬히 빠져나가세요.', [220, 245, 275], -10),
+  railway('rocks', '낙석 치우기', '열차가 가는 선로 위로 바위가 떨어집니다. 앞질러 가서 열차가 닿기 전에 바위를 모두 부수세요. 네 곳에 열두 개입니다.', '열차가 바위에 닿으면 실패입니다.', '열차는 시속 86 km입니다. 바위는 900 m 안에서 락온되고, 빔과 미사일, 로켓 무엇으로든 부서집니다.', [80, 110, 150], -50),
 ];
 { const c = COURSES.find((q) => q.id === 'train')!, q = onLine(STATION + 190), d = sideOf(q); Object.assign(c.m.start, { y: q.p[1] + 24, at: [q.p[0] + d[0] * 26, q.p[2] + d[2] * 26, Math.atan2(-q.d[0], -q.d[2])] }); }
 { const c = COURSES.find((q) => q.id === 'low')!; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
@@ -83,9 +92,11 @@ export class Run {
   readonly track: Track;
   /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
   marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
-  /** The rules of a mission of the sky. */
-  job: SkyJob | null = null;
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'guard' || c.kind === 'cargo') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  /** The rules of a mission of the sky or of the railway. */
+  job: Job | SkyJob | null = null;
+  get rail() { return this.job && 'foes' in this.job ? this.job : null; }
+  get air() { return this.job && !('foes' in this.job) ? this.job : null; }
+  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'guard' || c.kind === 'cargo') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'escort' || c.kind === 'deliver' || c.kind === 'bridges' || c.kind === 'rocks') this.job = takeJob(c.kind, suit, c.m.course!); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
   /** m the train has left. */
   get left() { return Math.max(0, traffic.s - hole()[1]); }
   /** Which car the stage i is about: the last, the marked ones, the engine. */
@@ -107,8 +118,10 @@ export class Run {
     const n = near(s.pos.x, s.pos.z); if (n) { const o = onLine(n.s), e = sideOf(o), side = Math.sign((s.pos.x - o.p[0]) * e[0] + (s.pos.z - o.p[2]) * e[2]), k = opening(n.s); if (side !== this.sideWas && this.sideWas && n.d < 4 && k >= 0 && !this.ways.has(k) && s.pos.y < o.p[1] - 7) { this.ways.add(k); this.under++; this.t = Math.max(0, this.t - CHASE.under); this.sideWas = side; return 'under'; } this.sideWas = side; } else this.sideWas = 0;
     return null;
   }
-  private work(j: SkyJob): SkyEvent {
-    if (this.suit.crashed) this.crashes++; const e = j.step(this.gate); this.t += j.extra; j.extra = 0; if (e === 'ring') { this.track.l.gate++; this.at.push(this.t); } else if (e === 'fail') this.failed = true; return e;
+  private work(j: Job | SkyJob): JobEvent | SkyEvent {
+    if (this.suit.crashed) this.crashes++; const e = j.step(this.gate); this.t += j.extra; j.extra = 0;
+    if (e === 'ring') { this.track.l.gate++; this.at.push(this.t); } else if (e === 'drop') { this.track.l.gate--; this.at.pop(); } else if (e === 'fail') this.failed = true;
+    return e;
   }
   get gate() { return this.track.l.gate; }
   get missed() { return this.track.l.missed; }
@@ -124,7 +137,7 @@ export class Run {
   /** What to do now, in words. */
   get hint() { if (this.job) return this.done ? '' : this.job.hint; const g = this.c.m.course![this.gate]; if (g?.live && !g.scan) return this.pushing ? `밀어 세우는 중 ${Math.round(traffic.v * 3.6)} km/h` : this.hold > 0 ? `제동 거는 중 ${Math.round((this.hold / CHASE.hold) * 100)}%` : this.gate ? g.text! : `${g.text} · ${Math.round(Math.hypot(g.x - this.suit.pos.x, g.y - this.suit.pos.y, g.z - this.suit.pos.z))} m`; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : this.c.kind === 'check' ? g.text! : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
   /** After every physics step. 'ring' / 'miss': one more behind; 'back': put the suit at `place()`. */
-  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | 'lost' | 'fail' | null {
+  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | JobEvent | SkyEvent {
     if (this.done || this.failed) return null;
     this.t += DT; if (this.job) return this.work(this.job); if (this.c.kind === 'train') return this.chase(); const g = this.gate, m = this.missed, s = this.suit;
     if (this.back > 0) { this.back -= DT; if (this.back > 0) return null; this.back = 0; return 'back'; }

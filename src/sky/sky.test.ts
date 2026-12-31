@@ -48,7 +48,7 @@ describe('its missions', () => {
   const near = (s: Suit, p: { x: number; y: number; z: number }, v: number) => { const d = new Vector3(p.x - s.pos.x, p.y - s.pos.y, p.z - s.pos.z), L = d.length(); s.pos.addScaledVector(d, Math.min(1, (v * DT) / Math.max(L, 1e-3))); s.vel.copy(d).multiplyScalar(Math.min(v, L) / Math.max(L, 1)).sub(s.wind!); };
   const beside2 = (x: number, y: number, z: number) => { const s = new Suit(); s.wind = new Vector3(0, 0, -HEAD); stage(s, { mode: 'cruise', v: HEAD, y, at: [x, z, 0] }, x, z, 0); return s; };
   it('the cargo: falls past, is caught, set down three times; left alone it is lost and comes again', () => {
-    const c = courseOf('skydrop')!, at = c.m.start, s = beside2(at.at![0], at.y, at.at![1]); const r = new Run(c, s), j = r.job!; let n = 0; while (!r.done && n++ < 60 * 200) { if (j.crate) near(s, j.crate.held ? { x: DECK[0], y: DECK[1] + BASE + 1.4, z: DECK[2] } : j.crate.p, 24); r.tick(); } expect([r.done, medal(c, r.t), Math.round(r.t)]).toEqual([true, expect.any(Number), expect.anything()]);
+    const c = courseOf('skydrop')!, at = c.m.start, s = beside2(at.at![0], at.y, at.at![1]); const r = new Run(c, s), j = r.air!; let n = 0; while (!r.done && n++ < 60 * 200) { if (j.crate) near(s, j.crate.held ? { x: DECK[0], y: DECK[1] + BASE + 1.4, z: DECK[2] } : j.crate.p, 24); r.tick(); } expect([r.done, medal(c, r.t), Math.round(r.t)]).toEqual([true, expect.any(Number), expect.anything()]);
     const s2 = beside2(-300, at.y, 0); const q = new Run(c, s2); let e = null; n = 0; while (!(e = q.tick()) && n++ < 60 * 300); expect([e, q.gate, q.t > n * DT + CARGO.cost - 0.1]).toEqual(['lost', 0, true]);
   });
   it('the guard: shot down in time he wins; nobody there: failed', () => {

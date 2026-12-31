@@ -59,9 +59,9 @@ export class CanyonLand implements Land {
   /** The railway's bed at a point near it (rail.ts): distance to the middle, height of the bed, 1 where it lies in a cutting, 2 where on a bank, 0 neither. */ bed: ((x: number, z: number) => [number, number, number] | null) | null = null;
   private laid(x: number, z: number, y: number) { const b = this.bed?.(x, z); if (!b || !b[2]) return y; return b[2] === 1 ? Math.min(y, b[1] + Math.max(0, b[0] - 4.2) * 1.5) : y < b[1] ? Math.max(y, b[1] - Math.max(0, b[0] - 3.4) * 0.72) : Math.min(y, b[1] + Math.max(0, b[0] - 4.2) * 1.5); }
   water(x: number, z: number) { return !!this.wet && this.pick(this.wet, x, z) > 128; }
-  /** Is the way from a to b (points above the land) free? `step` m between looks. */
+  /** Is the way from a to b (points above the land) free? `step` m between looks. (`raw` knows nothing of the railway's cuttings: what it says is looked at again.) */
   clear(ax: number, ay: number, az: number, bx: number, by: number, bz: number, step = 12) {
-    const L = Math.hypot(bx - ax, by - ay, bz - az), n = Math.ceil(L / step); for (let k = 1; k < n; k++) { const t = k / n; if (this.raw(ax + (bx - ax) * t, az + (bz - az) * t) > ay + (by - ay) * t + 0.5) return false; } return true;
+    const L = Math.hypot(bx - ax, by - ay, bz - az), n = Math.ceil(L / step); for (let k = 1; k < n; k++) { const t = k / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t + 0.5; if (this.raw(x, z) > y && this.at(x, z) > y) return false; } return true;
   }
 }
 /** Fetches and unpacks. */

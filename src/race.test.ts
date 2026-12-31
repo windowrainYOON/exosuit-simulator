@@ -41,9 +41,10 @@ export function fly(c: Course, fast: number, hand: (p: Pose) => Pose = (p) => p,
   return { r, log };
 }
 
+const job = (c: Course) => ['escort', 'deliver', 'bridges', 'rocks'].includes(c.kind ?? ''); // railjobs.test.ts
 describe('time attack', () => {
   for (const c of COURSES.filter((q) => q.map !== 'sky')) {
-    if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train') it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
+    if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train' && !job(c)) it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
       const g = c.m.course!, bad: string[] = [];
       g.forEach((q, i) => {
         if (q.kind === 'spot') { if (Math.abs((c.map === 'canyon' ? land.at(q.x, q.z) : c.map === 'ruins' ? hills.at(q.x, q.z) : 0) - q.y) > 1) bad.push('place off the ground'); return; }
@@ -56,7 +57,7 @@ describe('time attack', () => {
       const o = [85, 70, 40].map((v) => { const { r, log } = fly(c, v); return [r.done, r.missed, r.crashes + r.caught, medal(c, r.t), `${r.t.toFixed(1)} ${log}`]; });
       expect(o.map((q) => q.slice(0, 3))).toEqual([0, 1, 2].map(() => [true, 0, 0])); expect([o[0][3], (o[1][3] as number) < 2, o[2][3], `${o.map((q) => q[4])}`]).toEqual([0, true, 2, expect.anything()]);
     });
-    if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train') it(`${c.id}: shaky thumbs get round too`, () => {
+    if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train' && !job(c)) it(`${c.id}: shaky thumbs get round too`, () => {
       const o = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => { const h = thumbs(i, 0.7), { r } = fly(c, 45, (p) => h(p)); return { ok: r.done || (c.id !== 'low' && !!c.lid && r.gate === c.m.course!.length - 1), t: Math.round(r.t), missed: r.missed, crashes: r.crashes }; }); // the way itself; this player's landings are tried with the first low run
       expect([o.filter((q) => q.ok).length >= 7, JSON.stringify(o)]).toEqual([true, expect.anything()]);
     }, 60000);
