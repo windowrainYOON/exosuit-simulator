@@ -1,4 +1,5 @@
 // Render, camera, HUD, feel (audio/haptics) and test tools. Physics lives in src/flight/.
+import { flightPath, pin } from './hudmarks';
 import { HOURS, isHour, ORDER, type Hour } from './city/times';
 import { CourseView } from './course';
 import { Settings } from './settings';
@@ -1122,7 +1123,7 @@ function attitude() {
 
 // Line-art HUD (fighter style, see docs/): open center, thin strokes only, no fills.
 // Horizon + pitch ladder turn with roll; speed left, altitude right, heading tape and bank arc low.
-function drawHud(pitch: number, roll: number, hdg: number, left: string[], right: string[]) {
+function drawHud(pitch: number, roll: number, hdg: number, left: string[], right: string[], path: { x: number; y: number } | null) {
   const c = hctx, W = innerWidth, H = innerHeight;
   c.setTransform(hudDpr, 0, 0, hudDpr, 0, 0);
   c.clearRect(0, 0, W, H);
@@ -1153,9 +1154,14 @@ function drawHud(pitch: number, roll: number, hdg: number, left: string[], right
   }
   c.restore();
 
-  // Fixed suit marker at the center: small circle with wings.
-  c.beginPath(); c.arc(cx, cy, s * 0.3, 0, 2 * Math.PI); c.stroke();
-  line(cx - s * 1.2, cy, cx - s * 0.3, cy); line(cx + s * 0.3, cy, cx + s * 1.2, cy); line(cx, cy - s * 0.3, cx, cy - s * 0.8);
+  // Boresight: where the nose points, fixed at the center (a W with wings).
+  c.beginPath(); for (const [i, [x, y]] of ([[-1.5, 0], [-0.8, 0], [-0.4, 0.6], [0, 0], [0.4, 0.6], [0.8, 0], [1.5, 0]] as const).entries()) c[i ? 'lineTo' : 'moveTo'](cx + x * s, cy + y * s); c.stroke();
+  // Flight path marker (FPV): where the suit really goes, on the ladder's scale (circle, wings, fin). Too far out: it waits at the edge, faint.
+  if (path) {
+    const m = pin(path.x * k, -path.y * k, W * 0.1, H * 0.14), x = cx + m.x, y = cy + m.y, r = s * 0.45;
+    c.globalAlpha = m.held ? 0.45 : 1; c.beginPath(); c.arc(x, y, r, 0, 2 * Math.PI); c.stroke();
+    line(x - r - s * 0.8, y, x - r, y); line(x + r, y, x + r + s * 0.8, y); line(x, y - r - s * 0.55, x, y - r); c.globalAlpha = 1;
+  }
 
   // Speed (left) and altitude (right) boxes, extra readouts under them.
   const box = (x: number, txt: string, alignRight: boolean) => {
@@ -2339,7 +2345,7 @@ function frame(now: number) {
 
   drawHud(att.pitch, att.roll, suit.mode === 'ground' ? (360 - ((suit.look * 57.3) % 360)) % 360 : att.hdg,
     [(speed * 3.6).toFixed(0), `G ${suit.gLoad.toFixed(1)}`, `T ${ratio.toFixed(2)}`],
-    [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`]);
+    [suit.pos.y.toFixed(1), `VS ${suit.vel.y.toFixed(1)}`], suit.mode === 'ground' ? null : flightPath(att.nose, att.up, suit.vel));
   drawTargets();
   feel(now, ratio, speed);
   // Speed: streaks rush past the camera along the relative wind, and the screen edges wash out, from ~110 km/h.

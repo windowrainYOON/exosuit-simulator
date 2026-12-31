@@ -104,7 +104,7 @@ export const cfg = {
   diffBankDz: 0.05, // ...past this half-gap
   diffBankFollow: 12, // ...following the sticks at this rate (1/s)
   touchBankFollow: 30, touchWheel: 520, touchPull: 170, touchWn: 20, // the same on a touch screen (`suit.thumbs`): follows the thumbs closely; a bank given back because the other hand is pulled in too; attitude rate
-  touchFlick: 0.75, // touch: share of brakeStick / cutStick a flick must reach (the stick circle is 80 px instead of 60: the same way of the thumb)
+  touchFlick: 0.68, // touch: share of brakeStick / cutStick a flick must reach (the stick circle is 88 px instead of 60: the same way of the thumb)
   wheelIn: 260, wheelOut: 170, // ...but no faster than this, rolling in or back (deg/s)
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing

@@ -26,12 +26,12 @@ body.nohud #show { display: block; }
 .cruise .look { display: none; }
 .zone.l { left: 0; }
 .zone.r { right: 0; }
-.base { position: absolute; bottom: max(40px, env(safe-area-inset-bottom)); width: 160px; height: 160px; margin: -80px; border: 1px solid var(--line); border-radius: 50%; background: var(--glass); opacity: 0.5; pointer-events: none; }
-.zone.l .base { left: calc(max(24px, env(safe-area-inset-left)) + 80px); }
-.zone.r .base { right: calc(max(24px, env(safe-area-inset-right)) + 80px); }
-.zone .base:not(.on) { bottom: calc(max(24px, env(safe-area-inset-bottom)) + 80px); }
+.base { position: absolute; bottom: max(40px, env(safe-area-inset-bottom)); width: 176px; height: 176px; margin: -88px; border: 1px solid var(--line); border-radius: 50%; background: var(--glass); opacity: 0.5; pointer-events: none; }
+.zone.l .base { left: calc(max(16px, env(safe-area-inset-left)) + 88px); }
+.zone.r .base { right: calc(max(16px, env(safe-area-inset-right)) + 88px); }
+.zone .base:not(.on) { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 88px); }
 .base.on { opacity: 1; }
-.knob { position: absolute; left: 55px; top: 55px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
+.knob { position: absolute; left: 63px; top: 63px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
 /* Beside the inner side of the HUD speed / altitude boxes (10% in, 45% down), clear of their readouts. */
 .trig { position: fixed; top: calc(max(8px, env(safe-area-inset-top)) + 64px); width: 64px; z-index: 2; }
 .trig.lt { left: calc(10vw + 84px); }

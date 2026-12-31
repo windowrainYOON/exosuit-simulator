@@ -113,7 +113,7 @@ export function recenterTouch() { recenters.forEach((f) => f()); }
 
 /** Floating sticks: each screen half grabs its stick; the base jumps to the finger. */
 export function setupTouch(root: HTMLElement) {
-  const FULL = 80; // px, full deflection radius (user, 2026-12-31: a wider way that counts to its end)
+  const FULL = 88; // px, full deflection radius (user, 2026-12-31: a wider way that counts to its end)
   const DZ_PX = 6; // px, thumb wobble that reads as zero
   for (const side of ['l', 'r'] as const) {
     const zone = root.querySelector<HTMLElement>(`.zone.${side}`)!;
