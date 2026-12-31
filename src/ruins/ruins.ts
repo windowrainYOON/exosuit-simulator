@@ -11,7 +11,7 @@ import { Squares } from '../terrain';
 import * as S from './shaders';
 
 /** small: m to the last small thing; tree: m to the last tree, how many at most. */
-const LEVEL = { high: { surf: 1024, sky: 512, small: 420, tree: 620, trees: 4200, grid: 48, leaf: 72, near: 1.9 }, low: { surf: 512, sky: 256, small: 240, tree: 330, trees: 1500, grid: 32, leaf: 96, near: 1.4 }, lite: { surf: 512, sky: 256, small: 150, tree: 190, trees: 550, grid: 24, leaf: 96, near: 1.2 } };
+const LEVEL = { high: { surf: 1024, sky: 512, small: 420, tree: 620, trees: 7500, under: 230, scrub: 4200, grid: 48, leaf: 72, near: 1.9 }, low: { surf: 512, sky: 256, small: 240, tree: 330, trees: 1700, under: 130, scrub: 1300, grid: 32, leaf: 96, near: 1.4 }, lite: { surf: 512, sky: 256, small: 150, tree: 190, trees: 650, under: 80, scrub: 500, grid: 24, leaf: 96, near: 1.2 } };
 const FAR = 2600, url = (f: string) => `${import.meta.env.BASE_URL}ruins/${f}`, cityUrl = (f: string) => `${import.meta.env.BASE_URL}city/${f}`;
 async function get(u: string) { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r; }
 async function picture(u: string) { const im = new Image(); im.src = u; await im.decode(); return im; }
@@ -53,9 +53,9 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
     const at = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage), turn = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2).setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAt', at); g.setAttribute('aTurn', turn); g.instanceCount = 0;
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ name: `ruins-${p.name}`, vertexShader: vert, fragmentShader: frag, side, uniforms: { ...U, uK: { value: p.k }, ...more } })); m.frustumCulled = false; root.add(m); dead.push(() => { g.dispose(); (m.material as THREE.Material).dispose(); }); return { p, m, at, turn };
   }
-  const TREES = ['tree0', 'tree1', 'tree2', 'dead'], frag = S.thingFrag(!low), kinds: Kind[] = [];
+  const TREES = ['tree0', 'tree1', 'tree2', 'dead', 'gnarlA', 'gnarlB', 'gnarlC', 'bushA', 'bushB', 'scrub', 'fallen'], LOW = 7, brush = { value: Q.under as number }, frag = S.thingFrag(!low), kinds: Kind[] = [];
   props.forEach((p) => { const n = layout.names.indexOf(p.name); if (n < 0) return; const list = layout.things.filter((t) => t[0] === n); kinds.push({ ...shape(p, list.length, S.THING_VERT, frag, { uLift: { value: p.name.startsWith('span') ? 20 : 0 } }, THREE.DoubleSide), list }); });
-  const wood = TREES.map((n) => shape(props.find((p) => p.name === n)!, Q.trees, S.TREE_VERT, S.TREE_FRAG, { uLeaf: { value: leafT }, uFar: far, uDead: { value: n === 'dead' ? 1 : 0 } }, THREE.DoubleSide));
+  const wood = TREES.map((n, i) => shape(props.find((p) => p.name === n)!, i < LOW ? Q.trees : Q.scrub, S.TREE_VERT, S.TREE_FRAG, { uLeaf: { value: leafT }, uFar: i < LOW ? far : brush, uDead: { value: /dead|gnarl|scrub|fallen/.test(n) ? 1 : n === 'bushB' ? 0.6 : 0 } }, THREE.DoubleSide));
   // the trees by squares of 60 m: those of the town from the file, the wood on the hills grown on the spot. Five numbers each: x, y, z, kind, size
   const T16 = new Int16Array(trees), T8 = new Uint8Array(trees), count = trees.byteLength / 6, CELL = 60, sown = new Map<number, number[]>(), cells = new Map<number, Float32Array>(), key = (i: number, j: number) => i * 4096 + j + 2048, [X0, Z0, W] = layout.rect;
   for (let i = 0; i < count; i++) { const k = key(Math.floor(T16[i * 3] / 2 / CELL), Math.floor(T16[i * 3 + 1] / 2 / CELL)); (sown.get(k) ?? sown.set(k, []).get(k)!).push(i); }
@@ -63,17 +63,18 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
   function cell(i: number, j: number) {
     const k = key(i, j); let c = cells.get(k); if (c) return c; const o: number[] = [];
     if (filed(i, X0) && filed(j, Z0)) for (const t of sown.get(k) ?? []) { const x = T16[t * 3] / 2, z = T16[t * 3 + 1] / 2; o.push(x, land.bed(x, z), z, T8[t * 6 + 4], T8[t * 6 + 5] / 180); }
-    else for (let q = 0; q < 25; q++) { const x = (i + ((q % 5) + random(i * 25 + q, j, 1)) / 5) * CELL, z = (j + (Math.floor(q / 5) + random(i * 25 + q, j, 2)) / 5) * CELL, y = land.bed(x, z); if (y < 0.7 || random(i * 25 + q, j, 3) > 0.94) continue; o.push(x, y, z, random(i * 25 + q, j, 4) < 0.25 ? 3 : Math.floor(random(i * 25 + q, j, 5) * 2.999), 1.05 + 0.75 * random(i * 25 + q, j, 6)); }
+    else for (let q = 0; q < 25; q++) { const x = (i + ((q % 5) + random(i * 25 + q, j, 1)) / 5) * CELL, z = (j + (Math.floor(q / 5) + random(i * 25 + q, j, 2)) / 5) * CELL, y = land.bed(x, z); if (y < 0.7 || random(i * 25 + q, j, 3) > 0.94) continue; o.push(x, y, z, random(i * 25 + q, j, 4) < 0.36 ? 3 + Math.floor(random(i * 25 + q, j, 5) * 3.999) : Math.floor(random(i * 25 + q, j, 5) * 2.999), 1.05 + 0.75 * random(i * 25 + q, j, 6)); }
+    if (!(filed(i, X0) && filed(j, Z0))) for (let q = 0; q < 36; q++) { const x = (i + ((q % 6) + random(i * 36 + q, j, 7)) / 6) * CELL, z = (j + (Math.floor(q / 6) + random(i * 36 + q, j, 8)) / 6) * CELL, y = land.bed(x, z); if (y > 0.7 && random(i * 36 + q, j, 9) < 0.6) o.push(x, y, z, 7 + Math.floor(random(i * 36 + q, j, 10) * 3.4), 0.7 + 0.6 * random(i * 36 + q, j, 11)); }
     cells.set(k, (c = new Float32Array(o))); return c;
   }
   const last = new THREE.Vector3(1e9, 0, 0);
   function plant(c: THREE.Vector3) {
     if (cells.size > 3000) cells.clear();
-    const n = [0, 0, 0, 0], R = Q.tree, near: [number, number, number][] = []; for (let i = Math.floor((c.x - R) / CELL); i <= (c.x + R) / CELL; i++) for (let j = Math.floor((c.z - R) / CELL); j <= (c.z + R) / CELL; j++) { const d = Math.hypot((i + 0.5) * CELL - c.x, (j + 0.5) * CELL - c.z); if (d < R + CELL * 0.71) near.push([d, i, j]); }
-    near.sort((a, b) => a[0] - b[0]); let all = 0;
+    const n = TREES.map(() => 0), R = Q.tree, near: [number, number, number][] = []; for (let i = Math.floor((c.x - R) / CELL); i <= (c.x + R) / CELL; i++) for (let j = Math.floor((c.z - R) / CELL); j <= (c.z + R) / CELL; j++) { const d = Math.hypot((i + 0.5) * CELL - c.x, (j + 0.5) * CELL - c.z); if (d < R + CELL * 0.71) near.push([d, i, j]); }
+    near.sort((a, b) => a[0] - b[0]); let all = 0, low = 0;
     for (const [, i, j] of near) { const T = cell(i, j); for (let t = 0; t < T.length; t += 5) {
-      const x = T[t], z = T[t + 2]; if (Math.hypot(x - c.x, z - c.z) > R) continue; if (all++ >= Q.trees) continue; const q = T[t + 3], o = n[q]++, w = wood[q], A = w.at.array as Float32Array, B = w.turn.array as Float32Array;
-      A[o * 4] = x; A[o * 4 + 1] = T[t + 1] - 0.15; A[o * 4 + 2] = z; A[o * 4 + 3] = T[t + 4]; B[o * 2] = (((x * 7.13 + z * 3.71) % 6.283) + 6.283) % 6.283; B[o * 2 + 1] = ((((x * 0.71 + z * 1.37) % 1) + 1) % 1);
+      const x = T[t], z = T[t + 2], d = Math.hypot(x - c.x, z - c.z); if (T[t + 3] >= LOW) { if (d > Q.under || low++ >= Q.scrub) continue; } else if (d > R || all++ >= Q.trees) continue; const q = T[t + 3], o = n[q]++, w = wood[q], A = w.at.array as Float32Array, B = w.turn.array as Float32Array;
+      A[o * 4] = x; A[o * 4 + 1] = T[t + 1] - 0.15; A[o * 4 + 2] = z; A[o * 4 + 3] = T[t + 4] * (q < LOW ? 1.32 : 1.45); B[o * 2] = (((x * 7.13 + z * 3.71) % 6.283) + 6.283) % 6.283; B[o * 2 + 1] = ((((x * 0.71 + z * 1.37) % 1) + 1) % 1);
     } }
     far.value = all > Q.trees ? Math.min(R, Math.sqrt(Q.trees / all) * R) : R; wood.forEach((w, i) => { (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount = n[i]; w.m.visible = n[i] > 0; for (const [a, z] of [[w.at, 4], [w.turn, 2]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, n[i] * z); a.needsUpdate = true; } }); last.copy(c);
   }
@@ -91,7 +92,7 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
   const light = { sun: [1, 0.93, 0.8] as [number, number, number], sunMin: 0.9, sunAdd: 0.3, sky: [0.88, 0.97, 1] as [number, number, number], ground: [0.42, 0.42, 0.34] as [number, number, number], hemiMin: 1.25, hemiAdd: 0.1, env: 0.95 };
   return {
     feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: true, wet: 0.25, expose: 0.8, bright: [1.0, 0.8] as const,
-    lite() { Object.assign(Q, { small: 150, tree: 190, trees: 550, near: 1.2 }); last.x = 1e9; }, sunAt: () => 1, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light, step: () => 0, drawn: () => false, walls() {},
+    lite() { brush.value = 80; Object.assign(Q, { small: 150, tree: 190, trees: 650, under: 80, scrub: 500, near: 1.2 }); last.x = 1e9; }, sunAt: () => 1, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light, step: () => 0, drawn: () => false, walls() {},
     stats: () => ({ share: 1, pieces: squares.pieces, trees: wood.map((w) => (w.m.geometry as THREE.InstancedBufferGeometry).instanceCount), things: kinds.reduce((s, k) => s + (k.m.geometry as THREE.InstancedBufferGeometry).instanceCount, 0) }),
     update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }) {
       time.value = (time.value + dt) % 3600; core.w = 0.85 + 0.15 * Math.sin(time.value * 1.7) * Math.sin(time.value * 0.6); const s = suit as Suit; if (s.q) { foot.set(0, -1.35, 0).applyQuaternion(s.q).add(s.pos); U.uSuit.value.set(foot.x, foot.y, foot.z, 0); }

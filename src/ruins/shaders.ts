@@ -5,7 +5,7 @@ const AIR = /* glsl */ `
 const vec3 SUN = vec3(${SUN.map(f).join(', ')}), SUNLIGHT = vec3(2.0, 1.72, 1.36), SKYLIGHT = vec3(0.98, 1.08, 1.16), BOUNCE = vec3(0.24, 0.25, 0.20);
 vec3 heaven(vec3 d) { float s = max(dot(d, SUN), 0.0); return mix(vec3(0.50, 0.535, 0.535), vec3(0.36, 0.42, 0.47), smoothstep(0.0, 0.7, d.y)) + vec3(0.34, 0.27, 0.17) * pow(s, 6.0) + vec3(0.4, 0.34, 0.24) * pow(s, 60.0); }
 vec3 air(vec3 c, vec3 P, vec3 eye) {
-  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float a = exp(-max(min(P.y, eye.y), 0.0) / 60.0), b = exp(-max(max(P.y, eye.y), 0.0) / 60.0), k = 1.0 - exp(-d * (0.00020 + 0.00050 * 0.5 * (a + b))); // thick over the river, thin on the ridges
+  vec3 v = P - eye; float d = length(v); v /= max(d, 0.001); float a = exp(-max(min(P.y, eye.y), 0.0) / 60.0), b = exp(-max(max(P.y, eye.y), 0.0) / 60.0), k = 1.0 - exp(-d * (0.00020 + 0.00110 * 0.5 * (a + b))); // thick over the river, thin on the ridges
   return mix(c, heaven(normalize(vec3(v.x, max(v.y, 0.0) * 0.6 + 0.02, v.z))), k);
 }
 uniform float uTime; uniform vec4 uCore;
@@ -96,7 +96,7 @@ void main() {
   if (!bark) { vec2 px = fwidth(vUv) * 256.0; if (a.a * (1.0 + 0.22 * max(log2(max(px.x, px.y)), 0.0)) < 0.45) discard; }
 #include <logdepthbuf_fragment>
   vec3 N = normalize(vN), V = normalize(vP - cameraPosition), c = pow(a.rgb, vec3(2.2)); float g = lum(c);
-  if (bark) c = mix(c, vec3(g), 0.5) * 0.8; else c = mix(vec3(g), c, 0.2) * mix(vec3(0.60, 0.58, 0.32), vec3(0.98, 0.58, 0.22), smoothstep(0.35, 1.0, vSeed)) * (uDead > 0.5 ? 0.6 : 1.0);
+  if (bark) c = mix(c, vec3(g), 0.6) * 0.62; else c = mix(vec3(g), c, 0.2) * mix(vec3(0.34, 0.36, 0.22), vec3(0.50, 0.33, 0.17), smoothstep(0.45, 1.0, vSeed)) * (uDead > 0.5 ? 0.6 : 1.0);
   float in0 = bark ? 0.8 : 0.45 + 0.55 * smoothstep(2.0, 11.0, vH); vec3 o = c * in0 * ((bark ? max(dot(N, SUN), 0.0) : 0.35 + 0.5 * pow(max(dot(V, SUN), 0.0), 3.0)) * SUNLIGHT + SKYLIGHT * 0.8 + embers(vP, N));
   gl_FragColor = vec4(air(o, vP, cameraPosition), 1.0);${TAIL}`;
 /** The sky once, for a cube picture: low cloud, the sun behind it. */

@@ -86,6 +86,34 @@ for x in XS:
     for z in range(-500, 640, 46): I.append(["pole", x + 9, z, 3, int(g.integers(0, 256)), 1.0])
 for z in range(130, 800, 40):
     for s in (-1, 1): I.append(['pole', s * 20, z, 1 if s < 0 else 3, int(g.integers(0, 256)), 1.0])
+# 2026-12-31: landmarks, things on the ridges, small things everywhere
+g2 = np.random.default_rng(41); FIXY = {}
+def big(name, x, z, q=0, k=1.0): ok = put(name, x, z, q, k, gap=1); print('' if ok else 'NO ROOM', name, x, z, round(at(x, z))); return ok
+big('monument', 74, 48); big('bigwheel', -880, 40, 1); big('coaster', -905, 190, 1); big('stadium', 850, -180); big('crane', 800, 330); big('shell5', 772, 340); big('shell8', 850, 350); big('mushroom', 800, 60); big('mushroom', -790, 520)
+big('dish', -232, -872); big('array', 470, -1120); big('observatory', -987, -590); big('power', 1185, 250, 1); big('yard', 1100, 330); big('mast', 1240, 90)
+for i, (x, z) in enumerate(((-1230, -520), (-1370, -470), (-1510, -425), (-1650, -370), (-1790, -310))): big(['turbineA', 'turbineB'][i % 2], x, z)
+for x, z in ((-96, 2915), (-300, 2965)): big('mast', x, z)
+big('ropeway', -330, -580); FIXY[len(I) - 1] = round(at(-330, -580), 2); I.append(['ship', 150.0, 1840.0, 1, 77, 1.0]); taken.extend(rect('ship', 150, 1840, 1)); FIXY[len(I) - 1] = 1.2
+for i in range(6): put('pylon', 1060 - i * 85, 420 + i * 95, 1, force=True)
+for z in (-430, 60, 420): big('gantry', 0 if z > 95 else 330, z, 0) if False else None
+for n, x, z in (('lander', -118, 66), ('camp', -840, 118), ('balloon', -262, -826), ('heli', 452, -1080), ('camp', 960, -300), ('lander', 1090, 180), ('balloon', 420, 1330), ('heli', -420, 1000)): big(n, x, z)
+for x in XS:
+    for z in range(-477, 640, 46): I.append([['lampA', 'lampB', 'lampB'][g2.integers(0, 3)], x - 9.0, float(z), int(g2.integers(0, 4)), int(g2.integers(0, 256)), 1.0])
+for z in ZS:
+    for x in range(-660, 690, 52):
+        if min(abs(x - q) for q in XS) > 16 and abs(x) > 20: I.append([['lampA', 'lampB'][g2.integers(0, 2)], float(x), z + 9.0, int(g2.integers(0, 4)), int(g2.integers(0, 256)), 1.0])
+def near_free(name, x, z): return put(name, x, z, int(g2.integers(0, 4)), gap=.6)
+for (x0, x1, z0, z1) in cells:
+    for name, n in (('bench', 3), ('swing', 1), ('slide', 1), ('barrels', 2), ('tyres', 2), ('kiosk', 1), ('pipes', 1), ('lorry', 1), ('rubble', 2), ('car', 2)):
+        for _ in range(n):
+            for _ in range(6):
+                x, z = g2.uniform(x0 + 13, x1 - 13), g2.uniform(z0 + 13, z1 - 13)
+                if all(not (a[0] - 2 < x < a[1] + 2 and a[2] - 2 < z < a[3] + 2) for a in taken) and near_free(name, x, z): break
+    if g2.random() < .8: near_free('stop', x0 + 12, g2.uniform(z0 + 30, z1 - 30))
+for _ in range(26): I.append(['block', round(float(g2.choice(XS) + g2.uniform(-4, 4)), 1), round(float(g2.uniform(-500, 620)), 1), 0, int(g2.integers(0, 256)), 1.0])
+for name, n in (('barrels', 26), ('tyres', 16), ('pipes', 14), ('lorry', 9), ('rubble', 14)):
+    for _ in range(n): near_free(name, g2.uniform(-470, 530), g2.uniform(885, 1540))
+for _ in range(16): near_free(['bench', 'kiosk', 'car', 'lorry', 'barrels'][g2.integers(0, 5)], g2.uniform(-960, -800), g2.uniform(-60, 260))
 # trees: a wood all round, and it has come in
 def clear(x, z, r):
     for a in near.get((int(x // 60), int(z // 60)), ()):
@@ -100,17 +128,24 @@ for x in np.arange(X0 - 300, X0 + W + 300, 15.):
     for z in np.arange(Z0 - 300, Z0 + W + 300, 15.):
         px, pz = x + g.uniform(-7, 7), z + g.uniform(-7, 7); town = -720 < px < 720 and -550 < pz < 670; works = -500 < px < 560 and 860 < pz < 1560; m = math.sin(px * .013 + 2) * math.sin(pz * .011) + math.sin(px * .031) * math.cos(pz * .027 + 1); p = (.52 + .25 * m) if town else (.16 + .12 * m) if works else (.8 + .3 * m)
         if -75 < px < 75 and -78 < pz < 95: p *= .22
-        if g.random() > p or not clear(px, pz, 4.5): continue
+        p = min(1, p * 1.55 + .06)
+        if g.random() > p or not clear(px, pz, 4.0): continue
         if at(px, pz) < .7 or abs(px + 690) < 12 and pz > 1500: continue
-        if any(min(a, c) - w / 2 - 1.5 < px < max(a, c) + w / 2 + 1.5 and min(b, d) - w / 2 - 1.5 < pz < max(b, d) + w / 2 + 1.5 for a, b, c, d, w in roads) and g.random() > .06: continue
-        dead = g.random() < (.75 if (px - 130) ** 2 + (pz - 1100) ** 2 < 420 ** 2 else .3); T.append((px, pz, 3 if dead else int(g.integers(0, 3)), int(g.integers(120, 255) if not town else g.integers(90, 230))))
+        if any(min(a, c) - w / 2 - 1.5 < px < max(a, c) + w / 2 + 1.5 and min(b, d) - w / 2 - 1.5 < pz < max(b, d) + w / 2 + 1.5 for a, b, c, d, w in roads) and g.random() > .1: continue
+        dead = g.random() < (.75 if (px - 130) ** 2 + (pz - 1100) ** 2 < 420 ** 2 else .3); T.append((px, pz, [3, 4, 5, 6, 6][g2.integers(0, 5)] if dead or g2.random() < .18 else int(g.integers(0, 3)), int(g.integers(120, 255) if not town else g.integers(90, 230))))
+for x in np.arange(-900, 900, 7.):
+    for z in np.arange(-720, 1640, 7.):
+        px, pz = x + g2.uniform(-3.4, 3.4), z + g2.uniform(-3.4, 3.4); q = .30 + .30 * math.sin(px * .021 + 1) * math.sin(pz * .017) + .2 * math.sin(px * .06) * math.cos(pz * .07); wall = not clear(px, pz, 5)
+        if g2.random() > q + .35 * wall or not clear(px, pz, 1.2) or at(px, pz) < .7 or math.hypot(px, pz + 20) < 26: continue
+        if any(min(a, c) - w / 2 < px < max(a, c) + w / 2 and min(b, d) - w / 2 < pz < max(b, d) + w / 2 for a, b, c, d, w in roads) and g2.random() > .1: continue
+        T.append((px, pz, [7, 7, 8, 9, 9, 8, 7, 10][g2.integers(0, 8)] if g2.random() < .9 else 9, int(g2.integers(110, 230))))
 T.sort(key=lambda t: (t[0] // 60, t[1] // 60)); a = np.zeros(len(T), dtype=[('x', '<i2'), ('z', '<i2'), ('k', 'u1'), ('s', 'u1')]); a['x'] = [round(t[0] * 2) for t in T]; a['z'] = [round(t[1] * 2) for t in T]; a['k'] = [t[2] for t in T]; a['s'] = [t[3] for t in T]; a.tofile(f'{OUT}/trees.bin')
 nodes = [(x, z) for x in XS + [0] for z in ZS if x or z >= 120] + [(0, 860), (-500, 860), (560, 860), (560, 1560), (-500, 1560)]; nid = {n: i for i, n in enumerate(nodes)}; E = []
 for z in ZS: L = [n for n in nodes if n[1] == z and n[1] <= 640]; L.sort(); E += [(nid[a], nid[b]) for a, b in zip(L, L[1:])]
 for x in XS + [0]: L = [n for n in nodes if n[0] == x and n[1] <= 640]; L.sort(key=lambda n: n[1]); E += [(nid[a], nid[b]) for a, b in zip(L, L[1:])]
 for a, b in (((0, 640), (0, 860)), ((0, 860), (-500, 860)), ((0, 860), (560, 860)), ((560, 860), (560, 1560)), ((560, 1560), (-500, 1560)), ((-500, 1560), (-500, 860))): E.append((nid[a], nid[b]))
 # even ground under the big ones; every thing gets its height
-BIG = {'reactor', 'cooling', 'cooling2', 'hall', 'school', 'plant', 'wheel', 'hangar', 'silos', 'shell2', 'shell4', 'shell5', 'shell7', 'shell8', 'tall', 'watch', 'stack', 'tank', 'sphere', 'capsule'}; h0 = H.copy(); PAD = {}
+BIG = {'reactor', 'cooling', 'cooling2', 'hall', 'school', 'plant', 'wheel', 'hangar', 'silos', 'shell2', 'shell4', 'shell5', 'shell7', 'shell8', 'tall', 'watch', 'stack', 'tank', 'sphere', 'capsule', 'monument', 'bigwheel', 'coaster', 'stadium', 'crane', 'mushroom', 'dish', 'array', 'observatory', 'power', 'yard'}; h0 = H.copy(); PAD = {}
 for i, t in enumerate(I):
     if t[0] not in BIG: continue
     R = rect(t[0], t[1], t[2], t[3], t[5]); a, b, c, d = min(r[0] for r in R), max(r[1] for r in R), min(r[2] for r in R), max(r[3] for r in R); y = round(float(np.mean([at(x, z, h0) for x in np.linspace(a, b, 6) for z in np.linspace(c, d, 6)])) * 8) / 8
@@ -118,6 +153,7 @@ for i, t in enumerate(I):
 for y, q in PAD.values(): w = np.clip((17 - q) / 8, 0, 1); H = H * (1 - w) + y * w  # (a neighbour may have pulled at it)
 for i, t in enumerate(I):
     if t[0] in ('span', 'spanend'): t.append(BY); continue
+    if i in FIXY: t.append(FIXY[i]); continue
     R = rect(t[0], t[1], t[2], t[3], t[5]) or [(t[1] - 1, t[1] + 1, t[2] - 1, t[2] + 1, 0)]; t.append(round(min(at(x, z) for r in R for x in (r[0], (r[0] + r[1]) / 2, r[1]) for z in (r[2], (r[2] + r[3]) / 2, r[3])) - (.05 if i in PAD else .1), 2))
 CORE = [130, round(6 + next(t[6] for t in I if t[0] == 'reactor'), 2), 1100]; g0 = pack(H); open(f'{OUT}/height.bin.gz', 'wb').write(g0); print('land', len(g0) // 1024, 'KB; core', CORE, '; steepest street', max(abs(at(x, z) - at(x, z + 10)) / 10 for x in XS for z in range(-520, 630, 10)), max(abs(at(x, z) - at(x + 10, z)) / 10 for z in ZS for x in range(-690, 680, 10)))
 names = sorted({i[0] for i in I}); json.dump(dict(names=names, things=[[names.index(i[0])] + i[1:] for i in I], rect=[X0, Z0, W], core=CORE, origin=list(ORG), nodes=nodes, edges=E), open(f'{OUT}/layout.json', 'w'), separators=(',', ':'))

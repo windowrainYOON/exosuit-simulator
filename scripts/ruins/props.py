@@ -249,5 +249,5 @@ def pack(ms):
         for q in parts: blob += q + b'\0' * (-len(q) % 4)
         lo, hi = P.min(0), P.max(0); info.append(dict(name=name, at=at, v=v, i=len(idx), wide=not u16, k=k, r=round(float(np.linalg.norm(P, axis=1).max()), 2), solid=[[round(float(x), 2) for x in s] for s in m.solid])); print(f'{name:10s} tris {len(idx)//3:6d} size {np.round(hi - lo, 1)} solids {len(m.solid)}')
     return blob, info
-b, info = pack({**S, **T}); os.makedirs(OUT, exist_ok=True)
+exec(open(f'{HERE}/more.py').read()); b, info = pack({**S, **T, **W}); os.makedirs(OUT, exist_ok=True)
 open(f'{OUT}/props.bin.gz', 'wb').write(gzip.compress(b, 9, mtime=0)); json.dump(info, open(f'{OUT}/props.json', 'w'), separators=(',', ':')); print(len(b), os.path.getsize(f'{OUT}/props.bin.gz'), os.path.getsize(f'{OUT}/props.json'))
