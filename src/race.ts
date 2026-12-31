@@ -45,7 +45,7 @@ const LOW: [number, number, number][] = [[3672, 39, 1084], [3270, 39, 884], [291
 const signs = (now: number[]): Gate[] => now.map((i) => ({ kind: 'spot', x: SITES[i].x, y: SITES[i].y + 3, z: SITES[i].z, r: 15, yaw: 0, scan: 1.5, text: SITES[i].text }));
 const UP = new Vector3(0, 1, 0), LEAN = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.5); // against the nose, leaning into it
 /** The runaway train: its speed (m/s) and what each braked car takes from it; how near to a car (m, m/s) for how long (s); the push at its nose (m/s²); s given back for a flight under a bridge. */
-export const CHASE = { v: 42, slow: 2.6, near: 15, match: 14, hold: 5, push: 1.8, under: 5 };
+export const CHASE = { v: 42, slow: 2.6, near: 28, match: 22, hold: 3, slip: 0.15, push: 1.8, under: 5 };
 const live = (r: number, text: string): Gate => ({ kind: 'spot', x: 0, y: 0, z: 0, r, yaw: 0, live: true, text });
 export const COURSES: Course[] = [
   course('manhattan', 'midtown', '도심 타임어택', '센트럴파크에서 7번가, 타임스스퀘어, 42번가, 5번가를 돌아 공원으로. 고리 21개, 4.3 km.', [80, 95, 120], START, MIDTOWN, 11.5),
@@ -91,8 +91,8 @@ export class Run {
     if (this.left <= 0) { this.failed = true; return 'fail'; }
     const q = traffic.place(this.carOf(i)), len = Math.hypot(...q.d), f = this.carOf(i).turned ? -1 : 1, w = q.d.map((v) => (v * f) / len), dx = s.pos.x - q.p[0], dy = s.pos.y - q.p[1], dz = s.pos.z - q.p[2], along = dx * w[0] + dz * w[2], aside = Math.abs(dx * w[2] - dz * w[0]), half = SIZE[this.carOf(i).kind][0] / 2, rel = Math.hypot(s.vel.x - w[0] * traffic.v, s.vel.y - w[1] * traffic.v, s.vel.z - w[2] * traffic.v); let next = false;
     if (i === 0) next = Math.hypot(dx, dy, dz) < 45;
-    else if (i <= 4) { const on = Math.hypot(Math.max(0, Math.abs(along) - half), aside, dy - 2) < CHASE.near && rel < CHASE.match; this.hold = Math.max(0, this.hold + (on ? DT : -DT * 0.4)); next = this.hold >= CHASE.hold; }
-    else if (!this.pushing) { if (along > half - 1 && along < half + 16 && aside < 6 && dy > -2 && dy < 9 && rel < 32) this.pushing = true; }
+    else if (i <= 4) { const on = Math.hypot(Math.max(0, Math.abs(along) - half), aside, dy - 2) < CHASE.near && rel < CHASE.match; this.hold = Math.max(0, this.hold + (on ? DT : -DT * CHASE.slip)); next = this.hold >= CHASE.hold; }
+    else if (!this.pushing) { if (along > half - 1 && along < half + 26 && aside < 12 && dy > -3 && dy < 14 && rel < 45) this.pushing = true; }
     if (this.pushing) { // he has hold of the nose: carried in front of it, back to the way it goes, pushing
       const h = Math.atan2(-w[0], -w[2]), g = half + 1.25, k = 1 - Math.exp(-DT * 7); s.mode = 'hover'; s.pos.x += (q.p[0] + w[0] * g - s.pos.x) * k; s.pos.y += (q.p[1] + 1.95 - s.pos.y) * k; s.pos.z += (q.p[2] + w[2] * g - s.pos.z) * k; s.pos.x += w[0] * traffic.v * DT; s.pos.y += w[1] * traffic.v * DT; s.pos.z += w[2] * traffic.v * DT;
       s.vel.set(w[0] * traffic.v, w[1] * traffic.v, w[2] * traffic.v); s.heading += Math.atan2(Math.sin(h - s.heading), Math.cos(h - s.heading)) * k; s.look = s.heading; s.stun = 0; s.q.setFromAxisAngle(UP, s.heading).multiply(LEAN); next = traffic.v <= 0;
