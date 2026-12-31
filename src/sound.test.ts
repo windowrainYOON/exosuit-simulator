@@ -29,11 +29,16 @@ describe('sound', () => {
 describe('places', () => {
   const sum = (o: Partial<SoundState>) => layers(S(o), 1);
   it('canyon and ruins have their own background and none of the city; the city none of theirs', () => {
-    for (const place of ['canyon', 'ruins'] as const) { const l = sum({ place, height: 2, built: 1, water: 1 }); expect(l.city.g + l.traffic.g).toBe(0); expect(l.gorge.g + l.hollow.g).toBeGreaterThan(0.2); expect([loads('city', place), loads('traffic', place), loads('thrust', place)]).toEqual([false, false, true]); }
+    for (const place of ['canyon', 'ruins'] as const) { const l = sum({ place, height: 2, built: 1, water: 0 }); expect(l.city.g + l.traffic.g).toBe(0); expect(l.gorge.g + l.hollow.g).toBeGreaterThan(0.2); expect([loads('city', place), loads('traffic', place), loads('thrust', place)]).toEqual([false, false, true]); }
     const c = sum({ height: 2 }); expect(c.gorge.g + c.insects.g + c.river.g + c.hollow.g).toBe(0); for (const n of PLACES.canyon.only) expect([loads(n, 'city'), loads(n, 'ruins'), loads(n, 'canyon')]).toEqual([false, false, true]);
   });
   it('the river is heard near it, the insects only close to the ground', () => {
-    expect(sum({ place: 'canyon', water: 0 }).river.g).toBe(0); expect(sum({ place: 'canyon', water: 1 }).river.g).toBeGreaterThan(0.3); expect(sum({ place: 'canyon', height: 100 }).insects.g).toBe(0); expect(sum({ place: 'canyon', height: 2 }).insects.g).toBeGreaterThan(0.1);
+    const r = (water: number) => sum({ place: 'canyon', water }).river; expect(r(1000).g).toBe(0); expect(r(0).g).toBeGreaterThan(0.5); for (const [a, b] of [[0, 60], [60, 150], [150, 350], [350, 800]]) { expect(r(b).g).toBeLessThan(r(a).g * 0.75); expect(r(b).f).toBeLessThan(r(a).f); } expect(sum({ place: 'canyon', height: 100 }).insects.g).toBe(0); expect(sum({ place: 'canyon', height: 2 }).insects.g).toBeGreaterThan(0.1);
+  });
+});
+describe('the train', () => {
+  it('is heard near it, faster = louder and higher, silent elsewhere', () => {
+    const t = (away: number, v: number) => layers(S({ place: 'canyon', train: [away, v] }), 1); expect(t(10, 40).rails.g).toBeGreaterThan(t(200, 40).rails.g * 5); expect(t(10, 40).rails.g).toBeGreaterThan(t(10, 10).rails.g * 2); expect(t(10, 0).rails.g).toBe(0); expect(t(10, 0).diesel.g).toBeGreaterThan(0.1); expect(layers(S({ train: [5, 40] }), 1).rails.g).toBe(0); expect(t(Infinity, 20).diesel.g).toBe(0);
   });
 });
 describe('rain', () => {

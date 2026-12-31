@@ -1,3 +1,4 @@
+# The line of the railway: the way found by rail_route.py, rounded off, 10 m a point, at most 4 % up or down. Run rail_route.py first.
 import numpy as np,json
 from scipy.ndimage import gaussian_filter1d as G, map_coordinates as M
 H=np.load('/tmp/C.npy'); r=np.load('/tmp/r_SS.npy'); s=np.r_[0,np.cumsum(np.hypot(*np.diff(r[:,:2],axis=0).T))]; t=np.arange(0,s[-1],10.)
@@ -15,4 +16,4 @@ c=np.abs(np.diff(np.unwrap(np.arctan2(np.diff(x),np.diff(z)))))/10; print('min r
 def runs(m): 
     d=np.flatnonzero(np.diff(np.r_[0,m.astype(int),0])); return list(zip(d[::2],d[1::2]))
 B=[(int(a*10),int((b-a)*10),int(e[a:b].max()),int(x[(a+b)//2]),int(z[(a+b)//2])) for a,b in runs(e>4) if (b-a)>=3]; T=[(int(a*10),int((b-a)*10),int(-e[a:b].min())) for a,b in runs(e<-9) if b-a>=3]; print('bridges',len(B),B); print('tunnels',len(T),T)
-json.dump({'p':[[round(float(a),2) for a in q] for q in zip(x,y,z)],'tunnels':T,'bridges':B},open('public/canyon/rail.json','w'),separators=(',',':'))
+json.dump([[round(float(v),1 if i!=1 else 2) for i,v in enumerate(q)] for q in zip(x,y,z)],open('src/canyon/rail.json','w'),separators=(',',':'))

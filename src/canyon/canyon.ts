@@ -8,7 +8,9 @@ import { type CanyonLand, loadLand, ORIGIN } from './land';
 import { CELL, type Cell, fillCell, KINDS, type Stone, TALL, WIDE } from './scatter';
 import * as S from './shaders';
 import { Squares } from '../terrain';
+import { layRail } from './line';
 import { createRail } from './rail';
+import { solids as railway } from './train';
 
 type Full = Awaited<ReturnType<typeof createCity>>;
 /** What main.ts needs of a place to fly in. */
@@ -42,9 +44,9 @@ function strata() {
 
 let kept: Promise<CanyonLand> | null = null;
 /** The land alone (for the flight), fetched once. */
-export const canyonLand = () => (kept ??= loadLand(url('height.bin.gz'), gunzipSync));
+export const canyonLand = () => (kept ??= loadLand(url('height.bin.gz'), gunzipSync).then((l) => { layRail(l); return l; }));
 
-export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place & { rail: any; solids: (x: number, z: number, r: number) => { x: number; z: number; hx: number; hz: number; h: number }[] }> {
+export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality): Promise<Place & { solids: (x: number, z: number, r: number, y: number) => { x: number; z: number; hx: number; hz: number; h: number; y0?: number }[] }> {
   const Q = { ...LEVEL[quality] }, low = quality !== 'high', tail = low ? '-low' : '', root = new THREE.Group(), dead: (() => void)[] = [];
   const [land, light, rockA, rockB, stoneA, stoneB, bushA, stoneBin] = await Promise.all([canyonLand(), picture(`light${tail}.webp`), layers(`rock-a${tail}.webp`, Q.rock, true), layers(`rock-b${tail}.webp`, Q.rock, false), flat('stones-a.webp', true), flat('stones-b.webp', false), flat(`shrubs${tail}.webp`, true), fetch(url('stones.bin')).then((r) => r.arrayBuffer())]);
   // ---------------------------------------------------------------- light and river, seen from above
@@ -100,21 +102,21 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
     if (cells.size > 500) for (const [k, v] of cells) if (tick - v.used > 400) cells.delete(k);
     if (!short) last.copy(c);
   }
-  const rail = await createRail(renderer, root, land, U, (x, y, z) => sunAt({ x, y, z }));
+  const rail = await createRail(renderer, root, land, U, (x, y, z) => sunAt({ x, y, z }), quality);
   scene.add(root); let first = true; const head = new THREE.Vector3(), eye = new THREE.Vector3();
   const light0 = { sun: [1, 0.72, 0.47] as [number, number, number], sunMin: 0.12, sunAdd: 3.3, sky: [0.6, 0.72, 1] as [number, number, number], ground: [0.62, 0.36, 0.24] as [number, number, number], hemiMin: 0.75, hemiAdd: 0.25, env: 0.95 };
   /** 0..1: does the sun get to this point? */
   function sunAt(p: { x: number; y: number; z: number }) { let k = 1; for (let t = 9, s = 9; t < 5200; t += s, s = Math.min(s * 1.13, 130)) { const y = p.y + 1 + S.SUN[1] * t; if (y > 1620) break; k = Math.min(k, (y - land.raw(p.x + S.SUN[0] * t, p.z + S.SUN[2] * t)) / (t * 0.012) + 0.4); if (k <= 0) return 0; } return k; }
   return {
-    rail, feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: false, wet: 0, expose: 0.76, bright: [1.1, 0.62] as const,
+    feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, setWeather() {}, setHour() {}, foggy: false, wet: 0, expose: 0.76, bright: [1.1, 0.62] as const,
     lite() { Object.assign(Q, { near: 1.25, loose: 80, bush: 110, fine: 0 }); last.x = 1e9; for (const p of parts) (p.m.material as THREE.ShaderMaterial).uniforms.uFar.value = Q.loose; (bush.material as THREE.ShaderMaterial).uniforms.uFar.value = Q.bush; },
     sunAt, background: skyRT.texture, horizon, sunDir, environment: envRT.texture, suit: light0, step: () => 0, drawn: () => false, walls() {}, stats: () => ({ share: 1, pieces: squares.pieces, shown: root.children.filter((m) => m.visible).length, stones: parts.map((p) => (p.m.geometry as THREE.InstancedBufferGeometry).instanceCount), bushes: bushG.instanceCount }),
     update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }) {
       U.uTime.value = (U.uTime.value + dt) % 3600; const s = suit as Suit; if (s.q) { head.set(0, 0.2, 0).applyQuaternion(s.q).add(s.pos); U.uHead.value.set(head.x, head.y, head.z, 0); head.set(0, -1.35, 0).applyQuaternion(s.q).add(s.pos); U.uSuit.value.set(head.x, head.y, head.z, 0); }
-      eye.copy(camera.position).addScaledVector(suit.vel, first ? 0 : 0.5); const jump = first || eye.distanceTo(last) > 400 && last.x < 1e8 && suit.vel.length() < 5; ground(eye, jump ? Infinity : low ? 4 : 5); if (last.distanceTo(eye) > (low ? 9 : 12)) scatter(eye, jump ? 1e9 : low ? 2 : 4); first = false;
+      eye.copy(camera.position).addScaledVector(suit.vel, first ? 0 : 0.5); const jump = first || eye.distanceTo(last) > 400 && last.x < 1e8 && suit.vel.length() < 5; ground(eye, jump ? Infinity : low ? 4 : 5); if (last.distanceTo(eye) > (low ? 9 : 12)) scatter(eye, jump ? 1e9 : low ? 2 : 4); first = false; rail.update(dt, camera, jump);
     },
     /** Boulders big enough to stand on or fly into, as boxes. */
-    solids(x, z, r) { const out: { x: number; z: number; hx: number; hz: number; h: number }[] = [], add = (s: Stone) => { if (s.size > 1.5 && Math.abs(s.x - x) < r && Math.abs(s.z - z) < r) out.push({ x: s.x, z: s.z, hx: s.size * WIDE[s.kind] * 0.85, hz: s.size * WIDE[s.kind] * 0.85, h: s.y + s.size * TALL[s.kind] * 0.9 }); }; for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) cell(i, j).stones.forEach(add); return out; },
-    dispose() { scene.remove(root); dead.forEach((d) => d()); landM.dispose(); },
+    solids(x, z, r, y) { const out: { x: number; z: number; hx: number; hz: number; h: number; y0?: number }[] = [], add = (s: Stone) => { if (s.size > 1.5 && Math.abs(s.x - x) < r && Math.abs(s.z - z) < r) out.push({ x: s.x, z: s.z, hx: s.size * WIDE[s.kind] * 0.85, hz: s.size * WIDE[s.kind] * 0.85, h: s.y + s.size * TALL[s.kind] * 0.9 }); }; for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) cell(i, j).stones.forEach(add); out.push(...railway(x, y, z, r)); return out; },
+    dispose() { scene.remove(root); rail.dispose(); dead.forEach((d) => d()); landM.dispose(); },
   };
 }

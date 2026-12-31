@@ -15,7 +15,7 @@ type Mode = Suit['mode'];
 /** Where a mission begins. spot: over the park (open), low over it, or above a roof. y: feet above that floor. */
 export type Start = { mode: 'hover' | 'ground' | 'cruise' | 'fall'; y: number; v?: number; up?: boolean; spot?: 'park' | 'roof'; at?: [x: number, z: number, heading: number] };
 /** One stage of a mission's way: a ring to fly through (flat: lying, for straight up and down), a spot to reach (mode: and to be in there), or something to do. */
-export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose; foes?: number; scan?: number }; // foes: a place where so many drones have to be shot down; scan: s to stay near it, slowly
+export type Gate = { kind: 'ring' | 'spot' | 'do'; x: number; y: number; z: number; r: number; yaw: number; flat?: boolean; mode?: Mode; when?: (s: Suit, l: Look) => boolean; text?: string; pose?: Pose; foes?: number; scan?: number; live?: boolean }; // live: it moves (a car of the chased train). foes: a place where so many drones have to be shot down; scan: s to stay near it, slowly
 /** Practice targets: for one attack, moving ones for it, a wave on its way to a place, or free ones. */
 export type Drill = Kind | 'mbeam' | 'mmissile' | 'defend' | 'hunt' | 'calm' | 'call'; // calm: none at all; call: only those of an alarm (race.ts)
 

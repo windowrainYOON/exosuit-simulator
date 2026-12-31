@@ -1,7 +1,10 @@
 // Time attack: a way through the streets against the clock. Rules only, no page code (race.test.ts flies the course through the
 // real houses); raceui.ts shows it. The rings are the ones of the training missions (missions.ts), so is the tracking.
+import { Quaternion, Vector3 } from 'three';
 import { DT } from './flight/config';
 import type { Suit } from './flight';
+import { at as onLine, hole, near, opening, sideOf, STATION } from './canyon/line';
+import { SIZE, traffic } from './canyon/train';
 import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
 
 /** s added for a ring flown past; s from a crash to going on at the last ring (the clock runs). */
@@ -9,8 +12,8 @@ export const PENALTY = 3, BACK = 1.1, SEEN = 1.8; // SEEN: s above the lid until
 export const MEDALS = ['금', '은', '동'] as const;
 /** A course belongs to one map. */
 export type RaceMap = 'manhattan' | 'canyon' | 'ruins';
-/** An alarm: places to land at, drones to shoot down. A low run: under `lid` m above the line of the rings, or he is seen. A search: hidden signals, only their strength is shown. */
-export type Course = { kind?: 'alarm' | 'low' | 'search'; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
+/** An alarm: places to land at, drones to shoot down. A low run: under `lid` m above the line of the rings, or he is seen. A search: hidden signals, only their strength is shown. A train: runs away from him (CHASE). */
+export type Course = { kind?: 'alarm' | 'low' | 'search' | 'train'; lid?: number; id: string; map: RaceMap; name: string; about: string; m: Mission; medals: [gold: number, silver: number, bronze: number] };
 /** Best run: the time and the clock at every ring. */
 export type Best = { t: number; at: number[] };
 
@@ -40,6 +43,10 @@ const LOW: [number, number, number][] = [[3672, 39, 1084], [3270, 39, 884], [291
 const sign = (x: number, y: number, z: number, text: string): Gate => ({ kind: 'spot', x, y, z, r: 15, yaw: 0, scan: 1.5, text });
 // The wheel, a roof on the avenue, the school yard, inside the broken cooling tower, beside the open core.
 const SIGNS: Gate[] = [sign(-248, 50.5, 44, '멈춘 관람차 근처'), sign(46, 90.8, 210, '큰길가 고층 아파트 옥상'), sign(-250, 74.5, -408, '북쪽 학교 안마당'), sign(-285, 27, 1150, '금 간 냉각탑 안쪽'), sign(130, 37, 1115, '무너진 원자로 안')];
+const UP = new Vector3(0, 1, 0), LEAN = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.5); // against the nose, leaning into it
+/** The runaway train: its speed (m/s) and what each braked car takes from it; how near to a car (m, m/s) for how long (s); the push at its nose (m/s²); s given back for a flight under a bridge. */
+export const CHASE = { v: 42, slow: 2.6, near: 15, match: 14, hold: 5, push: 1.8, under: 5 };
+const live = (r: number, text: string): Gate => ({ kind: 'spot', x: 0, y: 0, z: 0, r, yaw: 0, live: true, text });
 export const COURSES: Course[] = [
   course('manhattan', 'midtown', '도심 타임어택', '센트럴파크에서 7번가, 타임스스퀘어, 42번가, 5번가를 돌아 공원으로. 고리 21개, 4.3 km.', [80, 95, 120], START, MIDTOWN, 11.5),
   course('manhattan', 'skyline', '마천루 타임어택', '지붕 위 240 m. 공원에서 초고층 건물 사이를 지나 크라이슬러 빌딩을 돌아옵니다. 고리 24개, 3.8 km.', [85, 97, 120], SKY0, SKYLINE, 14),
@@ -50,7 +57,10 @@ export const COURSES: Course[] = [
   { ...course('canyon', 'low', '저공 침투', '강을 따라 낮게 숨어 들어가 옆 골짜기의 빛기둥에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 5.0 km.', [115, 140, 180], [3888, 40, 1147], LOW, 20), kind: 'low', lid: 38 },
   { id: 'signs', kind: 'search', map: 'ruins', name: '조사', about: '버려진 도시와 연구소에 숨은 신호 다섯 개를 찾으세요. 탐지기는 방향 없이 세기만 알려 줍니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [180, 240, 330],
     m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 68, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: SIGNS }, '신호') },
+  { id: 'train', kind: 'train', map: 'canyon', name: '폭주 열차', about: '제동이 풀린 무인 화물 열차가 끊어진 서쪽 다리로 달려갑니다. 따라잡아 표시된 화물칸 네 곳에 차례로 붙어 제동을 걸고, 맨 앞에서 밀어 세우세요.', medals: [100, 130, 200],
+    m: run({ id: 'train', title: '폭주 열차', start: { mode: 'hover', y: 0, at: [0, 0, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: [live(4, '열차를 따라잡으세요'), ...[1, 2, 3, 4].map(() => live(4, '표시된 칸 옆에 붙으세요')), live(4, '기관차 앞으로 가서 밀어 세우세요')] }, '제동') },
 ];
+{ const c = COURSES.find((q) => q.id === 'train')!, q = onLine(STATION + 190), d = sideOf(q); Object.assign(c.m.start, { y: q.p[1] + 24, at: [q.p[0] + d[0] * 26, q.p[2] + d[2] * 26, Math.atan2(-q.d[0], -q.d[2])] }); }
 { const c = COURSES.find((q) => q.id === 'low')!; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
 export const courseOf = (id: string | null) => COURSES.find((c) => c.id === id) ?? null;
 
@@ -67,7 +77,30 @@ export function readBest(raw: string | null, c: Course): Best | null {
 export class Run {
   t = 0; at: number[] = []; crashes = 0; back = 0; seen = 0; caught = 0; // seen: 0..1, how far he is found out; caught: how often
   readonly track: Track;
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); this.track.begin(c.m); }
+  /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
+  marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
+  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); this.track.begin(c.m); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  /** m the train has left. */
+  get left() { return Math.max(0, traffic.s - hole()[1]); }
+  /** Which car the stage i is about: the last, the marked ones, the engine. */
+  private carOf(i: number) { return traffic.cars[i === 0 ? traffic.cars.length - 1 : i <= 4 ? this.marks[i - 1] : 0]; }
+  private marked() { this.c.m.course!.forEach((g, i) => { const c = this.carOf(i), q = traffic.place(c); g.x = q.p[0]; g.y = q.p[1] + SIZE[c.kind][1] + 2.6; g.z = q.p[2]; }); }
+  private chase(): 'ring' | 'under' | 'fail' | null {
+    const s = this.suit, i = this.gate; traffic.v += Math.max(-0.02, Math.min(0.02, CHASE.v - CHASE.slow * Math.max(0, i - 1) - traffic.v)) * (this.pushing ? 0 : 1);
+    if (this.pushing) traffic.v = Math.max(0, traffic.v - CHASE.push * DT); traffic.move(DT); this.marked(); if (s.crashed) this.crashes++;
+    if (this.left <= 0) { this.failed = true; return 'fail'; }
+    const q = traffic.place(this.carOf(i)), len = Math.hypot(...q.d), f = this.carOf(i).turned ? -1 : 1, w = q.d.map((v) => (v * f) / len), dx = s.pos.x - q.p[0], dy = s.pos.y - q.p[1], dz = s.pos.z - q.p[2], along = dx * w[0] + dz * w[2], aside = Math.abs(dx * w[2] - dz * w[0]), half = SIZE[this.carOf(i).kind][0] / 2, rel = Math.hypot(s.vel.x - w[0] * traffic.v, s.vel.y - w[1] * traffic.v, s.vel.z - w[2] * traffic.v); let next = false;
+    if (i === 0) next = Math.hypot(dx, dy, dz) < 45;
+    else if (i <= 4) { const on = Math.hypot(Math.max(0, Math.abs(along) - half), aside, dy - 2) < CHASE.near && rel < CHASE.match; this.hold = Math.max(0, this.hold + (on ? DT : -DT * 0.4)); next = this.hold >= CHASE.hold; }
+    else if (!this.pushing) { if (along > half - 1 && along < half + 16 && aside < 6 && dy > -2 && dy < 9 && rel < 32) this.pushing = true; }
+    if (this.pushing) { // he has hold of the nose: carried in front of it, back to the way it goes, pushing
+      const h = Math.atan2(-w[0], -w[2]), g = half + 1.25, k = 1 - Math.exp(-DT * 7); s.mode = 'hover'; s.pos.x += (q.p[0] + w[0] * g - s.pos.x) * k; s.pos.y += (q.p[1] + 1.95 - s.pos.y) * k; s.pos.z += (q.p[2] + w[2] * g - s.pos.z) * k; s.pos.x += w[0] * traffic.v * DT; s.pos.y += w[1] * traffic.v * DT; s.pos.z += w[2] * traffic.v * DT;
+      s.vel.set(w[0] * traffic.v, w[1] * traffic.v, w[2] * traffic.v); s.heading += Math.atan2(Math.sin(h - s.heading), Math.cos(h - s.heading)) * k; s.look = s.heading; s.stun = 0; s.q.setFromAxisAngle(UP, s.heading).multiply(LEAN); next = traffic.v <= 0;
+    }
+    if (next) { this.hold = 0; this.track.l.gate++; this.at.push(this.t); return 'ring'; }
+    const n = near(s.pos.x, s.pos.z); if (n) { const o = onLine(n.s), e = sideOf(o), side = Math.sign((s.pos.x - o.p[0]) * e[0] + (s.pos.z - o.p[2]) * e[2]), k = opening(n.s); if (side !== this.sideWas && this.sideWas && n.d < 4 && k >= 0 && !this.ways.has(k) && s.pos.y < o.p[1] - 7) { this.ways.add(k); this.under++; this.t = Math.max(0, this.t - CHASE.under); this.sideWas = side; return 'under'; } this.sideWas = side; } else this.sideWas = 0;
+    return null;
+  }
   get gate() { return this.track.l.gate; }
   get missed() { return this.track.l.missed; }
   get done() { return this.gate >= this.c.m.course!.length; }
@@ -80,11 +113,11 @@ export class Run {
   /** A search: 0..1, how strong the next signal is here. */
   get signal() { const g = this.c.m.course![this.gate], p = this.suit.pos; return !g?.scan ? 0 : Math.max(0.02, 1 - Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z) / 620) ** 2; }
   /** What to do now, in words. */
-  get hint() { const g = this.c.m.course![this.gate]; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
+  get hint() { const g = this.c.m.course![this.gate]; if (g?.live) return this.pushing ? `밀어 세우는 중 ${Math.round(traffic.v * 3.6)} km/h` : this.hold > 0 ? `제동 거는 중 ${Math.round((this.hold / CHASE.hold) * 100)}%` : this.gate ? g.text! : `${g.text} · ${Math.round(Math.hypot(g.x - this.suit.pos.x, g.y - this.suit.pos.y, g.z - this.suit.pos.z))} m`; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
   /** After every physics step. 'ring' / 'miss': one more behind; 'back': put the suit at `place()`. */
-  tick(): 'ring' | 'miss' | 'back' | 'seen' | null {
-    if (this.done) return null;
-    this.t += DT; const g = this.gate, m = this.missed, s = this.suit;
+  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | 'fail' | null {
+    if (this.done || this.failed) return null;
+    this.t += DT; if (this.c.kind === 'train') return this.chase(); const g = this.gate, m = this.missed, s = this.suit;
     if (this.back > 0) { this.back -= DT; if (this.back > 0) return null; this.back = 0; return 'back'; }
     if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm' && this.c.kind !== 'search')) this.crashes++; // he picks himself up where he is (user, 2026-12-31): the lost time is the price
     const lid = this.lid; if (lid !== null) { this.seen = Math.max(0, this.seen + (s.pos.y > lid ? DT / SEEN : -DT / 3)); if (this.seen >= 1) { this.seen = 0; this.caught++; this.back = BACK; return 'seen'; } }

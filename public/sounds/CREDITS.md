@@ -16,11 +16,12 @@ Made for this game by `scripts/sounds.py`: the recordings below cut, layered, fi
 | [Hydraulic press](https://freesound.org/people/chainsaw_dinner_party/sounds/403075/) (copy from space-station-14, extended by EmoGarbage404) | chainsaw_dinner_party | CC0 1.0 | `servo.mp3`: the leg motor |
 | [Retro Arcade Sounds Pack](http://www.themotionmonkey.co.uk/free-resources/retro-arcade-sounds/) | The Motion Monkey | CC0 1.0 | `servo.mp3`: the hiss at its end |
 | [Rain on car windshield](https://bigsoundbank.com/rain-on-car-windshield-s1295.html) | Joseph Sardin (BigSoundBank) | CC0 1.0 | `patter.mp3`: rain on the suit, evened out and turned into a loop |
-| [Stream](https://freesound.org/people/gluckose/sounds/333987/) (copy from Blanket) | gluckose | CC0 1.0 | `river.mp3` |
+| [Sea and river wave sounds](https://opengameart.org/content/sea-and-river-wave-sounds) | RandomMind | CC0 1.0 | `river.mp3`: four stretches laid over each other, two slowed down |
+| [Train](https://freesound.org/people/SDLx/sounds/259988/) (copy from [Blanket](https://github.com/rafaelmardojai/blanket)) | SDLx | CC BY 3.0 | `rails.mp3`: turned into a loop, brightened |
 | [Wind](https://freesound.org/people/felix.blume/sounds/217506/), the one above | felix.blume | CC0 1.0 | `gorge.mp3`, `hollow.mp3`: filtered to the tones of a gorge and of empty houses |
 | OpenGameArt "Bird, Cricket, Frog and Mosquito Sounds", "Forest Bird Sounds", "Bird Chirping Sounds", "Crow Caw", "Metal Clang Sounds", as packed in [game-sfx](https://github.com/ChrisWu132/game-sfx) (its `more-sounds.json` lists the files) | their authors on OpenGameArt | CC0 1.0 | `insects.mp3`, `bird1.mp3`, `bird2.mp3`, `crow.mp3`, `clang.mp3` |
 | [RPG Audio](https://kenney.nl/assets/rpg-audio) | Kenney | CC0 1.0 | `creak1.mp3`, `creak2.mp3` |
 
-The background of the canyon and the ruined city is baked by `scripts/places.py`.
+`diesel.mp3` and `horn.mp3` are made from tones and noise, no recording. The background of the canyon and the ruined city is baked by `scripts/places.py`, the river and the train by `scripts/canyon/sounds.py`.
 
 The licences are the ones stated by the packs' pages and by [Blanket's list](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md).

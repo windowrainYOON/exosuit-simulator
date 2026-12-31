@@ -1,7 +1,8 @@
 // Time attack on the screen: the list of the missions of all maps, the board (medals, best time, result), the count, the clock with the gap to the best run, two buttons.
 import { type Input, type Suit, ZERO_INPUT } from './flight';
 import type { Gate, Mission, Start } from './missions';
-import { type Best, clock, type Course, courseOf, COURSES, delta, medal, MEDALS, PENALTY, readBest, Run } from './race';
+import { traffic } from './canyon/train';
+import { type Best, CHASE, clock, type Course, courseOf, COURSES, delta, medal, MEDALS, PENALTY, readBest, Run } from './race';
 
 export type RaceHooks = {
   suit: Suit; stage: (m: Mission, st: Start) => void; paused: () => boolean; pause: (v: boolean) => void; say: (t: string) => void;
@@ -29,7 +30,7 @@ export class RaceUI {
   hit() { const r = this.run; if (r && !r.done) r.track.l.kills++; }
   /** A low run: the height not to pass, and how far he is found out. */
   get lid() { const r = this.run, y = r && !r.done ? r.lid : null; return y === null ? null : { y, seen: r!.seen }; }
-  get way() { return this.run && !this.run.done && this.run.c.kind !== 'search' ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
+  get way() { return this.run && !this.run.done && this.run.c.kind !== 'search' && !this.run.pushing && !this.run.failed ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
 
   /** The missions of every map; one of them opens its board, in its own map. */
   list(v = true) {
@@ -56,16 +57,16 @@ export class RaceUI {
   /** The board: what the mission is, or how it went. */
   show(v: boolean, done: Run | null = null, of: Course = this.c) {
     if (!v) { this.close(); return; }
-    const c = (this.c = done?.c ?? of), old = this.best = readBest(this.h.store.get(`race.${c.id}`), c), card = this.sheet(c.name), won = done && medal(c, done.t), rec = !!done && (!old || done.t < old.t); if (done) this.was = false;
-    if (done) {
+    const c = (this.c = done?.c ?? of), old = this.best = readBest(this.h.store.get(`race.${c.id}`), c), card = this.sheet(c.name), won = done && !done.failed ? medal(c, done.t) : null, rec = !!done && !done.failed && (!old || done.t < old.t); if (done) this.was = false;
+    if (done?.failed) { E(card, 'div', 'time', '실패'); E(card, 'p', 'note', `열차가 끊어진 다리에 닿았습니다. 제동을 건 칸 ${Math.max(0, done.gate - 1)}/4`); } else if (done) {
       E(card, 'div', `time${won === null ? '' : ` m${won}`}`, clock(done.t));
-      E(card, 'p', 'note', [won === null ? '메달 없음' : `${MEDALS[won!]}메달`, rec ? (old ? `새 기록 ${delta(done.t - old.t)}초` : '첫 기록') : `최고 기록과 ${delta(done.t - old!.t)}초`, done.missed ? `놓친 고리 ${done.missed}개 (+${done.missed * PENALTY}초)` : '', done.caught ? `들킴 ${done.caught}번` : '', done.crashes ? `충돌 ${done.crashes}번` : ''].filter(Boolean).join(' · '));
+      E(card, 'p', 'note', [won === null ? '메달 없음' : `${MEDALS[won!]}메달`, rec ? (old ? `새 기록 ${delta(done.t - old.t)}초` : '첫 기록') : `최고 기록과 ${delta(done.t - old!.t)}초`, done.missed ? `놓친 고리 ${done.missed}개 (+${done.missed * PENALTY}초)` : '', done.caught ? `들킴 ${done.caught}번` : '', c.kind === 'train' ? `남은 거리 ${(done.left / 1000).toFixed(1)} km` : '', done.under ? `다리 밑 통과 ${done.under}번 (−${done.under * CHASE.under}초)` : '', done.crashes ? `충돌 ${done.crashes}번` : ''].filter(Boolean).join(' · '));
       if (rec) this.best = { t: done.t, at: done.at.slice() }, this.h.store.set(`race.${c.id}`, JSON.stringify(this.best));
-    } else E(card, 'p', 'about', `${c.about} ${c.kind === 'alarm' || c.kind === 'search' ? '부딪히면 마지막 신호에서 이어집니다.' : c.kind === 'low' ? '들키거나 부딪히면 마지막 고리에서 이어집니다.' : `고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`}`);
+    } else E(card, 'p', 'about', `${c.about} ${c.kind === 'train' ? `다리의 트러스 밑으로 빠져나가면 ${CHASE.under}초를 돌려받습니다.` : c.kind === 'alarm' || c.kind === 'search' ? '부딪히면 마지막 신호에서 이어집니다.' : c.kind === 'low' ? '들키거나 부딪히면 마지막 고리에서 이어집니다.' : `고리를 놓치면 ${PENALTY}초가 더해지고, 부딪히면 마지막 고리에서 이어집니다.`}`);
     const row = E(card, 'div', 'medals'), top = this.best ? medal(c, this.best.t) : null;
     c.medals.forEach((s, i) => { const d = E(row, 'div', `m${i}${top !== null && top <= i ? ' got' : ''}`); E(d, 'i', ''); E(d, 'b', '', MEDALS[i]); E(d, 'span', '', clock(s).slice(0, -3)); });
     { const d = E(row, 'div', 'best'); E(d, 'b', '', '최고 기록'); E(d, 'span', '', this.best ? clock(this.best.t) : '없음'); }
-    if (!done) E(card, 'p', 'tip', c.kind === 'search' ? '화면 위의 장소 힌트를 보고 그쪽으로 가세요. 소리가 빨라질수록 가깝습니다. 신호 근처에서 멈추듯 천천히 1.5초 머무르세요.' : c.kind === 'low' ? '화면의 붉은 격자가 넘으면 안 되는 높이입니다. 넘어가면 1.8초 안에 다시 내려오세요.' : c.kind === 'alarm' ? '드론은 원 안에 1초 두면 락온됩니다. 미사일은 3 km까지 닿습니다. 착지는 빛기둥 위에서 멈춘 뒤 양손을 천천히 안쪽으로 모으면 됩니다.' : '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
+    if (!done) E(card, 'p', 'tip', c.kind === 'train' ? '열차는 시속 150 km로 달립니다. 표시된 칸에서 15 m 안에 들어가 속도를 맞추고 5초를 버티세요. 네 칸을 모두 걸고 기관차 앞으로 가면 저절로 붙어 밉니다.' : c.kind === 'search' ? '화면 위의 장소 힌트를 보고 그쪽으로 가세요. 소리가 빨라질수록 가깝습니다. 신호 근처에서 멈추듯 천천히 1.5초 머무르세요.' : c.kind === 'low' ? '화면의 붉은 격자가 넘으면 안 되는 높이입니다. 넘어가면 1.8초 안에 다시 내려오세요.' : c.kind === 'alarm' ? '드론은 원 안에 1초 두면 락온됩니다. 미사일은 3 km까지 닿습니다. 착지는 빛기둥 위에서 멈춘 뒤 양손을 천천히 안쪽으로 모으면 됩니다.' : '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
     const btns = E(card, 'div', 'btns'), b = (cls: string, text: string, f: () => void) => { const e = E(btns, 'button', cls, text); e.type = 'button'; e.addEventListener('click', f); return e; };
     const go = b('go', done ? '다시 도전' : '시작', () => { this.was = false; this.show(false); this.start(); }); b('', '다른 미션', () => this.list()); b('', done ? '자유 비행' : '닫기', () => this.show(false)); go.focus({ preventScroll: true });
   }
@@ -74,18 +75,20 @@ export class RaceUI {
     this.bar.hidden = false; document.body.classList.add('racing'); document.body.classList.toggle('quiet', this.c.kind !== 'alarm'); this.big.hidden = true; this.next(); this.put(this.g, ''); this.draw(); (document.activeElement as HTMLElement | null)?.blur?.();
   }
   private next() { const r = this.run!, g = r.c.m.course![r.gate]; if (g?.foes) this.h.call(g); }
-  stop() { if (!this.run) return; this.run = null; this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.end(); }
+  stop() { if (!this.run) return; this.run = null; traffic.free(); this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.end(); }
   /** During the count the hands do nothing; they may be held ready. */
   hands(inp: Input): Input { return this.run && this.wait > 0 ? { ...ZERO_INPUT } : inp; }
   /** After every physics step. */
   tick() {
-    const r = this.run; if (!r || this.wait > 0 || r.done) return;
+    const r = this.run; if (!r || this.wait > 0 || r.done || r.failed) return;
     const e = r.tick(); if (!e) return;
+    if (e === 'under') { this.gapT = 2; this.g.className = 'g early'; this.put(this.g, `다리 밑 통과 −${CHASE.under}초`); this.h.tone(1046); this.h.buzz(); return; }
+    if (e === 'fail') { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, '실패'); this.h.tone(150, true); return; }
     if (e === 'back') { const p = r.place(); this.h.stage(r.c.m, p); r.placed(); return; }
     if (e === 'seen') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, '들켰습니다'); this.h.tone(196, true); return; }
     this.next(); const i = r.gate - 1, d = this.best ? r.at[i] - this.best.at[i] : null; this.gapT = 2.2; this.g.className = `g ${e === 'miss' || (d !== null && d > 0) ? 'late' : 'early'}`;
     this.put(this.g, `${e === 'miss' ? `놓침 +${PENALTY}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
-    if (r.done) { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, '완주!'); }
+    if (r.done) { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, r.c.kind === 'train' ? '정지!' : '완주!'); }
   }
   /** Once per drawn frame. */
   update(dt: number, paused: boolean) {
@@ -98,10 +101,10 @@ export class RaceUI {
     if (this.gapT <= 0) { const up = r.lid !== null && r.seen > 0; this.g.className = up ? 'g late hint' : 'g hint'; this.put(this.g, r.done ? '' : up ? `내려가세요! 들킴 ${Math.round(r.seen * 100)}%` : r.hint); }
     if (r.c.kind === 'search' && this.wait <= 0 && !r.done && (this.beep -= dt) <= 0) { this.beep = 1.7 - 1.58 * Math.sqrt(r.signal); this.h.tone(r.track.l.scan > 0 ? 1180 : 740 + 260 * r.signal); }
     if (r.lid !== null && r.seen > 0 && this.h.suit.pos.y > r.lid && (this.beep -= dt) <= 0) { this.beep = 0.28; this.h.tone(620); }
-    if (this.wait <= 0 && !r.done && this.gapT <= 0 && !this.big.hidden) this.big.hidden = true;
-    if (this.wait <= 0 && !r.done && r.gate > 0) this.big.hidden = true;
-    this.draw(); if (r.done && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
+    if (this.wait <= 0 && !r.done && !r.failed && this.gapT <= 0 && !this.big.hidden) this.big.hidden = true;
+    if (this.wait <= 0 && !r.done && !r.failed && r.gate > 0) this.big.hidden = true;
+    this.draw(); if ((r.done || r.failed) && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
   }
-  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, `${r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
+  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : `${r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
   private put(e: HTMLElement, s: string) { if (e.textContent !== s) e.textContent = s; }
 }

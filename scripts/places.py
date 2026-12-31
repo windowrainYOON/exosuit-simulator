@@ -1,4 +1,4 @@
-"""Bakes the background of the canyon and the ruined city (public/sounds/{gorge,insects,river,hollow}.mp3 and the single sounds there); sources: public/sounds/CREDITS.md.
+"""Bakes the background of the canyon and the ruined city (public/sounds/{gorge,insects,hollow}.mp3 and the single sounds there); sources: public/sounds/CREDITS.md.
 Usage: python3 scripts/places.py <blanket checkout> <game-sound-effects npm package>/public/sounds public/sounds   (numpy, scipy, ffmpeg)"""
 import subprocess, sys, json, os, numpy as np
 from scipy.signal import butter, sosfilt, fftconvolve, iirpeak, lfilter
@@ -34,7 +34,7 @@ D = 18.; long = lambda x: np.concatenate([seam(x, x.shape[1] / SR - 1.3)] * 3, 1
 w = hp(long(even(B('wind')[:, int(1.2 * SR):int(13.8 * SR)])), 130)
 save('gorge', seam(lvl(lp(w, 900) / rms(lp(w, 900)) * slow(D, .3, .45, 1) + .7 * whistle(w, ((231, .8), (344, 1.), (517, .6)), 8, D)), 16), True)
 save('hollow', seam(lvl(bp(w, 90, 620) / rms(bp(w, 90, 620)) * slow(D, .3, .3, 1) + .9 * whistle(w, ((196, .7), (277, 1.), (415, .9), (622, .45)), 20, D)), 16), True)
-s = B('stream')[:, int(30 * SR):int(49 * SR)]; save('river', seam(lvl(even(lp(hp(s, 110), 7000), .6), .07), 17), True, 96)
+# (the river: scripts/canyon/sounds.py)
 c = G('opengameart/crickets-4'); c = hp(c, 1500); c2 = np.roll(c, len(c) // 2); save('insects', seam(lvl(np.stack([c + .4 * c2, c2 + .4 * c]) * slow(len(c) / SR, .3, .6, 1), .045), len(c) / SR - 1.3), True, 72)
 # single sounds, each with the place around it: rock walls that answer late, or empty concrete rooms
 ROCK = ((.31, 5, .8), (.47, 4, .2), (.83, 2.6, .65), (1.22, 1.5, .3)); HALL = ((.06, 6, .3), (.11, 5, .7), (.19, 3, .4))

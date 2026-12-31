@@ -3,6 +3,7 @@
 //   air       a wind when slow, the rush of speed when fast; in a free fall only this is left
 //   city      hum and traffic: loud in the streets, dull and far from above, gone behind the engines
 //   canyon    instead of the city: wind in the gorge, insects near the ground, the river when it is near; now and then a bird, answered by the walls
+//             the train on its rails: wheels and diesel, by how near it is; its horn from far
 //   ruins     instead of the city: wind in the empty houses; now and then a crow, steel that creaks, something that falls
 //   rain      the street in the rain (softer from high up), and drops on the armour: a patter that turns into a hail with speed
 //   weapons   a charge that climbs, the shot (snap, body, push, the street answering), the beam's sizzle
@@ -15,15 +16,16 @@ export type SoundState = {
   beam: number; // 0..1: the chest beam burns
   slow: number; // 1 = real time
   rain: number; // 0..1
-  place?: Place; water?: number; // where it is; canyon: 0..1 how near the river is
+  place?: Place; water?: number; // where it is; canyon: m to the river
+  train?: [away: number, speed: number]; // canyon: m to the nearest car, m/s
 };
 export type Place = 'city' | 'canyon' | 'ruins';
-export const LOOPS = ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'charge', 'sizzle', 'rain', 'patter', 'gorge', 'insects', 'river', 'hollow'] as const;
-export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'servo', 'flaps', 'ring', 'lock', 'splash', 'bird1', 'bird2', 'crow', 'creak1', 'creak2', 'clang'] as const;
+export const LOOPS = ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'charge', 'sizzle', 'rain', 'patter', 'gorge', 'insects', 'river', 'rails', 'diesel', 'hollow'] as const;
+export const SHOTS = ['palm1', 'palm2', 'palm3', 'chest', 'rocket', 'missile', 'boom1', 'boom2', 'boom3', 'ignite', 'slam', 'land', 'step1', 'step2', 'step3', 'servo', 'flaps', 'ring', 'lock', 'splash', 'bird1', 'bird2', 'crow', 'creak1', 'creak2', 'clang', 'horn'] as const;
 /** What only one place needs; the others do not load it. calls = heard now and then: [sound, how often, loudness], every so many s. */
 export const PLACES: Record<Place, { only: string[]; every: [number, number]; calls: [Shot, number, number][] }> = {
   city: { only: ['city', 'traffic'], every: [0, 0], calls: [] },
-  canyon: { only: ['gorge', 'insects', 'river', 'bird1', 'bird2'], every: [7, 18], calls: [['bird1', 1, 0.34], ['bird2', 1, 0.3]] },
+  canyon: { only: ['gorge', 'insects', 'river', 'rails', 'diesel', 'horn', 'bird1', 'bird2'], every: [7, 18], calls: [['bird1', 1, 0.34], ['bird2', 1, 0.3]] },
   ruins: { only: ['hollow', 'crow', 'creak1', 'creak2', 'clang'], every: [6, 16], calls: [['crow', 1.2, 0.3], ['creak1', 1, 0.42], ['creak2', 1, 0.42], ['clang', 0.7, 0.36]] },
 };
 export const loads = (n: string, place: Place) => PLACES[place].only.includes(n) || !Object.values(PLACES).some((p) => p.only.includes(n));
@@ -36,12 +38,15 @@ export const RAIN = { street: 0.45, top: 1800, still: 1.35, fast: 0.75, pitch: 0
 export const CHARGE = { palm: [0.6, 2.4], chest: [0.4, 1.9], rocket: [0.35, 1], open: [1500, 15000] };
 export const MIX = { master: 0.85, engine: 0.62, air: 0.6, city: 0.85, shot: 0.95, charge: 0.95, rain: 0.46 };
 
+/** How loud the river is d m away: full at the bank, half at 90 m, gone past 900. */
+export const river = (d: number) => (d >= 900 ? 0 : (1 / (1 + (d / 90) ** 1.6)) * (1 - up(d, 500, 900)));
 /** Loudness, pitch and brightness of every layer in one state. spool = thrust in g as heard (lags the real one). */
 export function layers(s: SoundState, spool: number) {
   const falling = s.mode === 'fall', walks = s.mode === 'ground', load = cl(spool / 3.2), on = falling ? 0 : walks ? 0.12 : 1, v = s.speed;
   const loud = walks || falling ? 0 : 0.16 + 0.84 * load ** 0.8, near = up(v, 12, 95);
   const low = 1 - up(s.height, 3, 260), engines = Math.max(loud, near), duck = 1 - 0.65 * engines; // the city under one's own noise
   const place = s.place ?? 'city', town = place === 'city' ? 1 : 0, gorge = place === 'canyon' ? 1 : 0, shells = place === 'ruins' ? 1 : 0;
+  const wet = river(s.water ?? Infinity), tr = s.train ? 1 / (1 + (s.train[0] / 55) ** 1.5) : 0, run = s.train ? cl(s.train[1] / 40) : 0;
   return {
     thrust: { g: MIX.engine * loud, r: 0.82 + 0.3 * load + 0.1 * near, f: 380 + 4600 * load ** 1.4 + 900 * near },
     reactor: { g: MIX.engine * (0.1 * on + 0.38 * load * on), r: 0.8 + 0.34 * load + 0.16 * near, f: 2400 },
@@ -52,11 +57,13 @@ export function layers(s: SoundState, spool: number) {
     traffic: { g: town * MIX.city * 0.75 * (1 - up(s.height, 2, 90)) * s.built * duck, r: 1, f: 500 + 8000 * (1 - up(s.height, 0, 70)) },
     gorge: { g: gorge * MIX.city * (0.5 + 0.5 * (1 - up(s.height, 40, 700))) * duck, r: 0.94 + 0.12 * up(s.height, 0, 300), f: 900 + 2600 * low },
     insects: { g: gorge * MIX.city * 0.4 * (1 - up(s.height, 3, 70)) * duck * duck, r: 1, f: 9000 },
-    river: { g: gorge * MIX.city * 0.95 * (s.water ?? 0) * duck, r: 1, f: 500 + 9000 * (s.water ?? 0) ** 2 },
+    river: { g: gorge * MIX.city * 1.35 * wet * duck, r: 1, f: 260 + 6500 * wet ** 1.6 },
+    rails: { g: gorge * MIX.city * 1.5 * tr * run * (1 - 0.4 * engines), r: 0.62 + 0.46 * run, f: 350 + 9000 * tr },
+    diesel: { g: gorge * MIX.city * 1.35 * tr * (0.55 + 0.45 * run) * (1 - 0.4 * engines), r: 0.8 + 0.4 * run, f: 300 + 5200 * tr },
     hollow: { g: shells * MIX.city * (0.35 + 0.65 * low) * duck, r: 0.95 + 0.1 * (1 - low), f: 800 + 3200 * low },
     rain: { g: MIX.rain * RAIN.street * s.rain * (0.4 + 0.6 * low) * (1 - 0.35 * engines), r: 1, f: 2600 + RAIN.top * low },
     patter: { g: MIX.rain * s.rain * (RAIN.still + RAIN.fast * up(v, 6, 70)) * (1 - 0.15 * engines), r: 0.94 + RAIN.pitch * up(v, 8, 120), f: RAIN.open + 90 * v },
-  } as Record<'thrust' | 'reactor' | 'turbine' | 'wind' | 'rush' | 'city' | 'traffic' | 'rain' | 'patter' | 'gorge' | 'insects' | 'river' | 'hollow', { g: number; r: number; f: number }>;
+  } as Record<'thrust' | 'reactor' | 'turbine' | 'wind' | 'rush' | 'city' | 'traffic' | 'rain' | 'patter' | 'gorge' | 'insects' | 'river' | 'rails' | 'diesel' | 'hollow', { g: number; r: number; f: number }>;
 }
 /** A sound d m away: how much softer, how much later (s), and how dull (Hz). */
 export const away = (d: number) => ({ g: 1 / (1 + (d / 45) ** 1.15), t: Math.min(d / 343, 1.6), f: 16000 / (1 + (d / 120) ** 1.3) + 260 });
@@ -80,7 +87,7 @@ export class Sound {
       src.buffer = b; src.loop = true; src.loopStart = a; src.loopEnd = z; gain.gain.value = 0; tone.type = 'lowpass'; tone.frequency.value = 800; tone.Q.value = 0.4;
       src.connect(tone).connect(gain).connect(to); src.start(0, a + offset); this.loops.set(key, { src, gain, tone });
     };
-    for (const n of ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'rain', 'patter', 'gorge', 'insects', 'river', 'hollow'] as const) add(n, n, this.bed);
+    for (const n of ['thrust', 'reactor', 'turbine', 'wind', 'rush', 'city', 'traffic', 'rain', 'patter', 'gorge', 'insects', 'river', 'rails', 'diesel', 'hollow'] as const) add(n, n, this.bed);
     for (const [k, off] of [['chargeL', 0], ['chargeR', 1.3], ['chargeC', 2.1], ['chargeK', 0.7]] as const) add(k, 'charge', this.sfx, off);
     add('sizzle', 'sizzle', this.sfx); this.ready = true;
   }

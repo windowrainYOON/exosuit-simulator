@@ -139,12 +139,12 @@ void main() {
   c += vec3(1.0, 0.75, 0.5) * 26.0 * smoothstep(0.99962, 0.99982, s); gl_FragColor = vec4(c, 1.0);
 }`;
 
-/** Railway and train: painted steel, timber, stone. aK: ao, gloss, lamp. uAt.w: sun on the whole car, or -1: baked per vertex. */
+/** Railway and train: painted steel, timber, stone. aK: ao, gloss. uSunK: sun on the whole car (its aN.w: a lamp), or -1: baked per vertex in aN.w. */
 export const RAIL_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
-attribute vec4 aN, aC, aK; varying vec3 vP, vN, vL; varying vec4 vC, vK; uniform float uSunK;
-void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vL = position; vN = mat3(modelMatrix) * aN.xyz; vC = vec4(pow(aC.rgb, vec3(2.2)), aC.a); vK = vec4(aK.rgb, uSunK < 0.0 ? aK.a : uSunK); gl_Position = projectionMatrix * viewMatrix * w;
+attribute vec4 aN, aC; attribute vec2 aK; varying vec3 vP, vN, vL; varying vec4 vC, vK; uniform float uSunK; uniform vec3 uTint;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); bool car = uSunK >= 0.0; vP = w.xyz; vL = position * (car ? 0.001 : 1.0); vN = mat3(modelMatrix) * aN.xyz; vC = vec4(pow(aC.rgb, vec3(2.2)) * uTint, aC.a); vK = vec4(aK, car ? aN.w : 0.0, car ? uSunK : aN.w); gl_Position = projectionMatrix * viewMatrix * w;
 #include <logdepthbuf_vertex>
 }`;
 export const RAIL_FRAG = /* glsl */ `
@@ -167,4 +167,25 @@ void main() {
   gl_FragColor = vec4(air(o, P, cameraPosition), 1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
+}`;
+/** Exhaust and the headlight's glow: discs that face the eye. aLook: size (m), how dense, 1: light. */
+export const PUFF_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec3 aLook; varying vec3 vP; varying vec2 vLook; uniform float uHigh;
+void main() { vP = position; vLook = aLook.yz; vec4 v = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * v; gl_PointSize = min(aLook.x * projectionMatrix[1][1] * uHigh * 0.5 / max(-v.z, 0.5), 480.0);
+#include <logdepthbuf_vertex>
+}`;
+export const PUFF_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${AIR}
+varying vec3 vP; varying vec2 vLook;
+void main() {
+#include <logdepthbuf_fragment>
+  float r = length(gl_PointCoord - 0.5) * 2.0, a = max(1.0 - r, 0.0); a *= a * vLook.x; if (a < 0.004) discard;
+  gl_FragColor = vec4(vLook.y > 0.5 ? vec3(1.5, 1.05, 0.55) : air(vec3(0.045, 0.038, 0.034), vP, cameraPosition), 1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+  gl_FragColor = vec4(gl_FragColor.rgb * a, vLook.y > 0.5 ? 0.0 : a);
 }`;

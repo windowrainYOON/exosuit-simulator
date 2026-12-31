@@ -2,6 +2,8 @@
 import type { Suit } from './flight';
 import type { Pose } from './missions';
 import type { Run } from './race';
+import { at as onLine, near, sideOf } from './canyon/line';
+import { traffic } from './canyon/train';
 
 const push = (e: number) => Math.sign(e) * Math.min(1, 0.04 + Math.abs(e * 4) ** 0.6), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), cl = (x: number, m = 1) => Math.max(-m, Math.min(m, x));
 /** Straight to a place at height `up` over the roofs, then stopped above it, then down (land) or waiting there. */
@@ -18,9 +20,17 @@ function visit(s: Suit, x: number, y: number, z: number, land: boolean, up: numb
   const go = cl((cl(f * 0.25, 14) - vf) * 0.12, 0.6), left = cl((cl(l * 0.25, 9) - vl) * 0.12, 0.6), want = d < 7 || (land && s.pos.y < y + 20 && d < 12) ? (land ? -Math.min(20, 1.4 + (s.pos.y - y) * 0.3) : cl((y - s.pos.y) * 0.5, 12)) : 0, climb = cl((want - s.vel.y) * 0.2, 0.55);
   return { ly: -go, ry: -go, lx: cl(left - climb), rx: cl(left + climb) };
 }
+/** Along the railway beside the wanted car, then ahead of the engine and onto its nose. */
+function hunt(r: Run, s: Suit, fast: number): Pose {
+  if (r.pushing) return {}; const i = r.gate, car = traffic.cars[i === 0 ? traffic.cars.length - 1 : i <= 4 ? r.marks[i - 1] : 0], goal = traffic.s + car.back - (i === 5 ? 17 : 0), n = near(s.pos.x, s.pos.z), own = n ? n.s : goal + 200, v = s.vel.length(), behind = own - goal, close = i === 5 && behind < 6;
+  const q = onLine(own - 12 - v * 0.8), d = sideOf(q), aside = close ? 0 : 10, x = q.p[0] + d[0] * aside, z = q.p[2] + d[2] * aside, y = Math.max(q.p[1] + (close ? 4 : 7), close ? 0 : Math.max(...[0, 20, 40].map((a) => { const w = onLine(own - a); return (s.land?.at(w.p[0] + d[0] * aside, w.p[2] + d[2] * aside) ?? 0) + 7; }))), dx = x - s.pos.x, dz = z - s.pos.z, e = wrap(Math.atan2(dx, dz) - Math.atan2(s.vel.x, s.vel.z));
+  if (s.mode !== 'cruise') return s.mode === 'ground' ? { to: 1 } : Math.abs(wrap(Math.atan2(dx, dz) - s.heading)) > 0.4 ? { ly: -cl(-wrap(Math.atan2(dx, dz) - s.heading), 0.7), ry: cl(-wrap(Math.atan2(dx, dz) - s.heading), 0.7) } : { ly: -1, ry: -1 };
+  const want = Math.min(fast, traffic.v + cl(behind * 0.3, 40)), rise = Math.asin(cl(s.vel.y / Math.max(v, 1))), pull = cl((Math.atan2(y - s.pos.y, Math.hypot(dx, dz)) - rise) * 2.4, 0.5), side = push(e), thr = cl((want - v) * 0.15, 0.8);
+  return s.pitchLatch ? { lx: -0.5, rx: 0.5 } : { ly: -pull, ry: -pull, lx: cl(side - thr), rx: cl(side + thr) };
+}
 /** What the hands do now. fast: m/s on the straights. */
 export function pilot(r: Run, s: Suit, fast: number): Pose {
-  const c = r.c, at = c.m.start.at!, g = c.m.course!, way = [{ x: at[0], y: c.m.start.y, z: at[1] }, ...g]; if (r.done) return {};
+  const c = r.c, at = c.m.start.at!, g = c.m.course!, way = [{ x: at[0], y: c.m.start.y, z: at[1] }, ...g]; if (r.done) return {}; if (c.kind === 'train') return hunt(r, s, fast);
   { const q = g[r.gate]; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.kind === 'low' ? q.y + 40 : c.kind === 'search' ? 150 : Math.max(q.y, 450), c.kind === 'low'); }
   const i = r.gate, v = s.vel.length(); let left = 8 + v * 0.55, k = i, px = s.pos.x, py = s.pos.y, pz = s.pos.z; const a = way[i];
   // the point `left` m further along the line of the rings, from the nearest point of the present stretch

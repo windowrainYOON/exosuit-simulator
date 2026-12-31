@@ -10,6 +10,7 @@ import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { PaintUI } from './paintui';
 import { RaceUI } from './raceui';
 import { canyonLand, createCanyon, type Place } from './canyon/canyon';
+import { ride, traffic } from './canyon/train';
 import { createRuins, ruinsPlan } from './ruins/ruins';
 import { addClip, emptyPose, finish, loadAnims, matchPhase, matchTime, type Anims } from './anims';
 import { Airbrake, BRAKE_CAM } from './airbrake';
@@ -118,7 +119,7 @@ let weather: Weather = [params.get('weather'), store.get('weather')].find(isWeat
 let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
 const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
-let boulders = (_x: number, _z: number, _r: number): Building[] => [];
+let boulders = (_x: number, _z: number, _r: number, _y: number): Building[] => []; // the canyon's: big stones, bridges, cars of the train
 /** The light on the suit and everything else that is not the city. */
 const cityLight = () => {
   const c = city!, l = c.suit;
@@ -252,7 +253,7 @@ function gatherWalls(p: THREE.Vector3, dt: number) {
 }
 /** Buildings in the cells within r of (x, z). */
 function nearBuildings(x: number, z: number, r: number): Building[] {
-  if (land) return boulders(x, z, Math.min(r, 90));
+  if (land) return boulders(x, z, Math.min(r, 90), suit.pos.y);
   const out = new Set<Building>();
   for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) grid.get(cellKey(i, j))?.forEach((b) => out.add(b));
@@ -1054,17 +1055,19 @@ function thrustOnset(k: number) {
   if (!suit.launched) navigator.vibrate?.(Math.round(15 + 25 * k)); // a launch has its own
   if (suit.launched || suit.mode !== 'hover') buzz(0.15 + 0.4 * Math.min(k, 1), 0.25, 130); // still while hovering, a climb too
 }
-let walkedWas = false, riverT = 0, riverWant = 0, riverNear = 0; // how near the canyon's river is, as heard
+let walkedWas = false, riverT = 0, riverTurn = 0, riverWant = 1200, riverNear = 1200, hornT = 6; // how near the canyon's river is, as heard
 function feel(now: number, ratio: number, speed: number) {
   if (audio) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight - landY(suit.pos.x, suit.pos.z);
     built += ((land ? 0.02 : suit.water ? 0.1 : Math.min(1, 0.25 + suit.obstacles.length / 24)) - built) * 0.03;
-    if (mapName === 'canyon' && (riverT -= 1) < 0) { riverT = 20; let n = 0; for (let k = 0; k < 16; k++) { const a = k * 2.4, r = 14 * k; if (waterAt(suit.pos.x + Math.cos(a) * r, suit.pos.z + Math.sin(a) * r)) n = Math.max(n, 1 - r / 240); } riverWant = n * Math.max(0, 1 - h / 260); }
-    riverNear += (riverWant - riverNear) * 0.03;
+    if (land && (riverT -= 1) < 0) { riverT = 12; let d = 1200; for (let k = 0; k < 90; k++) { const a = (k + riverTurn) * 2.4, r = 9 * k * (1 + k / 110); if (r > d) break; if (waterAt(suit.pos.x + Math.cos(a) * r, suit.pos.z + Math.sin(a) * r)) { d = r; break; } } riverTurn = (riverTurn + 0.37) % 2.6; riverWant = Math.hypot(d, Math.max(0, suit.pos.y - 4)); } // y = 0 is the river
+    riverNear += (riverWant - riverNear) * 0.04;
+    let trainAway = Infinity; if (land && traffic.here) { for (const c of traffic.cars) { const p = traffic.place(c).p; trainAway = Math.min(trainAway, Math.hypot(p[0] - suit.pos.x, p[1] - suit.pos.y, p[2] - suit.pos.z)); }
+      if (!paused && (hornT -= 1 / 60) < 0) { hornT = 26 + Math.random() * 24; if (trainAway < 1800) { const p = traffic.place(traffic.cars[0]).p; audio.play('horn', { g: 1.5, d: Math.hypot(p[0] - suit.pos.x, p[1] - suit.pos.y, p[2] - suit.pos.z) * 0.35, pan: THREE.MathUtils.clamp(bearing(new THREE.Vector3(...p)).right, -1, 1) * 0.6 }); } } }
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
-      water: riverNear, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !wild ? WEATHER[weather].rain : 0 });
+      water: riverNear, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old && !wild ? WEATHER[weather].rain : 0 });
     if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old && !wild ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
@@ -1597,6 +1600,7 @@ function frame(now: number) {
     if (suit.mode !== 'hover' && suit.mode !== 'ground') dragYaw = 0;
     const turn = THREE.MathUtils.clamp(dragYaw, -5.2 * real, 5.2 * real);
     if (turn) { dragYaw -= turn; suit.look += turn; if (byPc) pc.yaw += turn; } // the view; a body at rest goes with it
+    if (land && suit.onGround) { const k = ride(suit.pos.x, suit.pos.y - cfg.comHeight, suit.pos.z); if (k) { suit.pos.x += k[0]; suit.pos.y += k[1]; suit.pos.z += k[2]; suit.free.copy(suit.pos); camera.position.x += k[0]; camera.position.y += k[1]; camera.position.z += k[2]; } } // standing on a car of the train
     suit.obstacles = nearBuildings(suit.pos.x, suit.pos.z, 200); // covers the wall look-ahead at top speed
     suit.water = waterAt(suit.pos.x, suit.pos.z);
     suit.faceLook = aims.length > 0 || chestT > 0 || !!snipe || stance > 0;
@@ -1665,6 +1669,7 @@ function frame(now: number) {
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
+  if (race.run?.pushing && !race.run.done) { stance = 0.4; landShake = Math.max(landShake, 0.12); if (!paused && Math.random() < 0.2) buzz(0.5, 0.3, 90); } // against the engine of the train
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
   for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, (0.2 * brace + 0.15 * chestPose) * (1 - animW) - 0.45 * airbrake.pose, 12, real / m); // clips carry their own lean; hard braking in cruise rears the body up into the air
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)

@@ -1,18 +1,19 @@
 # The freight train of the canyon: four old diesel engines and the cars behind them, own designs. x forward, y up, z right; 0 = top of the rail, middle of the car.
-# Writes public/canyon/train.bin: per model (name in train.json) vertices of 24 bytes (position 3f, normal 3b+0, colour 3B + how worn, ao B, gloss B, 0 0), index u32.
+# Writes public/canyon/train.bin.gz: u32 length of a JSON head {name: [[at, vertices, indices] near, far, length m]}, then per model planes: position 4 int16 (mm, 0), normal 3 int8 + lamp 0/127, colour 3 u8 + how worn, ao u8 + gloss u8, index u16.
 import bpy, bmesh, math, json, sys, numpy as np
 from mathutils import Vector as V, Matrix as M
 from mathutils.bvhtree import BVHTree
-PARTS=[]
+PARTS=[]; FAR=False # FAR: the rough shape for seeing it from a distance
 def add(bm,col,gloss=.25,wear=.5,smooth=False,sharp=.6):
     PARTS.append((bm,col,gloss,wear,smooth))
 def box(x0,x1,y0,y1,z0,z1,col,b=.02,seg=1,**k):
     bm=bmesh.new(); bmesh.ops.create_cube(bm,size=1); 
     for v in bm.verts: v.co=V(((x0+x1)/2+v.co.x*(x1-x0),(y0+y1)/2+v.co.y*(y1-y0),(z0+z1)/2+v.co.z*(z1-z0)))
-    b=min(b,.45*min(x1-x0,y1-y0,z1-z0))
+    b=0 if FAR else min(b,.45*min(x1-x0,y1-y0,z1-z0))
     if b>0: bmesh.ops.bevel(bm,geom=bm.edges[:],offset=b,segments=seg,affect='EDGES',profile=.5)
     add(bm,col,**k); return bm
 def cyl(p,q,r,col,n=14,r2=None,b=0,**k):
+    if FAR: n=max(5,n//3+1); b=0
     p,q=V(p),V(q); d=q-p; bm=bmesh.new(); bmesh.ops.create_cone(bm,cap_ends=True,segments=n,radius1=r,radius2=r if r2 is None else r2,depth=d.length)
     if b: bmesh.ops.bevel(bm,geom=[e for e in bm.edges if len(e.link_faces)==2 and max(len(f.verts) for f in e.link_faces)>4],offset=b,segments=2,affect='EDGES')
     bm.transform(M.Translation((p+q)/2)@d.to_track_quat('Z','Y').to_matrix().to_4x4()); add(bm,col,smooth=True,**k); return bm
@@ -249,12 +250,13 @@ def tower():
     for i in range(n): t=i/n*2*math.pi; q=(1+.22*math.sin(i*5.1)); cyl((2.32*math.cos(t),6.45,2.32*math.sin(t)),(2.2*math.cos(t),10.2,2.2*math.sin(t)),.29,(.25*q,.165*q,.10*q),8,gloss=.04)
     for y in(6.8,7.6,8.6,9.7): cyl((0,y,0),(0,y+.09,0),2.64-(y-6.45)*.032,RUST,30)
     cyl((0,10.2,0),(0,11.7,0),2.75,(.17,.10,.07),24,r2=.12,gloss=.1); cyl((0,6.9,-2.4),(0,5.4,-4.6),.17,DARK,12)
-MODELS={'station':(station,14),'tower':(tower,6),'a':(engine_a,17.6),'b':(engine_b,18.0),'c':(engine_c,15.2),'d':(engine_d,16.4),'box':(lambda:boxcar((.235,.075,.04)),13.6),'box2':(lambda:boxcar((.20,.145,.085)),13.6),'hopper':(lambda:hopper((.105,.095,.09)),13.2),'tank':(lambda:tank((.075,.078,.082)),13.0),'tank2':(lambda:tank((.33,.30,.25)),13.0),'logs':(logs,14.0),'caboose':(lambda:caboose((.36,.10,.055)),12.4)}
+MODELS={'station':(station,14),'tower':(tower,6),'a':(engine_a,17.6),'b':(engine_b,18.0),'c':(engine_c,15.2),'d':(engine_d,16.4),'box':(lambda:boxcar((.25,.11,.065)),13.6),'hopper':(lambda:hopper((.105,.095,.09)),13.2),'tank':(lambda:tank((.30,.28,.25)),13.0),'logs':(logs,14.0),'caboose':(lambda:caboose((.36,.10,.055)),12.4)}
 def bake(name,fn):
     global PARTS; PARTS=[]; fn(); P,N,C,K,I=[],[],[],[],[]; o=0; tv,tf=[],[]
     for bm,col,gloss,wear,smooth in PARTS:
+        if FAR and sorted(max(v.co[a] for v in bm.verts)-min(v.co[a] for v in bm.verts) for a in range(3))[1]<.16: bm.free(); continue
         bmesh.ops.triangulate(bm,faces=bm.faces[:])
-        for _ in range(6):
+        for _ in range(0 if FAR else 6):
             e=[e for e in bm.edges if e.calc_length()>.95]
             if not e or min(max(v.co[a] for v in bm.verts)-min(v.co[a] for v in bm.verts) for a in range(3))<.03 and len(bm.verts)<9 and False: break
             if sorted(max(v.co[a] for v in bm.verts)-min(v.co[a] for v in bm.verts) for a in range(3))[1]<.25: break
@@ -282,9 +284,15 @@ def bake(name,fn):
             r=T.ray_cast(o,V(q),2.2)
             if r[0] is not None: h+=1-(r[3]/2.2)**.8*.6
         ao[i]=1-h/26
-    out=np.zeros(len(P),dtype=[('p','<f4',3),('n','i1',4),('c','u1',4),('k','u1',4)]); out['p']=P; out['n'][:,:3]=np.round(N*127); srgb=lambda c:np.where(np.array(c)<.0031308,np.array(c)*12.92,1.055*np.array(c)**(1/2.4)-.055); out['c'][:,:3]=np.round(srgb(np.clip(np.array(C),0,1))*255); K=np.array(K); out['c'][:,3]=np.round(K[:,0]*255); out['k'][:,0]=np.round(np.clip(ao,0,1)*255); out['k'][:,1]=np.round(K[:,1]*255); out['k'][:,2]=255*np.array([c==LAMP for c in C])
-    return out.tobytes(),np.array(I,'<u4').tobytes(),len(P),len(I)
+    srgb=lambda c:np.where(c<.0031308,c*12.92,1.055*c**(1/2.4)-.055); K=np.array(K); pad=lambda b:b+b'\0'*(-len(b)%4); C0=np.array(C); n=len(P); assert n<65536
+    lamp=np.array([tuple(c)==LAMP for c in C]); I=np.array(I,'<u2').ravel()
+    B=pad(np.c_[np.round(P*1000),np.zeros(n)].astype('<i2').tobytes())+np.c_[np.round(N*127),lamp*127].astype('i1').tobytes()+np.c_[np.round(srgb(np.clip(C0,0,1))*255),np.round(K[:,0]*255)].astype('u1').tobytes()+pad(np.c_[np.round(np.clip(ao,0,1)*255),np.round(K[:,1]*255)].astype('u1').tobytes())+pad(I.tobytes())
+    return B,n,len(I)
 if __name__=='__main__':
+    import gzip
     B=b''; J={}
-    for n,(f,L) in MODELS.items(): v,i,nv,nt=bake(n,f); J[n]=dict(at=len(B),nv=nv,ni=nt*3,len=L); B+=v+i; print(n,nv,nt,flush=True)
-    open('public/canyon/train.bin','wb').write(B); json.dump(J,open('public/canyon/train.json','w')); print(len(B)/1e6,'MB')
+    for n,(f,L) in MODELS.items():
+        J[n]=[]
+        for FAR in (False,True): b,nv,ni=bake(n,f); J[n].append([len(B),nv,ni]); B+=b
+        J[n].append(L); print(n,[q[2]//3 for q in J[n][:2]],flush=True)
+    h=json.dumps(J,separators=(',',':')).encode(); h+=b' '*(-len(h)%4); z=gzip.compress(len(h).to_bytes(4,'little')+h+B,9); open('public/canyon/train.bin.gz','wb').write(z); print(len(z)/1e6,'MB')

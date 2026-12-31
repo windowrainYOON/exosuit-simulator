@@ -1,79 +1,137 @@
-// The railway across the canyon and its freight train (draft): the line of rail.json, bed, sleepers, rails, timber trestles where the land falls away, telegraph poles; the cars of train.bin.
+// The picture of the railway (line.ts) and its train (train.ts): bed, sleepers, rails, timber trestles, telegraph poles, a small station, the cars, their exhaust and their shadows.
+// Far away everything is drawn roughly; what one comes near to is built then, a piece at a time.
 import * as THREE from 'three';
+import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import type { CanyonLand } from './land';
+import * as R from './line';
 import * as S from './shaders';
+import { type Kind, traffic } from './train';
 
-type P3 = [number, number, number];
-const url = (f: string) => `${import.meta.env.BASE_URL}canyon/${f}`;
-/** Collects boxes and strips in the train's vertex layout. */
+type P3 = R.P3;
+/** near, car: m to the last fully built piece and car; shade: size of the shadow picture (0: none), m it reaches; every: frames from one to the next; puffs: of exhaust. */
+const LEVEL = { high: { near: 520, car: 130, shade: 2048, reach: 230, every: 1, puffs: 72 }, low: { near: 260, car: 45, shade: 1024, reach: 120, every: 2, puffs: 40 }, lite: { near: 170, car: 25, shade: 0, reach: 0, every: 9, puffs: 26 } };
+const TIMBER: P3[] = [[0.48, 0.36, 0.27], [0.42, 0.31, 0.23], [0.53, 0.41, 0.32], [0.37, 0.27, 0.2]], TIE: P3 = [0.36, 0.28, 0.23], IRON: P3 = [0.52, 0.42, 0.36], STONE: P3 = [0.55, 0.49, 0.43], UP: P3 = [0, 1, 0];
+const wood = (i: number) => TIMBER[(Math.imul(Math.round(i), 2654435761) >>> 0) % 4], rough = (i: number) => ((Math.imul(Math.round(i * 97), 2246822519) >>> 0) % 1000) / 1000;
+
+/** Collects beams and strips. */
 class Heap {
-  p: number[] = []; n: number[] = []; c: number[] = []; k: number[] = []; i: number[] = [];
+  private n = 0; private p = new Float32Array(3 * 4096); private a = new Int8Array(4 * 4096); private c = new Uint8Array(4 * 4096); private k = new Uint8Array(2 * 4096); private ix: number[] = [];
+  private grow() { const g = <T extends Float32Array | Int8Array | Uint8Array>(o: T): T => { const q = new (o.constructor as new (n: number) => T)(o.length * 2); (q as Float32Array).set(o as Float32Array); return q; }; this.p = g(this.p); this.a = g(this.a); this.c = g(this.c); this.k = g(this.k); }
   quad(a: P3, b: P3, c: P3, d: P3, col: P3, gloss: number, sun: number, ao = 1) {
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]]; let x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0]; const l = 127 / (Math.hypot(x, y, z) || 1); x *= l; y *= l; z *= l; const o = this.p.length / 3;
-    for (const q of [a, b, c, d]) { this.p.push(...q); this.n.push(x, y, z, 0); this.c.push(col[0] * 255, col[1] * 255, col[2] * 255, 128); this.k.push(ao * 255, gloss * 255, 0, sun * 255); } this.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    if (this.n * 3 + 12 > this.p.length) this.grow(); const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2]; let x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx; const l = 127 / (Math.hypot(x, y, z) || 1), o = this.n; x *= l; y *= l; z *= l;
+    for (const q of [a, b, c, d]) { const i = this.n++; this.p.set(q, i * 3); this.a[i * 4] = x; this.a[i * 4 + 1] = y; this.a[i * 4 + 2] = z; this.a[i * 4 + 3] = sun * 127; this.c[i * 4] = col[0] * 255; this.c[i * 4 + 1] = col[1] * 255; this.c[i * 4 + 2] = col[2] * 255; this.c[i * 4 + 3] = 128; this.k[i * 2] = ao * 255; this.k[i * 2 + 1] = gloss * 255; }
+    this.ix.push(o, o + 1, o + 2, o, o + 2, o + 3);
   }
-  /** A beam from a to b, w wide (along side), h high. */
-  beam(a: P3, b: P3, w: number, h: number, side: P3, col: P3, sun = 1, gloss = 0.05) {
-    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(d[0], d[1], d[2]) || 1, D = d.map((v) => v / l), t = side[0] * D[0] + side[1] * D[1] + side[2] * D[2]; let s = [side[0] - D[0] * t, side[1] - D[1] * t, side[2] - D[2] * t]; const m = Math.hypot(...(s as P3)) || 1; s = s.map((v) => (v / m) * w * 0.5);
-    const u = [s[1] * D[2] - s[2] * D[1], s[2] * D[0] - s[0] * D[2], s[0] * D[1] - s[1] * D[0]].map((v) => (v / (w * 0.5)) * h * 0.5), q = (e: P3, i: number, j: number): P3 => [e[0] + s[0] * i + u[0] * j, e[1] + s[1] * i + u[1] * j, e[2] + s[2] * i + u[2] * j];
-    const A = [q(a, -1, -1), q(a, 1, -1), q(a, 1, 1), q(a, -1, 1)], B = [q(b, -1, -1), q(b, 1, -1), q(b, 1, 1), q(b, -1, 1)]; for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; this.quad(A[j], A[i], B[i], B[j], col, gloss, sun); } this.quad(A[0], A[1], A[2], A[3], col, gloss, sun); this.quad(B[3], B[2], B[1], B[0], col, gloss, sun);
+  /** From a to b, w wide (along side), h high; ends: closed. */
+  beam(a: P3, b: P3, w: number, h: number, side: P3, col: P3, sun = 1, ends = false, gloss = 0.05) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l = Math.hypot(dx, dy, dz) || 1, X = dx / l, Y = dy / l, Z = dz / l, t = side[0] * X + side[1] * Y + side[2] * Z; let sx = side[0] - X * t, sy = side[1] - Y * t, sz = side[2] - Z * t; const m = Math.hypot(sx, sy, sz) || 1; sx /= m; sy /= m; sz /= m;
+    const ux = sy * Z - sz * Y, uy = sz * X - sx * Z, uz = sx * Y - sy * X, q = (e: P3, i: number, j: number): P3 => [e[0] + sx * i * w + ux * j * h, e[1] + sy * i * w + uy * j * h, e[2] + sz * i * w + uz * j * h], C = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], A = C.map((c) => q(a, c[0], c[1])), B = C.map((c) => q(b, c[0], c[1]));
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; this.quad(A[j], A[i], B[i], B[j], col, gloss, sun); } if (ends) { this.quad(A[0], A[1], A[2], A[3], col, gloss, sun); this.quad(B[3], B[2], B[1], B[0], col, gloss, sun); }
   }
   mesh(mat: THREE.Material) {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute('aN', new THREE.BufferAttribute(new Int8Array(this.n), 4, true)); g.setAttribute('aC', new THREE.BufferAttribute(new Uint8Array(this.c), 4, true)); g.setAttribute('aK', new THREE.BufferAttribute(new Uint8Array(this.k), 4, true)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(this.i), 1)); g.computeBoundingSphere(); return new THREE.Mesh(g, mat);
+    const g = new THREE.BufferGeometry(), n = this.n; g.setAttribute('position', new THREE.BufferAttribute(this.p.slice(0, n * 3), 3)); g.setAttribute('aN', new THREE.BufferAttribute(this.a.slice(0, n * 4), 4, true)); g.setAttribute('aC', new THREE.BufferAttribute(this.c.slice(0, n * 4), 4, true)); g.setAttribute('aK', new THREE.BufferAttribute(this.k.slice(0, n * 2), 2, true));
+    g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(this.ix) : new Uint32Array(this.ix), 1)); g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.matrixAutoUpdate = false; return m;
   }
 }
-const WOODS: P3[] = [[0.48, 0.36, 0.27], [0.42, 0.31, 0.23], [0.53, 0.41, 0.32], [0.37, 0.27, 0.20]], TIE: P3 = [0.36, 0.28, 0.23], IRON: P3 = [0.52, 0.42, 0.36], STONE: P3 = [0.55, 0.49, 0.43];
-const wood = (i: number) => WOODS[((i * 2654435761) >>> 0) % 4];
+interface Piece { x: number; y: number; z: number; r: number; far: THREE.Mesh; near: THREE.Mesh | null; build: () => THREE.Mesh }
 
-export async function createRail(renderer: THREE.WebGLRenderer, root: THREE.Group, land: CanyonLand, U: Record<string, { value: any }>, sunAt: (x: number, y: number, z: number) => number) {
-  const [J, T, bin] = await Promise.all([fetch(url('rail.json')).then((r) => r.json()), fetch(url('train.json')).then((r) => r.json()), fetch(url('train.bin')).then((r) => r.arrayBuffer())]), L: P3[] = J.p, N = L.length, STEP = 10, len = (N - 1) * STEP;
-  const kind = L.map((p) => { const e = p[1] - land.raw(p[0], p[2]); return e > 3.8 ? 3 : e < -13 ? 0 : e < 0 ? 1 : 2; }); // 3: bridge, 0: tunnel
-  /** Point on the middle of the track and its direction, s m from the west end. */
-  function at(s: number) { const u = Math.min(Math.max(s / STEP, 0), N - 1.001), i = Math.floor(u), t = u - i, a = L[Math.max(i - 1, 0)], b = L[i], c = L[i + 1], d = L[Math.min(i + 2, N - 1)], f = (k: number) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3), g = (k: number) => 0.5 * (c[k] - a[k] + 2 * (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t + 3 * (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t * t); const dx = g(0), dy = g(1), dz = g(2), l = Math.hypot(dx, dy, dz); return { p: [f(0), f(1), f(2)] as P3, d: [dx / l, dy / l, dz / l] as P3, k: kind[Math.round(u)] }; }
-  const grid = new Map<number, number[]>(), G = 48, key = (i: number, j: number) => i * 4096 + j; L.forEach((p, i) => { const a = Math.floor(p[0] / G), b = Math.floor(p[2] / G); for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) { const k = key(a + u + 2000, b + v + 2000); (grid.get(k) ?? grid.set(k, []).get(k)!).push(i); } });
-  land.bed = (x, z) => { const c = grid.get(key(Math.floor(x / G) + 2000, Math.floor(z / G) + 2000)); if (!c) return null; let best = 1600, r: [number, number, number] | null = null; for (const i of c) { if (i >= N - 1) continue; const a = L[i], b = L[i + 1], ux = b[0] - a[0], uz = b[2] - a[2], t = Math.min(1, Math.max(0, ((x - a[0]) * ux + (z - a[2]) * uz) / (ux * ux + uz * uz))), d = (x - a[0] - ux * t) ** 2 + (z - a[2] - uz * t) ** 2; if (d < best) { best = d; const k = kind[t < 0.5 ? i : i + 1]; r = [Math.sqrt(d), a[1] + (b[1] - a[1]) * t - 0.95, k === 3 ? 0 : k]; } } return r; };
-  const mat = (sun: number) => new THREE.ShaderMaterial({ name: 'canyon-rail', vertexShader: S.RAIL_VERT, fragmentShader: S.RAIL_FRAG, uniforms: { ...U, uSunK: { value: sun } } }), fixed = mat(-1), group = new THREE.Group(); root.add(group);
+export async function createRail(renderer: THREE.WebGLRenderer, root: THREE.Group, land: CanyonLand, U: Record<string, { value: any }>, sunAt: (x: number, y: number, z: number) => number, quality: keyof typeof LEVEL) {
+  const Q = LEVEL[quality], raw = new Uint8Array((await fetch(`${import.meta.env.BASE_URL}canyon/train.bin.gz`).then((r) => r.arrayBuffer())) as ArrayBuffer), bin = (raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw).slice().buffer as ArrayBuffer, headN = new DataView(bin).getUint32(0, true);
+  const T = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 4, headN))) as Record<string, [[number, number, number], [number, number, number], number]>;
+  const white: P3 = [1, 1, 1], mat = (sun: number) => new THREE.ShaderMaterial({ name: 'canyon-rail', vertexShader: S.RAIL_VERT, fragmentShader: S.RAIL_FRAG, uniforms: { ...U, uSunK: { value: sun }, uTint: { value: new THREE.Vector3(...white) } } }), fixed = mat(-1);
+  const pieces: Piece[] = [], always: THREE.Mesh[] = [], group = new THREE.Group(); root.add(group); const add = (m: THREE.Mesh) => { group.add(m); return m; }, hole = R.hole(), inHole = (s: number) => s > hole[0] - 0.01 && s < hole[1] - 0.01;
   // ---------------------------------------------------------------- track
-  const up: P3 = [0, 1, 0], off = (q: ReturnType<typeof at>, s: number, y: number): P3 => { const l = Math.hypot(q.d[0], q.d[2]); return [q.p[0] - (q.d[2] / l) * s, q.p[1] + y, q.p[2] + (q.d[0] / l) * s]; }, sideOf = (q: ReturnType<typeof at>): P3 => { const l = Math.hypot(q.d[0], q.d[2]); return [-q.d[2] / l, 0, q.d[0] / l]; };
-  let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let c = 0; c < len; c += 200) {
-    const h = new Heap(), e = Math.min(c + 200, len - 10);
-    for (let s = c; s < e; s += 5) { const a = at(s), b = at(s + 5), w = sunAt(a.p[0], a.p[1] + 1, a.p[2]), br = a.k === 3 || b.k === 3; for (const r of [-0.755, 0.755]) { const u: P3 = off(a, r, -0.08), v: P3 = off(b, r, -0.08); h.beam(u, v, 0.075, 0.16, sideOf(a), IRON, w, 0.6); }
-      if (!br) { const X = [-3.1, -1.75, 1.75, 3.1], Y = [-1.05, -0.32, -0.32, -1.05]; for (let i = 0; i < 3; i++) h.quad(off(a, X[i], Y[i]), off(a, X[i + 1], Y[i + 1]), off(b, X[i + 1], Y[i + 1]), off(b, X[i], Y[i]), STONE, 0.03, w); } else for (const r of [-1.35, -0.8, 0.8, 1.35]) h.beam(off(a, r, -0.65), off(b, r, -0.65), 0.26, 0.42, sideOf(a), wood(s + r * 10 | 0), w); }
-    let lit0 = 1, seen = -1; for (let s = c; s < e; s += 0.66) { const q = at(s); if (Math.floor(s / 5) !== seen) { seen = Math.floor(s / 5); lit0 = sunAt(q.p[0], q.p[1] + 1, q.p[2]); } const  o = off(q, 0, -0.27), sd = sideOf(q), w = q.k === 3 ? 1.75 : 1.32, j = (rnd() - 0.5) * 0.12, t = 0.8 + rnd() * 0.45, col: P3 = [TIE[0] * t, TIE[1] * t, TIE[2] * t]; h.beam([o[0] - sd[0] * (w + j), o[1], o[2] - sd[2] * (w + j)], [o[0] + sd[0] * (w - j), o[1], o[2] + sd[2] * (w - j)], 0.24, 0.2, up, col, lit0); }
-    for (let s = c + 12; s < e; s += 48) { const q = at(s); if (q.k !== 3 && q.k) { const b = off(q, -7.5, 0), g = land.at(b[0], b[2]), t = g + 8.4, sd = sideOf(q); if (Math.abs(g - q.p[1]) < 9) { const w = sunAt(b[0], g + 4, b[2]); h.beam([b[0], g - 0.5, b[2]], [b[0] + (rnd() - 0.5) * 0.5, t, b[2] + (rnd() - 0.5) * 0.5], 0.26, 0.26, sd, wood(s), w); for (const y of [0.4, 1.1]) h.beam([b[0] - sd[0] * 1.2, t - y, b[2] - sd[2] * 1.2], [b[0] + sd[0] * 1.2, t - y, b[2] + sd[2] * 1.2], 0.12, 0.14, up, wood(s + 1), w); } } }
-    group.add(h.mesh(fixed));
-  }
-  // ---------------------------------------------------------------- timber trestles
-  const bridges: { from: number; to: number; deep: number }[] = [];
-  for (let i = 0; i < N; ) { if (kind[i] !== 3) { i++; continue; } let j = i; while (j < N && kind[j] === 3) j++;
-    let deep = 0; for (let k = i; k < j; k++) deep = Math.max(deep, L[k][1] - land.raw(L[k][0], L[k][2])); const s0 = i * STEP - 6, s1 = Math.min(j * STEP - 4, len - 12); bridges.push({ from: s0, to: s1, deep }); let h = new Heap(), last: { q: ReturnType<typeof at>; legs: P3[][]; w: number } | null = null, count = 0; const bay = deep > 90 ? 9 : 7, tier = deep > 90 ? 9 : 6.5;
-    for (let s = s0; s <= s1; s += bay) {
-      const q = at(Math.max(s, 0)), sd = sideOf(q), top = q.p[1] - 0.92, g = land.raw(q.p[0], q.p[2]), H = top - g, m = Math.max(1, Math.ceil(H / tier)), legs: P3[][] = [], X = H > 60 ? [-1.9, -0.85, 0, 0.85, 1.9] : [-1.5, -0.55, 0.55, 1.5], fat = H > 60 ? 0.42 : 0.34;
-      for (let t = 0; t <= m; t++) { const y = top - t * tier; legs.push(X.map((x) => { const bat = Math.abs(x) > 1.4 ? 0.125 : Math.abs(x) > 0.3 ? 0.05 : 0, r = x + Math.sign(x) * bat * t * tier; return [q.p[0] + sd[0] * r, y, q.p[2] + sd[2] * r] as P3; })); }
-      const lit = (t: number) => sunAt(legs[t][2][0], legs[t][2][1], legs[t][2][2]);
-      for (let t = 0; t < m; t++) { const A = legs[t], B = legs[t + 1], w = lit(t); if (land.raw(A[0][0], A[0][2]) > A[0][1] + 2 && land.raw(A[A.length - 1][0], A[A.length - 1][2]) > A[0][1] + 2) break;
-        A.forEach((a, i) => h.beam(a, B[i], fat, fat, sd, wood(count + i * 7 + t * 13), w)); const e = A.length - 1; h.beam([A[0][0] - sd[0] * 0.4, A[0][1], A[0][2] - sd[2] * 0.4], [A[e][0] + sd[0] * 0.4, A[e][1], A[e][2] + sd[2] * 0.4], fat, fat * 1.05, up, wood(count + t), w);
-        const f = [q.d[0] * 0.26, 0, q.d[2] * 0.26], sh = (p: P3, k: number): P3 => [p[0] + f[0] * k, p[1], p[2] + f[2] * k]; h.beam(sh(A[0], 1), sh(B[e], 1), 0.1, 0.28, up, wood(count + t + 3), w); h.beam(sh(A[e], -1), sh(B[0], -1), 0.1, 0.28, up, wood(count + t + 5), w);
-        if (last && last.legs.length > t && last.legs[t].length === A.length) for (const i of [0, e]) { h.beam(last.legs[t][i], A[i], 0.2, 0.26, up, wood(count + i + t * 3), w); if (last.legs.length > t + 1 && (count + t) % 2 === 0) h.beam(last.legs[t][i], B[i], 0.12, 0.24, up, wood(count + i + t * 5), w); } }
-      last = { q, legs, w: 0 }; if (++count % 14 === 0) { group.add(h.mesh(fixed)); h = new Heap(); }
+  const sunny = new Map<number, number>(), sunS = (s: number) => { const k = Math.round(s / 10); let v = sunny.get(k); if (v === undefined) { const p = R.at(k * 10).p; sunny.set(k, (v = sunAt(p[0], p[1] + 1, p[2]))); } return v; };
+  function track(h: Heap, a: number, e: number, fine: boolean, want: (s: number) => boolean) {
+    const D = fine ? 5 : 10;
+    for (let s = a; s < e - 0.01; s += D) {
+      if (!want(s + D / 2)) continue; const p = R.at(s), q = R.at(Math.min(s + D, e)), sun = sunS(s), br = R.kindAt(s) === 3 || R.kindAt(s + D) === 3, sd = R.sideOf(p);
+      for (const r of [-0.755, 0.755]) if (fine) h.beam(R.off(p, r, -0.08), R.off(q, r, -0.08), 0.075, 0.16, sd, IRON, sun, false, 0.6); else h.quad(R.off(p, r - 0.05, 0), R.off(p, r + 0.05, 0), R.off(q, r + 0.05, 0), R.off(q, r - 0.05, 0), IRON, 0.6, sun);
+      if (!fine) h.quad(R.off(p, br ? -1.75 : -1.3, -0.17), R.off(p, br ? 1.75 : 1.3, -0.17), R.off(q, br ? 1.75 : 1.3, -0.17), R.off(q, br ? -1.75 : -1.3, -0.17), [0.42, 0.35, 0.3], 0.03, sun);
+      if (!br) { const X = [-3.1, -1.75, 1.75, 3.1], Y = [-1.05, -0.32, -0.32, -1.05]; for (let i = 0; i < 3; i++) h.quad(R.off(p, X[i], Y[i]), R.off(p, X[i + 1], Y[i + 1]), R.off(q, X[i + 1], Y[i + 1]), R.off(q, X[i], Y[i]), STONE, 0.03, sun); }
+      else for (const r of fine ? [-1.35, -0.8, 0.8, 1.35] : [-1.35, 1.35]) h.beam(R.off(p, r, -0.65), R.off(q, r, -0.65), 0.26, 0.42, sd, wood(s + r * 10), sun);
     }
-    if (h.i.length) group.add(h.mesh(fixed)); i = j; }
-  // ---------------------------------------------------------------- cars
-  const models: Record<string, THREE.BufferGeometry> = {}; for (const [n, m] of Object.entries(T) as [string, { at: number; nv: number; ni: number; len: number }][]) { const g = new THREE.BufferGeometry(), f = new THREE.InterleavedBuffer(new Float32Array(bin, m.at, m.nv * 6), 6), b = new Uint8Array(bin, m.at, m.nv * 24), s = new Int8Array(bin, m.at, m.nv * 24); g.setAttribute('position', new THREE.InterleavedBufferAttribute(f, 3, 0)); const nn = new Int8Array(m.nv * 4), c = new Uint8Array(m.nv * 4), k = new Uint8Array(m.nv * 4); for (let i = 0; i < m.nv; i++) for (let j = 0; j < 4; j++) { nn[i * 4 + j] = s[i * 24 + 12 + j]; c[i * 4 + j] = b[i * 24 + 16 + j]; k[i * 4 + j] = b[i * 24 + 20 + j]; } g.setAttribute('aN', new THREE.BufferAttribute(nn, 4, true)); g.setAttribute('aC', new THREE.BufferAttribute(c, 4, true)); g.setAttribute('aK', new THREE.BufferAttribute(k, 4, true)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(bin, m.at + m.nv * 24, m.ni), 1)); g.computeBoundingSphere(); models[n] = g; }
-  const cars: { m: THREE.Mesh; len: number; back: number }[] = [], basis = new THREE.Matrix4(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3();
-  function put(m: THREE.Object3D, p: P3, dx: number, dy: number, dz: number) { X.set(dx, dy, dz).normalize(); Z.crossVectors(X, Y.set(0, 1, 0)).normalize(); Y.crossVectors(Z, X); basis.makeBasis(X, Y, Z).setPosition(...p); m.matrixAutoUpdate = false; m.matrix.copy(basis); m.matrixWorldNeedsUpdate = true; }
-  /** Makes the train up of these cars; '-' before a name turns the car round. */
-  function make(names: string[]) { for (const c of cars) root.remove(c.m); cars.length = 0; let b = 0; for (const n of names) { const t = n.replace('-', ''), m = new THREE.Mesh(models[t], mat(1)); m.userData.turn = n[0] === '-'; const l = T[t].len; cars.push({ m, len: l, back: b + l / 2 }); b += l; root.add(m); } return b; }
-  /** Sets its front s m from the west end; way 1: eastwards. */
-  function go(s: number, way = 1) { for (const c of cars) { const a = at(s - way * (c.back - c.len * 0.32)), b = at(s - way * (c.back + c.len * 0.32)), k = c.m.userData.turn ? -1 : 1, p: P3 = [(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2, (a.p[2] + b.p[2]) / 2]; put(c.m, p, (a.p[0] - b.p[0]) * k, (a.p[1] - b.p[1]) * k, (a.p[2] - b.p[2]) * k); (c.m.material as THREE.ShaderMaterial).uniforms.uSunK.value = sunAt(p[0], p[1] + 2, p[2]); } }
-  function place(n: string, s: number, side: number, turn = 1) { const q = at(s), m = new THREE.Mesh(models[n], mat(1)), p = off(q, side, 0); p[1] = Math.min(land.at(p[0], p[2]), q.p[1]) - 0.1; put(m, p, q.d[0] * turn, 0, q.d[2] * turn); root.add(m); (m.material as THREE.ShaderMaterial).uniforms.uSunK.value = sunAt(p[0], p[1] + 3, p[2]); return m; }
-  // ---------------------------------------------------------------- shadows: seen from the sun
-  const R = 4096, rt = new THREE.WebGLRenderTarget(R, R, { depthTexture: new THREE.DepthTexture(R, R, THREE.UnsignedIntType) }), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 3000), sun = new THREE.Vector3(...S.SUN), flat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }' }), stage = new THREE.Scene();
-  function shadow(c: THREE.Vector3, r: number) {
-    cam.left = cam.bottom = -r; cam.right = cam.top = r; cam.position.copy(c).addScaledVector(sun, 1500); cam.lookAt(c); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); const kids = [group, ...cars.map((q) => q.m)], old = renderer.getRenderTarget(); for (const k of kids) stage.add(k); stage.overrideMaterial = flat; renderer.setRenderTarget(rt); renderer.clear(); renderer.render(stage, cam); renderer.setRenderTarget(old); for (const k of kids) root.add(k);
-    (U.uCastM.value as THREE.Matrix4).makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 0.5).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse); U.uCast.value = rt.depthTexture; U.uCastS.value.set(1 / R, Math.max(0.03, r / R * 1.6));
+    if (fine) for (let s = a; s < e; s += 0.66) { if (!want(s)) continue; const q = R.at(s), o = R.off(q, 0, -0.27), sd = R.sideOf(q), w = R.kindAt(s) === 3 ? 1.75 : 1.32, j = (rough(s) - 0.5) * 0.12, t = 0.8 + rough(s + 0.3) * 0.45, c: P3 = [TIE[0] * t, TIE[1] * t, TIE[2] * t]; h.beam([o[0] - sd[0] * (w + j), o[1], o[2] - sd[2] * (w + j)], [o[0] + sd[0] * (w - j), o[1], o[2] + sd[2] * (w - j)], 0.24, 0.2, UP, c, sunS(s), true); }
+    for (let s = Math.ceil(a / 48) * 48; s < e; s += 48) { // telegraph
+      const q = R.at(s); if (R.kindAt(s) === 3 || R.HOUSES.some((g) => Math.abs(g.s - s) < 14)) continue; const b = R.off(q, -7.5, 0), g = land.at(b[0], b[2]), t = g + 8.4, sd = R.sideOf(q); if (Math.abs(g - q.p[1]) > 9) continue; const w = sunAt(b[0], g + 4, b[2]);
+      h.beam([b[0], g - 0.5, b[2]], [b[0] + (rough(s) - 0.5) * 0.5, t, b[2] + (rough(s + 1) - 0.5) * 0.5], 0.26, 0.26, sd, wood(s), w); for (const y of [0.4, 1.1]) h.beam([b[0] - sd[0] * 1.2, t - y, b[2] - sd[2] * 1.2], [b[0] + sd[0] * 1.2, t - y, b[2] + sd[2] * 1.2], 0.12, 0.14, UP, wood(s + 1), w);
+    }
   }
-  shadow(new THREE.Vector3(0, -5000, 0), 10);
-  return { at, make, go, place, shadow, bridges, len, models, mat, root, group };
+  const piece = (build: (fine: boolean) => THREE.Mesh) => { const far = add(build(false)), b = far.geometry.boundingSphere!; pieces.push({ x: b.center.x, y: b.center.y, z: b.center.z, r: b.radius, far, near: null, build: () => build(true) }); };
+  for (let c = 0; c < R.LEN - 10; c += 200) piece((fine) => { const h = new Heap(); track(h, c, Math.min(c + 200, R.LEN - 10), fine, (s) => !inHole(s)); return h.mesh(fixed); });
+  // ---------------------------------------------------------------- trestles
+  const span: THREE.Mesh[] = [], stub: THREE.Mesh[] = [];
+  for (const b of R.bridges) {
+    const at = R.bents(b), tall = b.deep > 60, X = R.posts(tall), fat = tall ? 0.42 : 0.34, tier = R.tierOf(b), E = X.length - 1;
+    const section = (i0: number, i1: number, fine: boolean) => {
+      const h = new Heap(); let last: { legs: P3[][]; s: number } | null = null;
+      for (let i = Math.max(0, i0 - 1); i < i1; i++) {
+        const q = R.at(at[i]), sd = R.sideOf(q), top = q.p[1] - R.DECK, H = top - land.raw(q.p[0], q.p[2]), m = Math.max(1, Math.ceil((H + 1) / tier)), legs: P3[][] = []; for (let t = 0; t <= m; t++) legs.push(X.map((x) => { const r = R.lean(x, t * tier); return [q.p[0] + sd[0] * r, top - t * tier, q.p[2] + sd[2] * r] as P3; }));
+        const mid = (y: number) => sunAt(q.p[0], y, q.p[2]), s0 = mid(top), s1 = mid(top - H * 0.5), s2 = mid(top - H * 0.92), joined = last && at[i] - last.s < R.bayOf(b) * 1.6;
+        if (i >= i0) for (let t = 0; t < m; t++) {
+          const A = legs[t], B = legs[t + 1]; if (land.raw(A[0][0], A[0][2]) > A[0][1] + 2 && land.raw(A[E][0], A[E][2]) > A[0][1] + 2) break; const u = t / m, w = u < 0.5 ? s0 + (s1 - s0) * u * 2 : s1 + (s2 - s1) * (u * 2 - 1), n = i * 31 + t * 7;
+          A.forEach((a, k) => { if (fine || k === 0 || k === E || (tall && k === 2)) h.beam(a, B[k], fat, fat, sd, wood(n + k), w); });
+          h.beam([A[0][0] - sd[0] * 0.4, A[0][1], A[0][2] - sd[2] * 0.4], [A[E][0] + sd[0] * 0.4, A[E][1], A[E][2] + sd[2] * 0.4], fat, fat * 1.05, UP, wood(n + 9), w);
+          const f = [q.d[0] * 0.26, 0, q.d[2] * 0.26], sh = (p: P3, k: number): P3 => [p[0] + f[0] * k, p[1], p[2] + f[2] * k]; h.beam(sh(A[0], 1), sh(B[E], 1), 0.1, 0.28, UP, wood(n + 3), w); if (fine) h.beam(sh(A[E], -1), sh(B[0], -1), 0.1, 0.28, UP, wood(n + 5), w);
+          if (joined && last!.legs.length > t) for (const k of [0, E]) { if (fine || t % 2 === 0) h.beam(last!.legs[t][k], A[k], 0.2, 0.26, UP, wood(n + k), w); if (fine && last!.legs.length > t + 1 && (i + t) % 2 === 0) h.beam(last!.legs[t][k], B[k], 0.12, 0.24, UP, wood(n + k + 1), w); }
+        }
+        last = { legs, s: at[i] };
+      }
+      return h.mesh(fixed);
+    };
+    for (let i = 0; i < at.length; i += 6) { const e = Math.min(i + 6, at.length); piece((fine) => section(i, e, fine)); }
+    for (const o of b.open) { // a truss over the opening
+      const h = new Heap(), n = 8, P = (k: number) => R.at(o[0] + ((o[1] - o[0]) * k) / n), y0 = -R.DECK - 0.1, y1 = -R.TRUSS + 0.4;
+      for (let k = 0; k <= n; k++) { const p = P(k), sd = R.sideOf(p), w = sunS(o[0]), q = k < n ? P(k + 1) : null; for (const x of [-1.9, 1.9]) { h.beam(R.off(p, x, y0), R.off(p, x, y1), 0.3, 0.3, sd, wood(k + x), w); if (q) { h.beam(R.off(p, x, y0), R.off(q, x, y0), 0.34, 0.4, sd, wood(k), w); h.beam(R.off(p, x, y1), R.off(q, x, y1), 0.34, 0.42, sd, wood(k + 2), w); h.beam(R.off(p, x, k < n / 2 ? y0 : y1), R.off(q, x, k < n / 2 ? y1 : y0), 0.24, 0.32, sd, wood(k + 5), w); } } for (const y of [y0, y1]) h.beam(R.off(p, -2.1, y), R.off(p, 2.1, y), 0.28, 0.34, UP, wood(k + 7), w); if (q) h.beam(R.off(p, -1.9, y1), R.off(q, 1.9, y1), 0.12, 0.2, UP, wood(k + 8), w); }
+      const last = o === hole; if (last) track(h, o[0], o[1], true, () => true); const m = add(h.mesh(fixed)); if (last) span.push(m); else always.push(m);
+      if (last) { // what is left of it: beams and rails that hang into the gap
+        const j = new Heap(); for (const [e, w] of [[o[0], 1], [o[1], -1]] as const) for (let k = 0; k < 11; k++) { const x = -1.8 + (k % 5) * 0.9, l = 1.6 + rough(k + e) * 4.6, d = rough(k * 3 + e) * l * 0.75, iron = k > 8; if (iron) { const r = k === 9 ? -0.755 : 0.755; j.beam(R.off(R.at(e), r, -0.08), R.off(R.at(e + w * 5), r + 0.3, -1.2), 0.075, 0.16, UP, IRON, 1, true, 0.6); j.beam(R.off(R.at(e + w * 5), r + 0.3, -1.2), R.off(R.at(e + w * 8), r + 0.7, -4), 0.075, 0.16, UP, IRON, 1, true, 0.6); } else j.beam(R.off(R.at(e - w * 0.3), x, k % 3 ? -0.65 : -4.5), R.off(R.at(e + w * l), x + rough(k) - 0.5, (k % 3 ? -0.65 : -4.5) - d), 0.26, 0.3, UP, wood(k), 1, true); }
+        const q = add(j.mesh(fixed)); q.visible = false; stub.push(q);
+      }
+    }
+  }
+  // ---------------------------------------------------------------- cars, station
+  const shapes: Record<string, THREE.BufferGeometry[]> = {}; for (const [n, m] of Object.entries(T)) shapes[n] = [m[0], m[1]].map(([a, nv, ni]) => {
+    const g = new THREE.BufferGeometry(); let o = 4 + headN + a; g.setAttribute('position', new THREE.BufferAttribute(new Int16Array(bin, o, nv * 4), 4)); o += nv * 8; g.setAttribute('aN', new THREE.BufferAttribute(new Int8Array(bin, o, nv * 4), 4, true)); o += nv * 4; g.setAttribute('aC', new THREE.BufferAttribute(new Uint8Array(bin, o, nv * 4), 4, true)); o += nv * 4;
+    g.setAttribute('aK', new THREE.BufferAttribute(new Uint8Array(bin, o, nv * 2), 2, true)); o += (nv * 2 + 3) & ~3; g.setIndex(new THREE.BufferAttribute(new Uint16Array(bin, o, ni), 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 3000, 0), 12500); return g; });
+  const basis = new THREE.Matrix4(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), MM = 0.001;
+  function put(m: THREE.Object3D, p: P3, d: P3) { X.set(...d).normalize(); Z.crossVectors(X, Y.set(0, 1, 0)).normalize(); Y.crossVectors(Z, X); basis.makeBasis(X, Y, Z).scale(new THREE.Vector3(MM, MM, MM)).setPosition(...p); m.matrix.copy(basis); m.matrixWorld.copy(basis); }
+  const car = (g: THREE.BufferGeometry) => { const m = new THREE.Mesh(g, mat(1)); m.matrixAutoUpdate = false; m.visible = false; return add(m); };
+  const slots = Array.from({ length: 16 }, () => car(shapes.box[1])), houses = R.HOUSES.map((h) => { const q = R.at(h.s), p = R.off(q, h.side, 0), m = car(shapes[h.name][0]); p[1] = h.y; put(m, p, [-q.d[0], 0, -q.d[2]]); (m.material as THREE.ShaderMaterial).uniforms.uSunK.value = sunAt(p[0], p[1] + 3, p[2]); m.visible = true; return { m, h, p }; });
+  // ---------------------------------------------------------------- exhaust and headlight
+  const N = Q.puffs + 2, pos = new Float32Array(N * 3), look = new Float32Array(N * 3), vel = new Float32Array(N * 3), age = new Float32Array(N).fill(99), pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)); pg.setAttribute('aLook', new THREE.BufferAttribute(look, 3).setUsage(THREE.DynamicDrawUsage));
+  const puffM = new THREE.ShaderMaterial({ name: 'canyon-puff', vertexShader: S.PUFF_VERT, fragmentShader: S.PUFF_FRAG, uniforms: { uHigh: { value: 720 } }, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), puffs = new THREE.Points(pg, puffM); puffs.frustumCulled = false; puffs.matrixAutoUpdate = false; puffs.renderOrder = 5; group.add(puffs);
+  const STACK: Record<string, [x: number, y: number][]> = { a: [[-0.6, 4.65], [0.9, 4.65]], b: [[-2.2, 4.35], [-0.6, 4.35]], c: [[2.9, 5], [3.6, 5]], d: [[3, 3.45], [-3, 3.45]] }, LAMP: Record<string, [number, number]> = { a: [7.95, 2.78], b: [7.45, 3.13], c: [7.1, 4.28], d: [6.45, 3.12] }; let nextPuff = 0, puffT = 0; const LIFE = 2.6, v = new THREE.Vector3(), size = new THREE.Vector2();
+  function smoke(dt: number, seen: boolean) {
+    puffT += dt; const every = LIFE / Q.puffs, lead = slots[0], engines = traffic.cars.filter((c) => STACK[c.kind]).length;
+    if (seen) while (puffT > every) { puffT -= every; const i = nextPuff++ % Q.puffs, e = engines > 1 && i % 2 ? 1 : 0, st = STACK[traffic.cars[e].kind], [sx, sy] = st[(i >> 1) % 2]; v.set(sx / MM, sy / MM, 0).applyMatrix4(slots[e].matrixWorld); const d = traffic.place(traffic.cars[0]).d, l = Math.hypot(...d), w = traffic.v * 0.35; pos.set([v.x, v.y, v.z], i * 3); vel.set([(d[0] / l) * w + (Math.random() - 0.5) * 2, 4.2 + Math.random() * 1.6, (d[2] / l) * w + (Math.random() - 0.5) * 2], i * 3); age[i] = puffT; for (const c of [0, 2]) pos[i * 3 + c] += (d[c] / l) * -traffic.v * 0.65 * Math.random() * every; } else puffT = 0;
+    for (let i = 0; i < Q.puffs; i++) { const a = (age[i] += dt), k = a / LIFE; if (k > 1) { look[i * 3 + 1] = 0; continue; } const f = Math.exp(-dt * 0.9); for (let c = 0; c < 3; c++) { pos[i * 3 + c] += vel[i * 3 + c] * dt; vel[i * 3 + c] *= f; } look[i * 3] = 1.5 + 7.5 * k ** 0.8; look[i * 3 + 1] = 0.6 * (1 - k) ** 1.5; }
+    const g = LAMP[traffic.cars[0].kind]; v.set(g[0] / MM, g[1] / MM, 0).applyMatrix4(lead.matrixWorld); for (const [j, z, a] of [[0, 1.7, 0.95], [1, 7, 0.24]] as const) { const i = Q.puffs + j; pos.set([v.x, v.y, v.z], i * 3); look.set([z, seen ? a : 0, 1], i * 3); }
+    pg.attributes.position.needsUpdate = pg.attributes.aLook.needsUpdate = true; renderer.getDrawingBufferSize(size); puffM.uniforms.uHigh.value = size.y; puffs.visible = seen || look.some((q, i) => i % 3 === 1 && q > 0);
+  }
+  // ---------------------------------------------------------------- shadows: the railway seen from the sun
+  const none = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); none.needsUpdate = true; U.uCast.value = none; const rt = Q.shade ? new THREE.WebGLRenderTarget(Q.shade, Q.shade, { depthTexture: new THREE.DepthTexture(Q.shade, Q.shade, THREE.UnsignedIntType) }) : null, cam = new THREE.OrthographicCamera(-Q.reach, Q.reach, Q.reach, -Q.reach, 1, 3200), sunV = new THREE.Vector3(...S.SUN), stage = new THREE.Scene(); stage.matrixWorldAutoUpdate = false;
+  stage.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }' }); cam.updateProjectionMatrix(); const mid = new THREE.Vector3(1e9, 0, 0), want = new THREE.Vector3(); let frame = 0, cast = false, fresh = 0;
+  function shadow(eye: THREE.Vector3, built: boolean) {
+    if (!rt) return; frame++; if (frame % 8 === 1) { let best = 1e12; for (let s = 0; s < R.LEN; s += 40) { const p = R.at(s).p, d = (p[0] - eye.x) ** 2 + (p[1] - eye.y) ** 2 + (p[2] - eye.z) ** 2; if (d < best) best = d, want.set(...p); } const on = best < 900 ** 2; if (on !== cast) { cast = on; mid.x = 1e9; if (!on) U.uCast.value = none; } }
+    if (!cast) return; const moved = mid.distanceTo(want) > 12, c = traffic.here ? traffic.place(traffic.cars[traffic.cars.length >> 1]).p : null, live = !!c && traffic.v > 0 && Math.hypot(c[0] - want.x, c[2] - want.z) < Q.reach + 110; if (!moved && !built && !(live && frame % Q.every === 0) && fresh > 0) { fresh--; return; } fresh = 90; if (moved) mid.copy(want);
+    cam.position.copy(mid).addScaledVector(sunV, 1600); cam.lookAt(mid); cam.updateMatrixWorld(); stage.children = group.children.filter((m) => m !== puffs && m.visible); const old = renderer.getRenderTarget(), auto = renderer.info.autoReset; renderer.info.autoReset = false; renderer.setRenderTarget(rt); renderer.clear(); renderer.render(stage, cam); renderer.setRenderTarget(old); renderer.info.autoReset = auto; stage.children = [];
+    (U.uCastM.value as THREE.Matrix4).makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 0.5).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse); U.uCast.value = rt.depthTexture; U.uCastS.value.set(1 / Q.shade, Math.max(0.05, (Q.reach / Q.shade) * 1.7));
+  }
+  let made = -1;
+  return {
+    /** Each frame. all: build whatever is near at once (after a jump). */
+    update(dt: number, camera: THREE.PerspectiveCamera, all: boolean) {
+      const e = camera.position; let built = false, best: Piece | null = null, bd = Infinity;
+      for (const p of pieces) { const d = Math.hypot(p.x - e.x, p.y - e.y, p.z - e.z) - p.r; if (p.near) { if (d > Q.near * 1.5) { group.remove(p.near); p.near.geometry.dispose(); p.near = null; } } else if (d < Q.near) { if (all) { p.near = add(p.build()); built = true; } else if (d < bd) bd = d, best = p; } const n = !!p.near && d < Q.near * 1.1; if (p.near) p.near.visible = n; p.far.visible = !n; }
+      if (best) { best.near = add(best.build()); best.far.visible = false; built = true; }
+      if (span[0].visible === traffic.broken) { span[0].visible = !traffic.broken; stub[0].visible = traffic.broken; built = true; }
+      if (!traffic.held) traffic.update(dt);
+      if (made !== traffic.made) { made = traffic.made; slots.forEach((m, i) => { const c = traffic.cars[i]; if (c) (m.material as THREE.ShaderMaterial).uniforms.uTint.value.set(...c.tint); }); }
+      let close = Infinity; slots.forEach((m, i) => { const c = traffic.cars[i]; m.visible = !!c && traffic.here; if (!m.visible) return; const q = traffic.place(c), d = Math.hypot(q.p[0] - e.x, q.p[1] - e.y, q.p[2] - e.z); close = Math.min(close, d); m.geometry = shapes[c.kind as Kind][d < Q.car ? 0 : 1]; put(m, q.p, q.d); if (d < 3000 && (frame + i) % 6 === 0 || all) (m.material as THREE.ShaderMaterial).uniforms.uSunK.value = sunAt(q.p[0], q.p[1] + 2.5, q.p[2]); });
+      for (const h of houses) { const d = Math.hypot(h.p[0] - e.x, h.p[1] - e.y, h.p[2] - e.z); h.m.geometry = shapes[h.h.name][d < Q.car * 1.4 ? 0 : 1]; h.m.visible = d < 4000; }
+      smoke(dt, traffic.here && close < 1500); if (!rt) frame++; shadow(e, built);
+    },
+    dispose() { root.remove(group); for (const m of group.children) { const q = m as THREE.Mesh; q.geometry.dispose(); if (q.material !== fixed) (q.material as THREE.Material).dispose(); } Object.values(shapes).flat().forEach((g) => g.dispose()); fixed.dispose(); none.dispose(); rt?.depthTexture?.dispose(); rt?.dispose(); (stage.overrideMaterial as THREE.Material).dispose(); },
+  };
 }

@@ -1,5 +1,9 @@
-exec(open('/tmp/route.py').read().split("S=8;")[0]); from math import gcd
-from PIL import ImageDraw
+# Finds the cheapest way for a railway from the west edge of the canyon map to the east one: at most 4 %, bridges and cuttings cost.
+import gzip,struct,numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import dijkstra
+b=gzip.decompress(open('public/canyon/height.bin.gz','rb').read()); n,cell,low,step=struct.unpack('<Ifff',b[:16]); z=np.frombuffer(b,np.uint8,n*n,16).astype(np.int64)|(np.frombuffer(b,np.uint8,n*n,16+n*n).astype(np.int64)<<8); d=np.where(z&1,-((z+1)>>1),z>>1).reshape(n,n); q=np.cumsum(np.cumsum(d,0),1); O=(1080,1061); H=(low+q*step); H=H-H[O[1],O[0]]; np.save('/tmp/C.npy',H.astype(np.float32))
+from math import gcd
 S=8; G=H[4::S,4::S]; m=len(G); L0=S*cell; idx=np.arange(m*m).reshape(m,m); R,C,W=[],[],[]
 ok0=(G>170)&(G<560); RAD=11
 for dj in range(-RAD,RAD+1):
@@ -14,7 +18,6 @@ for dj in range(-RAD,RAD+1):
         g=(deep<230)&(dcut<140); cost=L+(fill*.010+cut*.05)*L/k+18; R.append(idx[jj[g],ii[g]]); C.append(idx[jj[g]+dj,ii[g]+di]); W.append(cost[g])
 M=coo_matrix((np.concatenate(W),(np.concatenate(R),np.concatenate(C))),shape=(m*m,m*m)).tocsr(); print(M.nnz)
 riv=[np.argmin(G[:,i]) for i in (1,m-2)]; west=lambda s:[idx[j,1] for j in range(m) if ok0[j,1] and (j>riv[0])==s]; east=lambda s:[idx[j,m-2] for j in range(m) if ok0[j,m-2] and (j>riv[1])==s]
-im=Image.open('/tmp/cmap.png'); dr=ImageDraw.Draw(im)
 for (w,e,name,c) in ((1,0,'SN','yellow'),(1,1,'SS','cyan'),(0,0,'NN','lime'),(0,1,'NS2','magenta')):
     s,t=west(bool(w)),np.array(east(bool(e))); 
     if not s or not len(t): print(name,'no ends'); continue
@@ -26,5 +29,5 @@ for (w,e,name,c) in ((1,0,'SN','yellow'),(1,1,'SS','cyan'),(0,0,'NN','lime'),(0,
     for (p,q,a,b2) in zip(pts,pts[1:],h,h[1:]):
         kk=40; f=np.arange(kk+1)/kk; e=a+(b2-a)*f-H[np.round(p[1]+(q[1]-p[1])*f).astype(int),np.round(p[0]+(q[0]-p[0])*f).astype(int)]
         if e.max()>25: br.append((int(np.hypot(*(q-p))*6),int(e.max())))
-    print(name,'cost',int(D[k]),'len',int(np.hypot(*np.diff(xy,axis=0).T).sum()),'h',int(h.min()),int(h.max()),'bridges',br); dr.line([tuple(v/2) for v in pts.astype(float)],fill=c,width=3)
-dr.ellipse((536,526,546,536),outline='white',width=2); im.save('/tmp/cmap3.png')
+    print(name,'cost',int(D[k]),'len',int(np.hypot(*np.diff(xy,axis=0).T).sum()),'h',int(h.min()),int(h.max()),'bridges',br)
+
