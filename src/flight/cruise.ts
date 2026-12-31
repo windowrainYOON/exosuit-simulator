@@ -39,6 +39,8 @@ export function cruise(suit: State, f: Frame) {
   if (!suit.gcas && !suit.gcasFail && up - suit.vel.y > 1 && high / (up - suit.vel.y) < cfg.gcasLookahead) {
     if (pullOut() < cfg.gcasMaxG) suit.gcas = true; else suit.gcasFail = true;
   }
+  // A dive holds its angle with the hands off, so nobody may be flying: then the suit pulls out while it still can, however early that is.
+  if (!suit.gcas && !suit.desk && Math.max(Math.abs(xL), Math.abs(yL), Math.abs(xR), Math.abs(yR)) < 0.05 && gamma < slope - cfg.climbKeep * DEG && high > cfg.gcasFloor) { const need = pullOut(); if (need > cfg.gcasMaxG * 0.85 && need < cfg.gcasMaxG) suit.gcas = true; }
   // Near level ends it: the pull-out only approaches gamma = 0, so waiting for exactly 0 locked the controls.
   if (suit.gcas && gamma >= slope - 2 * DEG) suit.gcas = false; // level: hand back, pitch held level until the sticks are neutral
   if (suit.gcas) suit.pitchLatch = true;
@@ -83,8 +85,10 @@ export function cruise(suit: State, f: Frame) {
     if (aim * b < 0) { const w = (cfg.bankTrim + cfg.bankBack * open) * DEG * dt; suit.wheelBank += clamp(aim - b, -w, w); }
     else if (yaw * b > 0) suit.wheelBank -= Math.sign(b) * Math.min(Math.abs(b), cfg.bankBack * Math.abs(yaw) * DEG * dt);
   } else { // the wheel: in and out with the hands, never faster than a body rolls; a thumb just landing or lifting does not jerk it
-    const w = (aim * b >= 0 && Math.abs(aim) < Math.abs(b) && on ? cfg.wheelOut : cfg.wheelIn) * DEG * dt; suit.wheelBank += clamp((aim - b) * Math.min(1, cfg.diffBankFollow * dt), -w, w) * (on ? pair : 1);
+    const back = aim * b >= 0 && Math.abs(aim) < Math.abs(b) && on, joins = Math.abs(yL + yR) / 2 > Math.abs(suit.mean) + 0.03; // joins: the gap closes because the other hand is pulled in too (a tight turn)
+    const w = (suit.thumbs ? (back && joins ? cfg.touchPull : cfg.touchWheel) : back ? cfg.wheelOut : cfg.wheelIn) * DEG * dt; suit.wheelBank += clamp((aim - b) * Math.min(1, (suit.thumbs ? cfg.touchBankFollow : cfg.diffBankFollow) * dt), -w, w) * (on ? pair : 1);
   }
+  suit.mean += ((yL + yR) / 2 - suit.mean) * Math.min(1, dt / 0.15);
   if (!on) suit.rollAcc = suit.inv = 0; // roll back upright (over the top: half roll out)
   else if (!rollThrow && !suit.rollArmed) { suit.wheelBank = wrapPi(suit.wheelBank + wrapPi(suit.rollAcc - suit.inv)); suit.rollAcc = suit.inv; } // what a barrel roll leaves is a bank like any other
   suit.bank = wrapPi(suit.rollAcc + suit.wheelBank);
@@ -132,7 +136,7 @@ export function cruise(suit: State, f: Frame) {
   const maxGamma = DEG * (suit.vClimb ? 88 : cfg.cruisePitchMaxDeg);
   // With the wings where the hands put them (no loop, no roll left over, not upside down): the hands tip the path up or down, slowly
   // for a small pull; whatever they do, the angle never comes back by itself while a hand is on a stick.
-  // Both hands off: a climb steeper than climbKeep goes on at that angle, everything else levels off.
+  // Both hands off: a climb or a dive steeper than climbKeep goes on at that angle (user rules 2026-12-30, -31), nearer level it levels off.
   // Both hands count as far as both are pulled: one hand alone turns and does not climb.
   const steady = !suit.looping && !suit.vClimb && !suit.vcOut && !suit.rollArmed && Math.abs(suit.inv) < 0.02
     && (!!desk && !suit.vClimb || !(upright && gamma > (cfg.vClimbDeg - 3) * DEG && p >= 0)); // that steep: held, and into the vertical climb
@@ -142,10 +146,10 @@ export function cruise(suit: State, f: Frame) {
   // Rolled in and pulled: the pull goes into the turn, not into the climb.
   const turnK = steady && cy > 0 && Math.cos(suit.bank) > 0 ? step01(0.5, 0.82, Math.abs(Math.sin(suit.bank))) : 0, tight = turnK * shape(cy, cfg.pullInnerG, cfg.pullMaxG) * Math.min(1, (V / cfg.cornerSpeed) ** 2);
   let tip = (1 - turnK) * Math.sign(cy) * cfg.climbRate * DEG * Math.abs(cy) ** cfg.climbExpo;
-  if (!steady || suit.gcas) suit.path = gamma, suit.climbOn = steady ? false : !suit.gcas && upright && !suit.inv && p > 0 && gamma > keep;
+  if (!steady || suit.gcas) suit.path = gamma, suit.climbOn = steady ? false : !suit.gcas && upright && !suit.inv && p * gamma > 0 && Math.abs(gamma) > keep;
   else if (desk) { const lim = (desk.climb ? 87 : cfg.deskPitchMax) * DEG; suit.path = clamp(desk.climb ? lim : desk.pitch, -lim, lim); suit.climbOn = false; tip = 0; }
   else {
-    if (on) suit.climbOn = suit.path > keep; if (suit.pitchLatch) suit.climbOn = false;
+    if (on) suit.climbOn = Math.abs(suit.path) > keep; if (suit.pitchLatch) suit.climbOn = false;
     tip *= clamp((top - Math.sign(tip) * suit.path) / (10 * DEG), 0.1, 1);
     if (suit.pitchLatch || (!on && !suit.climbOn)) suit.path = 0; // the only levelling there is
     else if (!cy) suit.path = clamp(suit.path, gamma - 20 * DEG, gamma + 20 * DEG);

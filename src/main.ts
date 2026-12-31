@@ -1379,9 +1379,10 @@ function bearing(p: THREE.Vector3, shoot = false) { // shoot: from the aim point
 let stageAt = (_m: Mission, _st: Start) => {};
 /** The rings and places to fly to: of the time attack, or of the training. */
 const goals = () => race.way ?? training.way;
+const dev = () => (source === 'key' && mobile && !keyed ? 'touch' as const : source); // what he flies with
 const training: Training = new Training({
   suit, input: () => simInput, store: wild ? { get: () => '{"v":3,"ok":[],"done":true}', set() {} } : store, calm: calmMotion, off: wild, // the lessons are flown over the park
-  acts: () => desk().on, device: () => (source === 'key' && mobile && !keyed ? 'touch' : source), // a phone before its first touch
+  acts: () => desk().on, device: dev, // a phone before its first touch
   floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), (suit.water ? WATER_FLOOR : 0) + landY(suit.pos.x, suit.pos.z)),
   lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
   locks: () => locked.size, sniped: () => snipeLock !== null && snipe?.kind === 'rocket',
@@ -1522,6 +1523,7 @@ function frame(now: number) {
     const m = takeMouse(), k = 0.0022 * pcSense * (scoped() ? Math.min(1, snipeFov / 60) * 0.8 : 1), go = !pressed || inp.to > 0; Object.assign(inp, ZERO_INPUT);
     if (pcAnew) pc.sync(suit), pcAnew = false; if (!paused) { pc.look(m.x * k, m.y * k * (pcFlip ? -1 : 1)); Object.assign(inp, pc.step(go ? dk.on : new Set(), go ? dk.fire : { beam: false, rocket: false, missile: false }, suit, real * slowNow)); }
   } else pc.release(suit);
+  suit.thumbs = dev() === 'touch';
   // Fire: R1 on a pad, or RT while cruising (RT climbs in hover). Rising edge only.
   // LT fires the left hand / shoulder, RT the right: one shot per press.
   // No weapon fires while its button is down: held = aim and charge, let go = the shot (see the aims loop).
@@ -2251,7 +2253,7 @@ function frame(now: number) {
     const fwd = suit.vel.clone().normalize(), left = new THREE.Vector3().crossVectors(Y, fwd).normalize();
     const b = new THREE.Vector3(0, 0, -1).applyQuaternion(suit.q);
     // Barrel roll: the horizon holds (the camera does not roll with it); afterwards it eases to the bank.
-    if (!suit.rollArmed && !paused) camTilt += ((Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y))) - camTilt) * Math.min(1, real * 8);
+    if (!suit.rollArmed && !paused) camTilt += ((Math.PI / 4) * Math.sin(Math.atan2(-b.dot(left), b.dot(Y))) - camTilt) * Math.min(1, real * (suit.thumbs ? 14 : 8));
     const t = camTilt * (free ? 0.45 : 1);
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);

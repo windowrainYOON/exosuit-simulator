@@ -61,7 +61,7 @@ export const cfg = {
   climbRate: 58, climbExpo: 1.5, // deg/s with both hands all the way; below it the rate grows with this power of the pull
   climbFollow: 4, // 1/s: how closely the path follows the angle asked for
   climbG: 4, // g it may take for that (more with the pull itself, see pullMaxG)
-  climbKeep: 10, // deg: let go both hands off, climbing steeper than this: it goes on at that angle; under it (or diving) the suit levels off
+  climbKeep: 10, // deg: let go both hands off, climbing or diving steeper than this: it goes on at that angle; nearer level the suit levels off
   climbSpeed: 30, // m/s: in a climb the feet carry the weight as the speed falls to this, so a held climb does not stall
   turnFull: 52, turnExpo: 1.4, // deg/s with one hand all the way down; below it the rate grows with this power of the throw
   turnMax: 75, // deg/s: no held bank turns faster, however slow the flight
@@ -103,6 +103,8 @@ export const cfg = {
   diffBankMaxDeg: 90, // cruise: differential y alone banks like a steering wheel, up to this at the full gap
   diffBankDz: 0.05, // ...past this half-gap
   diffBankFollow: 12, // ...following the sticks at this rate (1/s)
+  touchBankFollow: 30, touchWheel: 520, touchPull: 170, touchWn: 20, // the same on a touch screen (`suit.thumbs`): follows the thumbs closely; a bank given back because the other hand is pulled in too; attitude rate
+  touchFlick: 0.75, // touch: share of brakeStick / cutStick a flick must reach (the stick circle is 80 px instead of 60: the same way of the thumb)
   wheelIn: 260, wheelOut: 170, // ...but no faster than this, rolling in or back (deg/s)
   gOnset: 20, // g/s: how fast the pull g can build
   levelTurnAssist: 1, // 0..1: past 45 deg bank, spare pull lift turns instead of climbing

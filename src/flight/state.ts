@@ -89,6 +89,8 @@ export class State {
   flipAngle = 0;
   t = 0;
   lowT = 0; // last time hands-up input was <= 0.3
+  thumbs = false; // set by the host: flown on a touch screen (a sharper wheel, no barrel roll by hand)
+  mean = 0; // both sticks' common y, smoothed
   rollArmed = false; rollThrow = 0; // barrel roll: y apart + both sticks pulled in (held); roll command, + = right
   handOn = [0, 0]; handOff = [9, 9]; // cruise: s each hand has been on its stick / away from it
   path = 0; climbOn = false; // cruise: path angle the hands have asked for (rad), and whether it stays when they let go

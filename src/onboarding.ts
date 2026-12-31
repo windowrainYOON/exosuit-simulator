@@ -52,6 +52,8 @@ export class Training {
   private cv!: HTMLCanvasElement; private ghosts: { side: 'l' | 'r'; cv: HTMLCanvasElement; on: number }[] = [];
   private pose: Input = { ...ZERO_INPUT }; private tone: AudioContext | null = null; private shown = new Map<HTMLElement, string>();
 
+  /** The lessons of a course on the device in use: the barrel roll is none of a touch screen's. */
+  private ids(c: Chapter) { return this.h.device() === 'touch' ? c.ids.filter((k) => !mission(k).noTouch) : c.ids; }
   constructor(private h: Hooks) {
     this.track = new Track(h.suit);
     const { saved, fresh, old } = load(h.store.get('training'), !!h.store.get('onboarded'));
@@ -95,22 +97,22 @@ export class Training {
     const add = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
     const btn = (to: HTMLElement, cls: string, text: string, f: () => void) => { const b = add(to, 'button', cls, text); b.type = 'button'; b.addEventListener('click', f); return b; };
     const leave = (f: () => void) => () => { this.wasPaused = false; this.show(false); f(); };
-    const top = add(L, 'div', 'top'); add(top, 'b', '', '튜토리얼'); add(top, 'span', 'c', `${ok.size}/${MISSIONS.length} 완료`);
+    const top = add(L, 'div', 'top'); add(top, 'b', '', '튜토리얼'); add(top, 'span', 'c', `${CHAPTERS.reduce((n, c) => n + this.ids(c).filter((k) => ok.has(k)).length, 0)}/${CHAPTERS.reduce((n, c) => n + this.ids(c).length, 0)} 완료`);
     if (this.now || this.state === 'sum') btn(top, 'free', '전체 스킵', leave(() => this.skipAll()));
     btn(top, 'x', '닫기', () => this.show(false));
     const grid = add(L, 'div', 'grid');
     for (const c of CHAPTERS) {
-      const box = add(grid, 'section', 'ch'), n = c.ids.filter((k) => ok.has(k)).length, h = add(box, 'div', 'hd'); box.classList.toggle('all', n === c.ids.length);
-      add(h, 'b', '', `${c.extra ? '' : `${CORE.indexOf(c) + 1}. `}${c.name}`); add(h, 'span', 'c', `${n}/${c.ids.length}`); add(h, 'span', 'a', c.about);
-      btn(h, 'go', n === 0 ? '시작' : n < c.ids.length ? '이어서' : '다시', leave(() => this.start(c, n < c.ids.length ? c.ids.find((k) => !ok.has(k)) : undefined, n > 0 && n < c.ids.length)));
+      const box = add(grid, 'section', 'ch'), n = this.ids(c).filter((k) => ok.has(k)).length, h = add(box, 'div', 'hd'); box.classList.toggle('all', n === this.ids(c).length);
+      add(h, 'b', '', `${c.extra ? '' : `${CORE.indexOf(c) + 1}. `}${c.name}`); add(h, 'span', 'c', `${n}/${this.ids(c).length}`); add(h, 'span', 'a', c.about);
+      btn(h, 'go', n === 0 ? '시작' : n < this.ids(c).length ? '이어서' : '다시', leave(() => this.start(c, n < this.ids(c).length ? this.ids(c).find((k) => !ok.has(k)) : undefined, n > 0 && n < this.ids(c).length)));
       const row = add(box, 'div', 'row');
-      for (const k of c.ids) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${titleFor(mission(k), this.h.device())}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
+      for (const k of this.ids(c)) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${titleFor(mission(k), this.h.device())}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
     }
     L.scrollTop = 0; L.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
   }
 
   /** Begins a chapter, at a mission. resume: skip what is checked already. */
-  start(c: Chapter, id = c.ids[0], resume = false) { this.ch = c; this.again = !resume && c.ids.every((k) => this.saved.ok.includes(k)); this.go(id); }
+  start(c: Chapter, id = this.ids(c)[0], resume = false) { this.ch = c; this.again = !resume && this.ids(c).every((k) => this.saved.ok.includes(k)); this.go(id); }
 
   /** gate: how much of a mission's way is behind already (after a mishap). */
   go(id: string, retry = false, gate = 0, time = 0) {
@@ -132,21 +134,21 @@ export class Training {
   /** The next lesson of the course (without a check mark, unless the course is flown again), or its summary. */
   next() {
     if (this.state === 'sum') { this.skipCourse(); return; }
-    const i = this.ch.ids.indexOf(this.now?.id ?? ''), n = this.ch.ids.find((k, j) => j > i && (this.again || !this.saved.ok.includes(k)));
+    const i = this.ids(this.ch).indexOf(this.now?.id ?? ''), n = this.ids(this.ch).find((k, j) => j > i && (this.again || !this.saved.ok.includes(k)));
     if (n) this.go(n); else this.summary();
   }
   /** On to the next course, whatever is left of this one. */
-  skipCourse() { const c = this.nextChapter(); if (c) { this.h.say(`${CORE.indexOf(c) + 1}. ${c.name}`); this.start(c, c.ids.find((k) => !this.saved.ok.includes(k)), true); } else this.end(); }
+  skipCourse() { const c = this.nextChapter(); if (c) { this.h.say(`${CORE.indexOf(c) + 1}. ${c.name}`); this.start(c, this.ids(c).find((k) => !this.saved.ok.includes(k)), true); } else this.end(); }
   /** Out of the tutorial, into free flight. It stays in the settings. */
   skipAll() { this.end(); this.h.say('자유 비행. 튜토리얼은 설정에 있습니다'); }
-  private nextChapter() { const left = (c: Chapter) => c.ids.some((k) => !this.saved.ok.includes(k)), i = CORE.indexOf(this.ch); return i < 0 ? undefined : CORE.slice(i + 1).find(left); }
+  private nextChapter() { const left = (c: Chapter) => this.ids(c).some((k) => !this.saved.ok.includes(k)), i = CORE.indexOf(this.ch); return i < 0 ? undefined : CORE.slice(i + 1).find(left); }
   private summary() {
-    const n = this.ch.ids.filter((k) => this.saved.ok.includes(k)).length, c = this.nextChapter(), all = n === this.ch.ids.length;
+    const n = this.ids(this.ch).filter((k) => this.saved.ok.includes(k)).length, c = this.nextChapter(), all = n === this.ids(this.ch).length;
     this.now = null; this.state = 'sum'; this.stateT = c ? 7 : 15; this.h.drill(null); this.hints(null); this.seen = '';
     this.el.classList.toggle('ok', all); this.el.classList.remove('warn', 'task'); this.el.classList.add('sum');
-    this.put(this.n, `${this.ch.name} 과정 ${all ? '완료' : '끝'}`); this.put(this.v, `${n}/${this.ch.ids.length}`);
-    this.put(this.t, c ? `다음은 ${CORE.indexOf(c) + 1}번째 과정, ${c.name}입니다. 곧 시작합니다.` : CORE.every((q) => q.ids.every((k) => this.saved.ok.includes(k))) ? '튜토리얼을 모두 마쳤습니다. 자유롭게 비행하세요.' : '여기까지입니다. 남은 과정은 설정의 튜토리얼 목록에 있습니다.');
-    this.fill(n / this.ch.ids.length); this.saved.done = true; this.save();
+    this.put(this.n, `${this.ch.name} 과정 ${all ? '완료' : '끝'}`); this.put(this.v, `${n}/${this.ids(this.ch).length}`);
+    this.put(this.t, c ? `다음은 ${CORE.indexOf(c) + 1}번째 과정, ${c.name}입니다. 곧 시작합니다.` : CORE.every((q) => this.ids(q).every((k) => this.saved.ok.includes(k))) ? '튜토리얼을 모두 마쳤습니다. 자유롭게 비행하세요.' : '여기까지입니다. 남은 과정은 설정의 튜토리얼 목록에 있습니다.');
+    this.fill(n / this.ids(this.ch).length); this.saved.done = true; this.save();
   }
   end() {
     this.now = null; this.state = 'fly'; this.wait = 0; this.saved.done = true; this.save(); this.h.drill(null);
@@ -244,7 +246,7 @@ export class Training {
     if (key !== this.seen) {
       if (part !== this.part) this.idle = 0;
       this.seen = key; this.part = part; this.hints(m.demo[part][1]);
-      this.put(this.n, `${this.ch.extra ? '' : `${CORE.indexOf(this.ch) + 1}. `}${task ? '미션' : `${this.ch.name} ${this.ch.ids.indexOf(m.id) + 1}/${this.ch.ids.length}`} · ${titleFor(m, dev)}`); // short, for small phones
+      this.put(this.n, `${this.ch.extra ? '' : `${CORE.indexOf(this.ch) + 1}. `}${task ? '미션' : `${this.ch.name} ${this.ids(this.ch).indexOf(m.id) + 1}/${this.ids(this.ch).length}`} · ${titleFor(m, dev)}`); // short, for small phones
       this.put(this.t, this.wrong > 0 ? this.wrongBy === null ? '멈춰서 맞혔습니다. 날면서 맞혀야 셉니다.' : `방금은 ${NAMES[this.wrongBy]}입니다. 이번엔 ${NAMES[m.shoot!]}${m.shoot === 'missile' ? '로' : '으로'} 맞히세요.` : this.strong ? tipFor(m, dev, this.h.pad()) : sentence(m, part, dev, this.h.pad()));
       this.el.classList.toggle('warn', this.strong || this.wrong > 0);
     }

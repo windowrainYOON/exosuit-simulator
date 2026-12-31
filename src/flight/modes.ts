@@ -31,10 +31,11 @@ export function gestures(suit: State, { inp, dt, ask }: Frame): boolean {
   if (handsUp <= cfg.brakeFrom) suit.lowT = suit.t;
   // Barrel roll (cruise, free fall): sticks held apart in y (half the gap past rollDiffMin), then both pulled inward
   // past rollInStick; held = rolling, faster the further in. While it is held, the inward pull is no airbrake or cut.
-  const diffY = (yL - yR) / 2, inward = -armThrottle(xL, xR);
+  const flick = suit.thumbs ? cfg.touchFlick : 1, diffY = (yL - yR) / 2, inward = -armThrottle(xL, xR);
   // Once rolling, a looser gesture keeps it going (rollKeep of both marks, and rollGrace s below that with both thumbs on).
   const air = suit.mode === 'cruise' || suit.mode === 'fall', kp = cfg.rollKeep;
-  if (air && Math.abs(diffY) >= cfg.rollDiffMin && inward >= cfg.rollInStick) suit.rollArmed = true, suit.rollOff = 0;
+  if (suit.thumbs) suit.rollArmed = false; // touch: hands apart and swinging inward stay a steering wheel (user rule 2026-12-31)
+  else if (air && Math.abs(diffY) >= cfg.rollDiffMin && inward >= cfg.rollInStick) suit.rollArmed = true, suit.rollOff = 0;
   else if (suit.rollArmed) {
     const on = (xL || yL) && (xR || yR), same = Math.sign(diffY) === Math.sign(suit.rollThrow);
     if (same && Math.abs(diffY) >= cfg.rollDiffMin * kp && inward >= cfg.rollInStick * kp) suit.rollOff = 0; else suit.rollOff += dt;
@@ -43,7 +44,7 @@ export function gestures(suit: State, { inp, dt, ask }: Frame): boolean {
   suit.rollThrow = !suit.rollArmed ? 0 : suit.rollOff ? suit.rollThrow : Math.sign(diffY) * (0.5 + 0.5 * clamp((inward - cfg.rollInStick) / (1 - cfg.rollInStick), 0, 1)); // + = right
   // Arms snapped in to the stop, as quick as the emergency stop, cut the thrust (a slower pull, however far, brakes or descends); not with the sticks far apart in y (that is a roll starting or ending).
   if (inward <= 0) suit.inT = suit.t;
-  const cut = ask === 'cut' || (inward >= cfg.cutStick && suit.t - suit.inT <= cfg.brakeWindow && Math.abs(diffY) < 0.5 && !suit.rollArmed);
+  const cut = ask === 'cut' || (inward >= cfg.cutStick * flick && suit.t - suit.inT <= cfg.brakeWindow && Math.abs(diffY) < 0.5 && !suit.rollArmed);
   if (inp.to < 0.5) suit.toSpent = false;
   if (!suit.toSpent) suit.launchAge += dt; // counted from letting go of the button: until then the thumb is busy
   if (suit.mode !== 'cruise') suit.wheelBank = 0;
@@ -62,7 +63,7 @@ export function change(suit: State, { inp, ask, sy, u, hq }: Frame, cut: boolean
     suit.pitchLatch = true; // sticks are still held down from the hover lean
   } else if (suit.mode === 'cruise') {
     // Emergency stop: hands snapped up fast (not a slow full nose-down).
-    suit.braked = ask === 'stop' || (handsUp >= cfg.brakeStick && suit.t - suit.lowT <= cfg.brakeWindow);
+    suit.braked = ask === 'stop' || (handsUp >= cfg.brakeStick * (suit.thumbs ? cfg.touchFlick : 1) && suit.t - suit.lowT <= cfg.brakeWindow);
     if (suit.braked || suit.vel.length() < cfg.cruiseExitSpeed || (suit.brakeT >= cfg.brakeHoverTime && suit.vel.length() <= cfg.brakeHoverSpeed * (suit.slowRate > -1.2 ? 1.2 : 1))) {
       suit.mode = 'hover'; suit.stopLatch = suit.braked; suit.standUp = true;
       if (suit.braked) suit.stopV0 = suit.vel.length(), suit.stopA = 0, suit.fromFast = false;

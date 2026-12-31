@@ -29,6 +29,7 @@ export type Look = {
   launched: boolean; jumped: boolean; braked: boolean; soft: boolean; hard: boolean; gcas: boolean; inverted: boolean; climbed: boolean; flew: boolean; // happened since the start
 };
 export type Mission = {
+  noTouch?: boolean; // not flown on a touch screen
   id: string; title: string; art: Art; limit?: number; start: Start; modes: Mode[]; // limit: s of flying before it starts over (a figure gone wrong cannot be saved); modes it may pass through
   text: string; res: string; tip: string; // text: for thumbs; res: what happens (keyboard: "keys + res"); tip: when stuck
   demo: Demo; need: number; snap?: boolean; // need: how far a hand must go to count as right
@@ -50,7 +51,7 @@ const kmh = (s: Suit) => s.vel.length() * 3.6;
 const HOVER: Start = { mode: 'hover', y: 11 }, SKY: Start = { mode: 'cruise', y: 260, v: 60 }, GROUND: Start = { mode: 'ground', y: 0 };
 const gap = (i: Input) => (i.ly - i.ry) / 2;
 const barrel = (r: 1 | -1): Mission => ({
-  id: r > 0 ? 'barrelR' : 'barrelL', title: r > 0 ? '배럴 롤 오른쪽' : '배럴 롤 왼쪽', art: 'barrel', start: SKY, modes: ['cruise'], need: 0.6,
+  id: r > 0 ? 'barrelR' : 'barrelL', title: r > 0 ? '배럴 롤 오른쪽' : '배럴 롤 왼쪽', art: 'barrel', noTouch: true, start: SKY, modes: ['cruise'], need: 0.6,
   text: '', res: '', tip: '순서가 중요합니다. 먼저 위아래로 끝까지 벌리고, 그대로 안쪽으로 모으세요.',
   demo: [[0.5, {}], [0.7, { ly: r, ry: -r }], [1.5, { ly: r, ry: -r, lx: 0.9, rx: -0.9 }]],
   say: [, r > 0 ? '① 왼손 위로, 오른손 아래로 끝까지.' : '① 왼손 아래로, 오른손 위로 끝까지.', '② 그대로 양손을 안쪽으로 모으세요. 계속 돕니다.'],
@@ -157,8 +158,8 @@ export const MISSIONS: Mission[] = [
     text: '떨어지는 중입니다. 양손을 안쪽으로 모으고 계세요.', res: '머리부터 떨어집니다.', tip: '모으고 있는 동안만 머리부터 떨어집니다.', now: (l) => [kmh(l.suit), 230, `${int(kmh(l.suit))}/230 km/h`] },
   { id: 'relight', title: '추력 다시 켜기', art: 'relight', start: { mode: 'fall', y: 420, v: -40 }, modes: ['fall', 'cruise', 'hover'], need: 0.5, demo: [[0.8, {}], [1.6, out(0.95)]],
     text: '떨어지는 중입니다. 양손을 바깥으로 크게 벌리세요.', res: '추력이 켜집니다.', tip: '스틱을 절반 넘게 벌려야 켜집니다.', now: (l) => yes(l.suit.mode === 'cruise' || l.suit.mode === 'hover', 0, '추력 꺼짐') },
-  { id: 'gcas', title: '자동 충돌 회피', art: 'gcas', start: { mode: 'cruise', y: 75, v: 40 }, modes: ['cruise'], need: 0.2, demo: [[0.5, {}], [2.6, both(0.4)]],
-    text: '양손을 살짝 위로 밀어 땅으로 내려가세요. 슈트가 구합니다.', res: '땅 앞에서 슈트가 끌어올립니다.', tip: '너무 가파르면 못 구합니다. 살짝만 미세요.',
+  { id: 'gcas', title: '자동 충돌 회피', art: 'gcas', start: { mode: 'cruise', y: 75, v: 40 }, modes: ['cruise'], need: 0.2, demo: [[0.5, {}], [1.3, both(0.4)], [4, {}]],
+    text: '양손을 살짝 위로 밀었다가 떼세요. 땅 앞에서 구합니다.', res: '땅 앞에서 슈트가 끌어올립니다.', tip: '너무 가파르면 못 구합니다. 살짝만 미세요.',
     now: (l) => yes(l.gcas, 1 - (l.suit.pos.y - l.floor) / 80, `높이 ${int(l.suit.pos.y - l.floor)} m`) },
   { id: 'soft', title: '사뿐히 착지', art: 'soft', start: { mode: 'hover', y: 5 }, modes: ['hover', 'ground'], need: 0.2, demo: [[0.5, {}], [0.65, out(-0.55)]],
     text: '안쪽으로 살짝 모았다 떼기를 반복하세요.', res: '', tip: '땅에 닿을 때 천천히 내려와야 합니다. 짧게 끊어서 모으세요.',

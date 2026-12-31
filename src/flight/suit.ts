@@ -75,7 +75,7 @@ export class Suit extends State {
     if (e.w < 0) e.set(-e.x, -e.y, -e.z, -e.w);
     const s = Math.sqrt(Math.max(0, 1 - e.w * e.w));
     const err = s < 1e-6 ? new Vector3() : new Vector3(e.x, e.y, e.z).multiplyScalar((2 * Math.acos(clamp(e.w, -1, 1))) / s);
-    const wn = (this.mode === 'hover' ? cfg.hoverWn : cfg.attWn) * (1 + (boost - 1) * heavy) * (0.5 + 0.5 * heavy);
+    const wn = (this.mode === 'hover' ? cfg.hoverWn : this.thumbs && this.mode === 'cruise' ? cfg.touchWn : cfg.attWn) * (1 + (boost - 1) * heavy) * (0.5 + 0.5 * heavy);
     // Implicit PD step: stays stable at high wn*dt (explicit Euler blew up near wn = 30).
     this.w.addScaledVector(err, wn * wn * dt).divideScalar(1 + 2 * wn * dt + wn * wn * dt * dt);
     const wl = this.w.length();

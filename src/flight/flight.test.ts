@@ -296,10 +296,20 @@ describe('cruise answers the hands (user rules)', () => {
       const s = go(at(), () => ({ ly: -pull, ry: -pull }), 0.8), a = angle(s); expect(a).toBeGreaterThan(4); go(s, () => rest, 4); expect(angle(s), JSON.stringify(rest)).toBeGreaterThan(a - 1);
     }
   });
-  it('hands off: a climb over 10 deg goes on at its angle without stalling; near level, and in a dive, it levels off', () => {
+  it('hands off: a climb or a dive over 10 deg goes on at its angle, a climb without stalling; near level it levels off', () => {
     const s = go(at(), () => ({ ly: -0.5, ry: -0.5 }), 1.5), a = angle(s); go(s, () => ({}), 15); expect(Math.abs(angle(s) - a)).toBeLessThan(2); expect(s.mode).toBe('cruise'); expect(s.vel.length()).toBeGreaterThan(24);
     const n = go(at(), () => ({ ly: -0.35, ry: -0.35 }), 0.6); expect(angle(n)).toBeGreaterThan(2); expect(Math.abs(angle(go(n, () => ({}), 2.5)))).toBeLessThan(1);
-    expect(Math.abs(angle(go(go(at(), () => ({ ly: 0.5, ry: 0.5 }), 1.5), () => ({}), 3)))).toBeLessThan(1);
+    const d = at(); d.pos.y = 900; go(d, () => ({ ly: 0.5, ry: 0.5 }), 1.5); const b = angle(d); expect(b).toBeLessThan(-15); go(d, () => ({}), 5); expect(Math.abs(angle(d) - b)).toBeLessThan(2);
+    const m = go(at(), () => ({ ly: 0.35, ry: 0.35 }), 0.6); expect(angle(m)).toBeLessThan(-2); expect(Math.abs(angle(go(m, () => ({}), 2.5)))).toBeLessThan(1);
+  });
+  it('a dive nobody flies any more never ends in the ground', () => {
+    for (const v of [40, 70, 95]) for (const push of [0.8, 1.5, 3, 5]) { const s = at(v); s.pos.y = 700; go(s, () => ({ ly: 0.7, ry: 0.7 }), push); let low = 1e9, crash = false; go(s, () => { low = Math.min(low, s.pos.y); crash ||= s.crashed || s.hardLanded; return {}; }, 90); expect(crash, `${v} ${push}`).toBe(false); expect(low).toBeGreaterThan(1.5); expect(s.mode).toBe('cruise'); expect(Math.abs(angle(s))).toBeLessThan(2); }
+  });
+  it('touch: the body is with the thumbs within a fifth of a second; hands apart and pulled in never make a barrel roll; a pad keeps both as they were', () => {
+    const t = (thumbs: boolean, p: Record<string, number>, sec: number) => { const s = at(60); s.thumbs = thumbs; go(s, () => ({ lx: -0.06, rx: 0.06 }), 1); go(s, () => p, sec); return s; }, tip = (s: Suit) => Math.asin(new Vector3(1, 0, 0).applyQuaternion(s.q).y) / D;
+    expect(tip(t(true, { ly: 0.6, ry: -0.6 }, 0.2))).toBeGreaterThan(38); expect(tip(t(false, { ly: 0.6, ry: -0.6 }, 0.2))).toBeLessThan(30);
+    const all = { ly: 1, ry: -1, lx: 1, rx: -1 }; for (const T of [0.3, 0.6, 1, 2]) { const s = t(true, all, T); expect(s.rollArmed).toBe(false); expect(Math.abs(s.bank / D)).toBeLessThan(90.5); } expect(t(false, all, 0.3).rollArmed).toBe(true);
+    const s = at(60); s.thumbs = true; go(s, () => ({ ly: 0.9, ry: -0.9 }), 1); go(s, (u) => ({ ly: Math.max(-1, 0.9 - u * 14), ry: -1 }), 1); expect(s.bank / D).toBeGreaterThan(40); // into the tight turn: the bank stays
   });
   it('the bank is where the hands hold the wheel; it stays while both pull or spread together and levels with both off', () => {
     const s = go(at(), () => ({ ly: 0.6, ry: -0.6 }), 0.7), b = s.bank; expect(b).toBeGreaterThan(48 * D);

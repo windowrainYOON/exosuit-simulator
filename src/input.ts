@@ -113,12 +113,14 @@ export function recenterTouch() { recenters.forEach((f) => f()); }
 
 /** Floating sticks: each screen half grabs its stick; the base jumps to the finger. */
 export function setupTouch(root: HTMLElement) {
-  const R = 60; // px, full deflection radius
+  const FULL = 80; // px, full deflection radius (user, 2026-12-31: a wider way that counts to its end)
   const DZ_PX = 6; // px, thumb wobble that reads as zero
   for (const side of ['l', 'r'] as const) {
     const zone = root.querySelector<HTMLElement>(`.zone.${side}`)!;
     const base = zone.querySelector<HTMLElement>('.base')!;
     const knob = base.querySelector<HTMLElement>('.knob')!;
+    // Near a screen edge the way there is shorter, so full throw stays in reach.
+    const reach = (room: number) => Math.max(48, Math.min(FULL, room - 10));
     let id = -1, ox = 0, oy = 0, fx = 0, fy = 0, t0 = 0;
     const set = (x: number, y: number) => {
       touch[`${side}x`] = x;
@@ -153,14 +155,14 @@ export function setupTouch(root: HTMLElement) {
       // Thumb landing: the contact point settles for a moment; re-anchor so only the deliberate pull counts.
       if (e.timeStamp - t0 < 80) { ox = fx; oy = fy; moveBase(); }
       let dx = e.clientX - ox, dy = e.clientY - oy;
-      const d = Math.hypot(dx, dy);
-      if (d > R) { dx *= R / d; dy *= R / d; }
+      const d = Math.hypot(dx, dy), Rx = reach(dx < 0 ? ox : innerWidth - ox), Ry = reach(dy < 0 ? oy : innerHeight - oy), far = Math.hypot(dx / Rx, dy / Ry);
+      if (far > 1) { dx /= far; dy /= far; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`; // 1:1 with the finger
       // Radial dead zone: thumb wobble under DZ_PX reads as zero. Each axis is then clamped on its own (from the raw
       // pull, not the drawn knob), so y is the net vertical pull however far the thumb also went sideways.
-      const rx = e.clientX - ox, ry = e.clientY - oy, f = d < DZ_PX ? 0 : (d - DZ_PX) / d / (R - DZ_PX);
+      const rx = e.clientX - ox, ry = e.clientY - oy, f = d < DZ_PX ? 0 : (d - DZ_PX) / d;
       const c = (v: number) => Math.max(-1, Math.min(1, v));
-      set(c(rx * f), c(-ry * f));
+      set(c((rx * f) / (Rx - DZ_PX)), c((-ry * f) / (Ry - DZ_PX)));
     });
     recenters.push(() => {
       if (id === -1) return;
