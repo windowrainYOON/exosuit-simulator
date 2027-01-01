@@ -16,7 +16,7 @@ import { MapUI } from './mapui';
 import { RULE } from './rules';
 import { DELIVER } from './railjobs';
 import { Pings } from './ping';
-import { BackJet, BACKJET } from './backjet';
+import { BackJet, BACKJET, PLATE } from './backjet';
 import { bendArm, Carry, type Hold, type Load, Push } from './haul';
 import { isLevel, LEVEL_NAMES, LEVELS, level, setLevel } from './level';
 import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
@@ -373,6 +373,13 @@ const CRATE = DELIVER.size, backJet = new BackJet(), backFlames = [1, -1].map((s
   const f = flame(rig.chest, 0, 0.05), [x, y, z] = BACKJET.at, pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.041, 0.07, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide, emissive: 0xff8a3c, emissiveIntensity: 0 }));
   f.group.position.set(sg * x, y, z); pipe.position.y = 0.02; f.group.add(pipe); return { f, pipe, sg };
 });
+// Under the chest and in the calves: behind a plate each, blowing down the limb and a little out, under the lifted edge (rig.jets: suitModel.ts puts them there).
+const jetFlames = rig.jets.map((j) => {
+  const chest = j.name === 'chest', P = chest ? PLATE.chest : PLATE.calf, f = flame(j.at, 0, P.r), pipe = new THREE.Mesh(new THREE.CylinderGeometry(P.r * 0.62, P.r * 0.85, 0.045, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide, emissive: 0xff8a3c, emissiveIntensity: 0 }));
+  const n = new THREE.Vector3(...(j.normal as [number, number, number])), way = new THREE.Vector3(0, -1, 0).lerp(new THREE.Vector3(n.x * (chest ? 0.25 : 0.55), n.y, n.z).normalize(), P.out).normalize(); /* not at the arms and the other leg */ f.group.position.copy(n).multiplyScalar(0.004); f.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), way); pipe.visible = false; f.group.add(pipe); return { f, pipe, chest };
+});
+/** How far his hands are not free to fly with, 0..1: one or both aiming, both on a load. */
+const handsBusy = () => (chestT > 0 || msWas || carry.holds ? 1 : Math.min(1, (aims.filter((a) => a.t < AIM_T).length + (snipe ? 1 : 0)) / 2));
 const pushing = new Push(), carry = new Carry(land ? { size: CRATE, deep: CRATE } : { size: 0.85, deep: 1.1 }); let haulW = 0, haulPitch = 0, haulFeet = 0; const haulOff = new THREE.Vector3(); // haulOff: the camera goes with the body when a load draws it aside
  // src/haul.ts: his hands on a train, on a crate
 let footIk = 0, footPar = 0;
@@ -1149,7 +1156,7 @@ function feel(now: number, ratio: number, speed: number) {
       if (!paused && (hornT -= 1 / 60) < 0) { hornT = 26 + Math.random() * 24; if (trainAway < 1800) { const p = traffic.place(traffic.cars[0]).p; audio.play('horn', { g: 1.5, d: Math.hypot(p[0] - suit.pos.x, p[1] - suit.pos.y, p[2] - suit.pos.z) * 0.35, pan: THREE.MathUtils.clamp(bearing(new THREE.Vector3(...p)).right, -1, 1) * 0.6 }); } } }
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
-    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, Math.max(airbrake.s, backJet.s)),  back: backJet.k, charge: [palm(1), palm(-1)],
+    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, Math.max(airbrake.s, 0.62 * backJet.back.s, 0.5 * backJet.calf.s)),  back: backJet.k, charge: [palm(1), palm(-1)],
       water: riverNear, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
     if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
@@ -1334,12 +1341,13 @@ function haulNow(dt: number): Hold | null {
   if (job) { const [x, y, z] = job.p; l = { at: job.at, rest: new THREE.Vector3(x, y, z), turn: spin.clone().setFromAxisAngle(Y, job.d ? Math.atan2(-job.d[2], job.d[0]) : job.yaw), k: job.k, floor: job.at === 'take' ? y - CRATE / 2 : null };
     if (job.at === 'set') { l.v = loadWas && dt > 0 ? l.rest.clone().sub(loadWas).divideScalar(dt) : new THREE.Vector3(); (loadWas ??= new THREE.Vector3()).copy(l.rest); } else loadWas = null; }
   else if (c) { const d = c.p.distanceTo(suit.pos), g = race.way?.gates[race.way.at]; l = { at: c.held ? 'held' : 'take', rest: c.p.clone(), turn: spin.setFromEuler(new THREE.Euler(animT * 0.7, animT * 0.4, 0)).clone(), k: c.held ? 0 : THREE.MathUtils.smoothstep(45 - d, 0, 28), floor: null, air: true, toss: c.held && g ? flat3.set(g.x, g.y, g.z).clone() : null }; }
+  carryTilt += ((carry.holds && suit.mode === 'hover' ? 0.3 + 0.62 * THREE.MathUtils.smoothstep(suit.vel.x * Math.sin(suit.heading) + suit.vel.z * Math.cos(suit.heading), 1, 13) : 0) - carryTilt) * (1 - Math.exp(-dt * 3.2)); if (carryTilt > 0.002) suitObj.quaternion.multiply(hq0.setFromAxisAngle(X, carryTilt)); // under a load he flies aslant, arms up
   const h = carry.update(dt, l, { p: suitObj.position, q: suitObj.quaternion });
   if (carry.event === 'up') { audio?.play('land', { g: 0.5, r: 1.25 }); audio?.play('servo', { g: 0.45, r: 0.8 }); body.beat('land', 0.35); buzz(0.5, 0.4, 140); navigator.vibrate?.(30); } else if (carry.event === 'off') { audio?.play('land', { g: 0.6, r: 0.95 }); buzz(0.4, 0.3, 110); }
   if (l && !l.air && l.k > 0.1 && l.at !== 'held' && moveKind !== 'load') { moveCam.start('load', 1); moveKind = 'load'; } else if (moveKind === 'load' && !(l && l.k > 0) && moveCam.w < 0.02) moveKind = ''; loadBusy = !!l && !l.air && l.at !== 'held' && l.k > 0.1;
   return carry.shown ? h : null;
 }
-let loadBusy = false;
+let loadBusy = false, carryTilt = 0;
 const hq0 = new THREE.Quaternion(), hq1 = new THREE.Quaternion(), hv0 = new THREE.Vector3(), hv1 = new THREE.Vector3();
 /** Bends the suit to it: trunk, then the legs onto the ground or hanging, then the wrists onto the load and the hands round it. */
 function haulPose(h: Hold) {
@@ -1751,7 +1759,7 @@ function frame(now: number) {
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y, vy0v = suit.vel.length(); // vy0: the fall speed before a touchdown
       suit.step(inp);
-      airbrake.step(DT, suit); backJet.step(DT, suit, !!race.run?.pushing && !race.run.done, airbrake.open);
+      airbrake.step(DT, suit); backJet.step(DT, suit, { hold: !!race.run?.pushing && !race.run.done, busy: handsBusy(), brake: airbrake.open ? airbrake.s : 0 });
       const push = thrustFeel.step(DT, suit);
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
       if (air) { washed = suit.cling ? 0 : blow(suit, DT, now / 1000); if (suit.gripped) { landShake = Math.max(landShake, 0.35); body.beat('land', 0.8); audio?.play('land', { g: 0.9 }); audio?.play('servo', { g: 0.5 }); buzz(0.7, 0.5, 160); navigator.vibrate?.(45); recenterTouch(); } if (suit.letGo) { landShake = Math.max(landShake, 0.3); body.beat('launch'); audio?.play('ignite', { g: 0.7, r: 1.1 }); buzz(0.8, 0.6, 200); navigator.vibrate?.(50); } if (washed > 0.05) landShake = Math.max(landShake, 0.10 * washed); if (suit.pos.y < FLOOR || Math.hypot(suit.pos.x, suit.pos.z) > 3500) backUp(); }
@@ -2286,7 +2294,10 @@ function frame(now: number) {
   for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
 
   // The back jets blow down along the back in the air, straight back on a run, a little outwards, clear of the open plates.
-  for (const { f, pipe, sg } of backFlames) { const k = paused ? backJet.k : backJet.k * (0.93 + 0.07 * Math.sin(animT * 47 + sg)); f.group.rotation.set(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.72, 0.34, haulW * THREE.MathUtils.smoothstep(haulPitch, 0.9, 1.35)), 0.62, backJet.back), 0, sg * 0.16); f.set(k < 0.02 ? 0 : 0.12 + BACKJET.length * k); pipe.visible = backJet.s > 0.03 || airbrake.s > 0.03; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * backJet.k; }
+  const lit = (k: number, n: number) => (paused ? k : k * (0.93 + 0.07 * Math.sin(animT * 47 + n * 2.1)));
+  for (const { f, pipe, sg } of backFlames) { const k = lit(backJet.back.k, sg); f.group.rotation.set(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.72, 0.34, haulW * THREE.MathUtils.smoothstep(haulPitch, 0.9, 1.35)), 0.62, backJet.aft), 0, sg * 0.16); f.set(k < 0.02 ? 0 : 0.1 + BACKJET.length * k); f.group.scale.setScalar(THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(backJet.back.k, 0.15, 0.55))); pipe.visible = backJet.back.s > 0.03 || airbrake.s > 0.03; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, backJet.back.k * 2); }
+  for (const [n, { f, pipe, chest }] of jetFlames.entries()) { const j = chest ? backJet.chest : backJet.calf, k = lit(j.k, n); f.set(k < 0.02 ? 0 : 0.07 + (chest ? PLATE.chest : PLATE.calf).length * k); pipe.visible = j.s > 0.05; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, j.k * 2); }
+  rig.plates(backJet.chest.s, backJet.calf.s);
   // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
   const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : landY(suit.pos.x, suit.pos.z) + (suit.water ? WATER_FLOOR : 0);
   for (const nz of nozzles) { nz.wind.copy(suit.vel).negate(); nz.floorY = floorN; }
@@ -2300,7 +2311,7 @@ function frame(now: number) {
   const aimH = aims[aims.length - 1] ?? armSeq.find((q) => q && q.t < 0.45), hd = new THREE.Vector3();
   if (aimH) hd.copy(aimH.at).sub(suit.pos).applyQuaternion(inv);
   else if (suit.mode === 'cruise' || (haulW > 0.5 && pushing.h.w > 0.5)) hd.set(0, 1, 0.75);
-  else hd.set(THREE.MathUtils.clamp(wb.y * 0.35, -0.6, 0.6), -0.1, 1);
+  else hd.set(THREE.MathUtils.clamp(wb.y * 0.35, -0.6, 0.6), -0.1 + 1.1 * carryTilt, 1);
   if (!aimH) hd.normalize().applyAxisAngle(suit.mode === 'cruise' ? FWD : Y, suit.mode === 'cruise' ? -bo.hy : bo.hy).applyAxisAngle(X, bo.hx); // the eyes go first
   hd.normalize();
   if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round

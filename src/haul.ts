@@ -40,13 +40,16 @@ export class Push {
 // ---------------------------------------------------------------- a crate
 /** size: across; deep: along the way he looks; before: its middle in his arms, body frame; grip: a wrist from its middle; lift, let: s until it is at his chest, until he stands straight again. */
 export type Box = { size: number; deep: number };
-export const CARRY = { down: 0.3, gap: 0.2, grip: -0.02, edge: 0.125, lift: 0.75, let: 0.55, toss: 0.6 };
-const before = (b: Box) => V(0, -CARRY.down, CARRY.gap + b.deep / 2);
+export const CARRY = { down: 0.3, gap: 0.2, grip: -0.02, edge: 0.125, lift: 0.75, let: 0.55, toss: 0.6,
+  over: [0.48, 0.2], hands: 0.27, press: 0.6 }; // over his head: m from the shoulders to its underside and forward; half the way between the hands; s from the chest up there
+const HIGH = 0.85; // m, both crates
+/** The crate's middle in the body frame: at his chest (0), pressed up over his head (1), out and round his face on the way. */
+const before = (b: Box, k: number) => { const c = CARRY, z = c.gap + b.deep / 2; return V(0, THREE.MathUtils.lerp(-c.down, c.over[0] + HIGH / 2, k), THREE.MathUtils.lerp(z, c.over[1], k * k) + 0.12 * Math.sin(Math.PI * k)); };
 /** What the mission says now. rest: where it stands (before) or is to stand; k: 0..1, how far the picking up or setting down is; floor: height to stand on at the crate, null = in the air. */
 export type Load = { at: 'take' | 'held' | 'set'; rest: THREE.Vector3; turn: THREE.Quaternion; k: number; floor: number | null; air?: boolean; toss?: THREE.Vector3 | null; v?: THREE.Vector3 }; // air: it comes flying, only the arms go for it; toss: where it goes when it is let go of
 export class Carry {
   readonly h = hold(); /** Where to draw the crate. */ readonly p = V(); readonly q = new THREE.Quaternion();
-  private was: Load['at'] | null = null; private t = 9; private fwd = V(0, 0, 1); private live = false; private old: { at: 'up' | 'off' | 'toss'; load: Load } | null = null; private g = 0;
+  private was: Load['at'] | null = null; private t = 9; private fwd = V(0, 0, 1); private live = false; private old: { at: 'up' | 'off' | 'toss'; load: Load } | null = null; private g = 0; private press = 0;
   constructor(private box: Box) { this.h.curl = 0.08; }
   /** up: picked up just now, off: set down. */
   event: 'up' | 'off' | null = null;
@@ -58,6 +61,7 @@ export class Carry {
     if (this.was === 'held' && now !== 'held' && now !== 'set' && this.toss) { this.old = { at: 'toss', load: { ...(l ?? this.frozen!), rest: this.toss.clone(), turn: this.q.clone(), air: true } }; this.t = 0; this.event = 'off'; } this.toss = l?.toss ?? null;
     if (this.old && this.t > (this.old.at === 'up' ? CARRY.lift : this.old.at === 'toss' ? CARRY.toss : CARRY.let)) this.old = null; this.was = now;
     if (this.old?.at === 'off' && this.old.load.v) this.old.load.rest.addScaledVector(this.old.load.v, dt); // it drives on with the train
+    { const up = l?.air || this.old?.at === 'toss' ? 1 : now === 'held' && !this.old ? 1 : 0; this.press = l?.air || this.old?.at === 'toss' ? 1 : cl(this.press + (up ? dt / CARRY.press : -dt / 0.4)); }
     // The place to bend down to, and how far he is there.
     let m: Load | null = null, e = 0, arms = 0; const o = this.old;
     if (o?.at === 'toss') { m = o.load; e = ease(this.t / CARRY.toss); arms = 1 - ease((this.t - 0.25) / 0.35); }
@@ -72,13 +76,15 @@ export class Carry {
       for (const i of [0, 1]) h.feet[i].copy(h.p).setY(m.floor ?? 0).addScaledVector(F, i ? -0.42 : -0.12).addScaledVector(S, (i ? -1 : 1) * 0.21); h.legs = [[-0.5, 1.9], [-0.2, 1.75]];
     }
     // The crate: on its place, or in the arms of the body as it is now.
-    const P = body.p.clone().lerp(h.p, B), Q = body.q.clone().slerp(h.q, B), inP = before(b).applyQuaternion(Q).add(P); this.live = now !== null || !!o;
+    const P = body.p.clone().lerp(h.p, B), Q = body.q.clone().slerp(h.q, B), inP = before(b, ease(this.press)).applyQuaternion(Q).add(P); this.live = now !== null || !!o;
     if (!l && !o) { this.p.set(0, -1e4, 0); return h; }
     const free = o?.at === 'off' || (now === 'take' && !o), up = m && !free ? (m.air ? e : ease((e - 0.55) / 0.45)) : 0; // comes into his arms before he is upright, leaves them last
     if (free) { this.p.copy(m!.rest); this.q.copy(m!.turn); } else { this.p.copy(inP); this.q.copy(Q); if (m && up > 0) { this.p.lerp(m.rest, up); this.q.slerp(near(m.turn, Q), up); } }
-    for (const i of [0, 1]) { const s = i ? -1 : 1, q = h.hands[i], side = V(s, 0, 0).applyQuaternion(free ? h.q : Q), fw = V(0, 0, 1).applyQuaternion(free ? h.q : Q); if (free || up > 0.5) { side.setY(0).normalize(); fw.setY(0).normalize(); }
-      const open = o?.at === 'off' ? 0.16 * ease(this.t / 0.25) : now === 'take' && !o ? 0.18 * (1 - ease(this.g * 1.4 - 0.3)) : 0, u = V().crossVectors(fw, side);
-      q.p.copy(this.p).addScaledVector(side, b.size / 2 + 0.03 + open).addScaledVector(fw, -b.deep / 2 + CARRY.edge).addScaledVector(u, CARRY.grip + (m && !m.air && m.floor === null ? 0.22 * e : 0)); q.palm.copy(side).negate(); q.fingers.copy(fw).addScaledVector(u, -0.25).normalize(); q.pole.copy(side).addScaledVector(u, -0.9).addScaledVector(fw, -0.5); }
+    const stood = free && !m!.air; for (const i of [0, 1]) { const s = i ? -1 : 1, q = h.hands[i], side = V(s, 0, 0).applyQuaternion(stood ? h.q : Q), fw = V(0, 0, 1).applyQuaternion(stood ? h.q : Q); if (stood || (up > 0.5 && !m!.air)) { side.setY(0).normalize(); fw.setY(0).normalize(); }
+      const open = o?.at === 'off' ? 0.16 * ease(this.t / 0.25) : now === 'take' && !o ? 0.18 * (1 - ease(this.g * 1.4 - 0.3)) : 0, u = V().crossVectors(fw, side).multiplyScalar(s);
+      q.p.copy(this.p).addScaledVector(side, b.size / 2 + 0.03 + open).addScaledVector(fw, -b.deep / 2 + CARRY.edge).addScaledVector(u, CARRY.grip + (m && !m.air && m.floor === null ? 0.22 * e : 0)); const k = ease((this.press - i * 0.3) / 0.7), b0 = Math.sin(Math.PI * k); // one hand after the other goes under it
+      if (k > 0) q.p.lerp(V().copy(this.p).addScaledVector(side, CARRY.hands).addScaledVector(fw, 0.06).addScaledVector(u, -HIGH / 2 - 0.045), k).addScaledVector(side, 0.16 * b0).addScaledVector(u, -0.1 * b0);
+      q.palm.copy(side).multiplyScalar(k - 1).addScaledVector(u, k).normalize(); q.fingers.copy(fw).multiplyScalar(1 - 1.95 * k).addScaledVector(side, 0.35 * k + 0.6 * b0).addScaledVector(u, -0.25 * (1 - k)).normalize(); q.pole.copy(side).addScaledVector(u, -0.9 * (1 - k) - 0.15 * k).addScaledVector(fw, 0.75 * k - 0.5 * (1 - k)); }
     return h;
   }
   private frozen: Load | null = null; private toss: THREE.Vector3 | null = null;

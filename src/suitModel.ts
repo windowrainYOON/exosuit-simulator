@@ -4,6 +4,8 @@
 // -1.44 = cfg.comHeight); syncSuit() carries that pose onto the model's skeleton each frame and drives the model's
 // helper bones (shoulder plate, plate slides, half-angle creases, wrist twist, toe) by the same rules its clips use.
 import * as THREE from 'three';
+import { PLATE } from './backjet';
+import PLATES from './jetplates.json';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FLAPS, poseFlap } from './airbrake';
 import { loadPlates, paintSuit } from './paint';
@@ -53,9 +55,24 @@ export function buildRig() {
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
-  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, give: [new THREE.Vector3(), new THREE.Vector3()], sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, fade: (_a: number) => {} };
+  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, give: [new THREE.Vector3(), new THREE.Vector3()], sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, jets: PLATES.map((p) => ({ ...p, at: new THREE.Group() })), plates: (_chest: number, _calf: number) => {}, fade: (_a: number) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
+/** Gives each plate over a jet (src/jetplates.json) a bone of its own at its hinge, and lays a dark bed under it. Before the first picture. */
+function hingePlates(rig: Rig, model: THREE.Object3D, bone: Record<string, THREE.Object3D>, at: (n: string) => THREE.Vector3) {
+  let mesh: THREE.SkinnedMesh | null = null; model.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.material as THREE.Material).name === 'Suit') mesh = m; }); if (!mesh) return;
+  const m = mesh as THREE.SkinnedMesh, sk = m.skeleton, idx = m.geometry.getAttribute('skinIndex'), w = m.geometry.getAttribute('skinWeight'), dark = new THREE.MeshStandardMaterial({ color: 0x17191c, metalness: 0.7, roughness: 0.55 }); const turn: { b: THREE.Bone; ax: THREE.Vector3; chest: boolean; bed: THREE.Mesh }[] = [];
+  const names = sk.bones.map((b) => b.name);
+  for (const j of rig.jets) {
+    const on = bone[j.on], o = at(j.on), b = new THREE.Bone(), piv = new THREE.Vector3(...(j.pivot as [number, number, number])); b.name = `jet_${j.name}_${j.side > 0 ? 'l' : 'r'}`; b.position.copy(piv).sub(o); on.add(b);
+    const from = names.indexOf(j.on), n = sk.bones.length; sk.bones.push(b); sk.boneInverses.push(new THREE.Matrix4().makeTranslation(o.x - piv.x, o.y - piv.y, o.z - piv.z).multiply(sk.boneInverses[from]));
+    for (const [a, c] of j.verts) for (let i = a; i < a + c; i++) { idx.setXYZW(i, n, n, n, n); w.setXYZW(i, 1, 0, 0, 0); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(j.bed, 3)); g.setIndex(j.tris); g.computeVertexNormals(); const bed = new THREE.Mesh(g, dark); bed.visible = false;
+    j.at.position.set(j.mid[0] - o.x, j.mid[1] - o.y, j.mid[2] - o.z); j.at.add(bed); on.add(j.at); turn.push({ b, ax: new THREE.Vector3(...(j.axis as [number, number, number])), chest: j.name === 'chest', bed });
+  }
+  idx.needsUpdate = w.needsUpdate = true; sk.init(); let was = true;
+  rig.plates = (chest, calf) => { const on = chest > 0 || calf > 0; if (!on && !was) return; was = on; for (const t of turn) { const u = t.chest ? chest : calf; t.b.quaternion.setFromAxisAngle(t.ax, u * (t.chest ? PLATE.chest : PLATE.calf).angle); t.bed.visible = u > 0.02; } };
+}
 
 // Helper bone rules of the model (modeling/source.tar.gz: arm/pose.py bones(), suit/rig5.py), right arm, model axes
 // turned to glb (x, z, -y), metres. The left arm is mirrored in and out.
@@ -127,6 +144,7 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
         pos: restW(n).sub(restW('hand_' + x)).applyQuaternion(fa) });
     }
   });
+  hingePlates(rig, model, bone, restW);
   const helpers = new Set(['pauldron', 'arm_half', 'elbow_half', 'lip_up', 'slide_fore', 'hip_half', 'knee_half', 'toe'].flatMap((n) => [bone[n + '_l'], bone[n + '_r']]));
   // Pistons across the joints: the housing hangs on one limb, the rod on the other, each turned to the other's pin, so they slide as
   // the joint bends. Both pins lie under the plates.
