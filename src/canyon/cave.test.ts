@@ -31,6 +31,9 @@ describe('the cave base', () => {
     expect(follow(s, [[44, 1], [20, 3], [-6, 0]], () => false)).toBe(true); expect([s.indoors, s.mode]).toEqual([false, 'ground']);
     for (const v of [8, 60]) { const f = put(-30, 0); f.mode = 'hover'; f.onGround = false; f.pos.y += 3; f.vel.set(Math.sin(MOUTH.a) * v, 0, Math.cos(MOUTH.a) * v); for (let i = 0; i < 400; i++) { f.step(ZERO_INPUT); expect(inward(f.pos.x, f.pos.z)[0]).toBeLessThan(1.8); } expect(f.indoors).toBe(false); }
   });
+  it('a stone on the cliff above is no wall down here', () => {
+    const s = put(61, -34), [x, z] = outward(61, -39); s.obstacles = [{ x, z, hx: 2, hz: 2, h: 60 }]; expect(follow(s, cave.route([61, -34], [61, -41.3])!, () => false, 1, 8)).toBe(true);
+  });
   it('no wall lets him through, whatever the sticks do', () => {
     let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (const [u, v] of [[62, 10], [66, 53], [110, 9], [101, -27], [106, 44], [31, -12.4], [30, 39.5], [61, -34]] as [number, number][]) { const w = cave.route([44, 1], [u, v])!, s = put(...w[w.length - 2]); let lx = 0, ly = 1; for (let i = 0; i < 60 * 60; i++) { if (i % 50 === 0) { const a = rnd() * 6.28; lx = Math.cos(a); ly = Math.sin(a); } s.step({ ...ZERO_INPUT, lx, ly, to: i % 400 < 6 ? 1 : 0 }); if (!s.indoors) break; const [a, b] = inward(s.pos.x, s.pos.z); expect([u, v, cave.way(a, b) > 0.15, s.pos.y - MOUTH.y < 4]).toEqual([u, v, true, true]); } }

@@ -67,6 +67,7 @@ export class Cave {
     }
     if (u < OUT && Math.abs(v) < 9 || u < -3 || u > 130 || h > 14 || h < -3) { s.indoors = false; return; } // out, or put elsewhere
     if (s.mode !== 'ground') { s.mode = 'ground'; s.vel.set(0, s.jumping ? s.vel.y : 0, 0); s.slam = s.autoLand = false; s.rolling = 0; if (h < 0.5) p.y = MOUTH.y + cfg.comHeight * s.up().y; }
+    if (s.obstacles.length) s.obstacles = []; // what stands on the land above is none of his business in here
     // out of the walls: along the way that leads away from them
     let a = u, b = v; for (let i = 0; i < 4; i++) {
       const d = this.way(a, b); if (d >= BODY) break; const e = 0.25, gu = this.way(a + e, b) - this.way(a - e, b), gv = this.way(a, b + e) - this.way(a, b - e), l = Math.hypot(gu, gv);

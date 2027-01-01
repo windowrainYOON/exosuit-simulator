@@ -293,6 +293,7 @@ function gatherWalls(p: THREE.Vector3, dt: number) {
 }
 /** Buildings in the cells within r of (x, z). */
 function nearBuildings(x: number, z: number, r: number): Building[] {
+  if (suit.indoors) return []; // in the cave base: the stones on the cliff above it are no walls down there
   if (land) return boulders(x, z, Math.min(r, 90), suit.pos.y);
   const out = new Set<Building>();
   for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++)
