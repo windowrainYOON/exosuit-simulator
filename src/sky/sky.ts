@@ -10,7 +10,7 @@ const url = (f: string) => `${import.meta.env.BASE_URL}sky/${f}`;
 /** What of the jumbo is drawn near and far away; how fine the clouds are: steps of the eye's ray, share of the screen's points. */
 const LEVEL = { high: { near: 0, far: 1, steps: 56, px: 0.6, sea: 2048 }, low: { near: 1, far: 2, steps: 30, px: 0.5, sea: 1024 }, lite: { near: 1, far: 2, steps: 24, px: 0.42, sea: 1024 } } as const;
 /** What this map has more than the others. */
-export interface Sky extends Place { put(crate: THREE.Vector3 | null): void; hot(camera: THREE.Camera): THREE.Vector4[] }
+export interface Sky extends Place { put(crate: THREE.Vector3 | null, turn: THREE.Quaternion): void; hot(camera: THREE.Camera): THREE.Vector4[] }
 export async function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality, hour: Hour): Promise<Sky> {
   let Q: (typeof LEVEL)[Quality] = LEVEL[quality]; const dead: (() => void)[] = [], root = new THREE.Group(), L = new THREE.TextureLoader(), tex = async (f: string, rep = false) => { const t = await L.loadAsync(url(f)); t.anisotropy = 8; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; dead.push(() => t.dispose()); return t; };
   const clouds = await tex('clouds.webp', true), U: Record<string, { value: any }> = { uClouds: { value: clouds }, uShift: { value: new THREE.Vector3() }, uBase: { value: BASE }, uTime: { value: 0 }, uFlow: { value: FLOW }, uSky: { value: null } };
@@ -61,6 +61,7 @@ varying vec3 vP, vN, vC, vK; void main() {
   const flock = jets.map(() => { const m = new THREE.Mesh(shapes.racer, jetM); m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false; root.add(m); return m; }), left = new THREE.Vector3(), upw = new THREE.Vector3(); dead.push(() => jetM.dispose());
   function fly(j: Jet, m: THREE.Mesh) { m.visible = j.on; if (!j.on) return; m.geometry = shapes[j.kind]; left.crossVectors(j.up, j.dir).normalize(); upw.crossVectors(j.dir, left); m.matrix.makeBasis(left, upw, j.dir).setPosition(j.pos); m.matrixWorldNeedsUpdate = true; }
   // ---- a crate that fell out
+  const ASIDE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2); // its long side ahead of him
   const crate = new THREE.Group(), wood = new THREE.MeshStandardMaterial({ color: 0xd98a2b, roughness: 0.7 }), strap = new THREE.MeshStandardMaterial({ color: 0x23282e, roughness: 0.5, metalness: 0.4 }), cube1 = new THREE.BoxGeometry(1, 1, 1);
   for (const [m, x, y, z, a, b, c] of [[wood, 0, 0, 0, 1.3, 1, 1], [strap, 0.36, 0, 0, 0.12, 1.04, 1.04], [strap, -0.36, 0, 0, 0.12, 1.04, 1.04], [strap, 0, 0.53, 0, 0.5, 0.07, 0.12]] as const) { const q = new THREE.Mesh(cube1, m); q.position.set(x, y, z); q.scale.set(a, b, c); crate.add(q); } crate.visible = false; crate.scale.setScalar(0.85); root.add(crate); dead.push(() => { cube1.dispose(); wood.dispose(); strap.dispose(); });
   scene.add(root); const sunDirV = new THREE.Vector3(...mood.sun), horizon = new THREE.Color(...mood.low), back0 = new THREE.Color(...mood.mid);
@@ -77,7 +78,7 @@ varying vec3 vP, vN, vC, vK; void main() {
     },
     lite() { Q = LEVEL.lite; hull.geometry = lods[Q.near]; },
     background: back0 as unknown as THREE.Texture, horizon, sunDir: sunDirV, step: () => 0, drawn: () => false, walls() {}, stats: () => ({ share: 1, pieces: 1 }),
-    put(c: THREE.Vector3 | null) { crate.visible = !!c; if (c) { crate.position.copy(c); crate.rotation.set(U.uTime.value * 0.7, U.uTime.value * 0.4, 0); } },
+    put(c: THREE.Vector3 | null, q: THREE.Quaternion) { crate.visible = !!c; if (c) { crate.position.copy(c); crate.quaternion.copy(q).multiply(ASIDE); } },
     /** The hot air behind the engines on the screen: where it begins (view, m), how strong. */
     hot(camera: THREE.Camera) { ENGINES.forEach(([x, y, z], i) => { v4.set(x, y + BASE, z - 9).applyMatrix4(camera.matrixWorldInverse); heat[i].set(v4.x, v4.y, v4.z, 1 - THREE.MathUtils.smoothstep(v4.length(), 60, 130)); }); return heat; },
     update(dt: number) { U.uTime.value = (U.uTime.value + dt) % 600; U.uShift.value.z = (U.uShift.value.z + FLOW * dt) % S.TILE; jets.forEach((j, i) => fly(j, flock[i])); }, dispose() { scene.remove(root); dead.forEach((d) => d()); },

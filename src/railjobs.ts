@@ -50,6 +50,8 @@ export abstract class Job {
   solids(): Box[] { return []; }
   /** Boulders and crates as they stand. */
   crates: { p: P3; d: P3 | null; held: boolean }[] = [];
+  /** The one his hands are at (haul.ts): where it stands or is to stand, how far the taking or setting down is. */
+  get load(): { at: 'take' | 'held' | 'set'; i: number; p: P3; d: P3 | null; yaw: number; k: number } | null { return null; }
 }
 const foe = (rock: boolean): Foe => ({ rock, on: false, x: 0, y: -1000, z: 0, yaw: 0, hold: 0, out: 0, car: -1, s: 0, o: [0, 0, 0], size: 3.4 });
 /** A car's middle, its direction westwards and how high its top is. */
@@ -102,6 +104,7 @@ class Deliver extends Job {
   }
   /** He has a crate with him. */
   get carries() { return this.gate % 2 === 1; }
+  get load() { const i = this.gate >> 1, c = this.crates[i]; if (!c) return null; if (!this.carries) return { at: 'take' as const, i, p: c.p, d: null, yaw: i * 0.5, k: this.hold / DELIVER.take }; const t = car(this.marks[i]); return { at: this.hold > 0 ? 'set' as const : 'held' as const, i, p: [t.p[0], t.p[1] + t.high + DELIVER.size / 2 - 0.35, t.p[2]] as P3, d: t.d, yaw: 0, k: this.hold / DELIVER.set }; }
   private show() {
     const n = this.gate >> 1; this.crates = this.spots.map((p, i) => { if (i < n) { const c = car(this.marks[i]); return { p: [c.p[0], c.p[1] + c.high + DELIVER.size / 2 - 0.35, c.p[2]] as P3, d: c.d, held: false }; } return { p: [p[0], p[1] + DELIVER.size / 2, p[2]] as P3, d: null, held: i === n && this.carries }; });
     this.marks.forEach((m, i) => { const c = car(m), g = this.way[i * 2 + 1]; g.x = c.p[0]; g.y = c.p[1] + c.high + 0.5; g.z = c.p[2]; });

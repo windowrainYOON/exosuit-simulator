@@ -1,10 +1,9 @@
 // The crates of the delivery mission (railjobs.ts): at the station, in his arms, on the cars. The boulders are drawn by the canyon itself (canyon.ts, rocks()), in its own stone.
 import * as THREE from 'three';
-import type { Suit } from './flight';
 import type { Job } from './railjobs';
 import { DELIVER } from './railjobs';
 
-const BEFORE = new THREE.Vector3(0, -0.12, 0.72), at = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
+const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
 /** Boards with a frame round every side. */
 function planks() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!; g.fillStyle = '#8a6238'; g.fillRect(0, 0, 128, 128);
@@ -16,11 +15,11 @@ export class JobView {
   private crates: THREE.Mesh[] = [];
   constructor(private scene: THREE.Object3D) {}
   /** Once per frame, after the suit is posed. */
-  update(j: Job | null, s: Suit) {
+  update(j: Job | null, hand: { p: THREE.Vector3; q: THREE.Quaternion } | null) { const mine = hand && j?.load ? j.load.i : -1;
     const l = j?.crates ?? []; if (l.length && !this.crates.length) { const g = new THREE.BoxGeometry(DELIVER.size, DELIVER.size, DELIVER.size), m = new THREE.MeshStandardMaterial({ map: planks(), roughness: 0.85 }); this.crates = Array.from({ length: DELIVER.n }, () => { const c = new THREE.Mesh(g, m); this.scene.add(c); return c; }); }
     this.crates.forEach((c, i) => {
       const q = l[i]; c.visible = !!q; if (!q) return;
-      if (q.held) { c.position.copy(at.copy(BEFORE).applyQuaternion(s.q).add(s.pos)); c.quaternion.copy(s.q); return; }
+      if (i === mine) { c.position.copy(hand!.p); c.quaternion.copy(hand!.q); return; } // where his hands have it (haul.ts)
       c.position.set(...q.p); if (q.d) { X.set(...q.d).normalize(); Z.crossVectors(X, Y.set(0, 1, 0)).normalize(); Y.crossVectors(Z, X); c.quaternion.setFromRotationMatrix(M.makeBasis(X, Y, Z)); } else c.rotation.set(0, i * 0.5, 0);
     });
   }

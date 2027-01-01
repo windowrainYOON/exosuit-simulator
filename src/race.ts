@@ -95,6 +95,7 @@ export class Run {
   t = 0; at: number[] = []; crashes = 0; back = 0; seen = 0; caught = 0; // seen: 0..1, how far he is found out; caught: how often
   readonly track: Track;
   /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
+  /** What he holds then: the engine's middle on the rails, the way it goes, what engine. */ grip: { at: [number, number, number]; way: [number, number, number]; kind: string } | null = null;
   marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
   /** The rules of a mission of the sky or of the railway. */
   job: Job | SkyJob | null = null;
@@ -114,7 +115,7 @@ export class Run {
     if (i === 0) next = Math.hypot(dx, dy, dz) < 45;
     else if (i <= 4) { const on = Math.hypot(Math.max(0, Math.abs(along) - half), aside, dy - 2) < CHASE.near && rel < CHASE.match; this.hold = Math.max(0, this.hold + (on ? DT : -DT * CHASE.slip)); next = this.hold >= CHASE.hold; }
     else if (!this.pushing) { if (along > half - 1 && along < half + 26 && aside < 12 && dy > -3 && dy < 14 && rel < 45) this.pushing = true; }
-    if (this.pushing) { // he has hold of the nose: carried in front of it, back to the way it goes, pushing
+    if (this.pushing) { this.grip = { at: [q.p[0], q.p[1], q.p[2]], way: [w[0], w[1], w[2]], kind: this.carOf(i).kind }; // he has hold of the nose: carried in front of it, back to the way it goes, pushing
       const h = Math.atan2(-w[0], -w[2]), g = half + 1.25, k = 1 - Math.exp(-DT * 7); s.mode = 'hover'; s.pos.x += (q.p[0] + w[0] * g - s.pos.x) * k; s.pos.y += (q.p[1] + 1.95 - s.pos.y) * k; s.pos.z += (q.p[2] + w[2] * g - s.pos.z) * k; s.pos.x += w[0] * traffic.v * DT; s.pos.y += w[1] * traffic.v * DT; s.pos.z += w[2] * traffic.v * DT;
       s.vel.set(w[0] * traffic.v, w[1] * traffic.v, w[2] * traffic.v); s.heading += Math.atan2(Math.sin(h - s.heading), Math.cos(h - s.heading)) * k; s.look = s.heading; s.stun = 0; s.q.setFromAxisAngle(UP, s.heading).multiply(LEAN); next = traffic.v <= 0;
     }

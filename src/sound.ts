@@ -12,6 +12,7 @@ export type SoundState = {
   ratio: number; speed: number; paused: boolean; // thrust in g, m/s
   mode: string; onGround: boolean; height: number; built: number; // feet over the ground (m), 0..1 how built-up it is around
   flaps: number; // airbrake 0..1
+  back?: number; // the jets in his back 0..1: on the ground the only engine one hears
   charge: [number, number]; chest: number; rocket: number; // 0..1, 0 = off (hands: left, right)
   beam: number; // 0..1: the chest beam burns
   slow: number; // 1 = real time
@@ -44,7 +45,7 @@ export const river = (d: number) => (d >= 900 ? 0 : (1 / (1 + (d / 90) ** 1.6)) 
 /** Loudness, pitch and brightness of every layer in one state. spool = thrust in g as heard (lags the real one). */
 export function layers(s: SoundState, spool: number) {
   const falling = s.mode === 'fall', walks = s.mode === 'ground', load = cl(spool / 3.2), on = falling ? 0 : walks ? 0.12 : 1, v = s.speed;
-  const loud = walks || falling ? 0 : 0.16 + 0.84 * load ** 0.8, near = up(v, 12, 95);
+  const loud = walks ? 0.5 * (s.back ?? 0) : falling ? 0 : 0.16 + 0.84 * load ** 0.8, near = up(v, 12, 95);
   const low = 1 - up(s.height, 3, 260), engines = Math.max(loud, near), duck = 1 - 0.65 * engines; // the city under one's own noise
   const place = s.place ?? 'city', town = place === 'city' ? 1 : 0, gorge = place === 'canyon' ? 1 : 0, shells = place === 'ruins' ? 1 : 0;
   const wet = river(s.water ?? Infinity), tr = s.train ? 1 / (1 + (s.train[0] / 55) ** 1.5) : 0, run = s.train ? cl(s.train[1] / 40) : 0;
@@ -99,7 +100,7 @@ export class Sound {
   /** Each frame. */
   update(s: SoundState, at = this.ctx.currentTime) {
     const dt = this.last < 0 ? 0 : cl(at - this.last, 0, 0.1); this.last = at;
-    const want = s.mode === 'fall' || s.mode === 'ground' ? 0 : s.ratio; this.spool += (want - this.spool) * (1 - Math.exp(-dt / (want > this.spool ? 0.14 : 0.36)));
+    const want = s.mode === 'fall' ? 0 : s.mode === 'ground' ? 1.6 * (s.back ?? 0) : s.ratio + 0.5 * (s.back ?? 0); this.spool += (want - this.spool) * (1 - Math.exp(-dt / (want > this.spool ? 0.14 : 0.36)));
     this.hush = Math.max(0, this.hush - dt / 0.5); // a big shot pushes the rest down for a moment
     this.bed.gain.setTargetAtTime(s.paused ? 0 : (1 - 0.55 * Math.max(this.hush, 0.8 * Math.max(s.chest, s.rocket * 0.6, s.charge[0] * 0.7, s.charge[1] * 0.7) ** 1.5)) * (0.55 + 0.45 * s.slow), at, 0.04);
     s = { ...s, place: this.place }; const L = layers(s, this.spool), bend = cl((want - this.spool) * 0.06, -0.12, 0.08), pitch = 0.75 + 0.25 * s.slow;

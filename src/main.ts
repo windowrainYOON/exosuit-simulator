@@ -14,7 +14,10 @@ import type { Sky } from './sky/sky';
 import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, jets, SEA, send, skinOf, step as jetStep } from './sky/craft';
 import { MapUI } from './mapui';
 import { RULE } from './rules';
+import { DELIVER } from './railjobs';
 import { Pings } from './ping';
+import { BackJet, BACKJET } from './backjet';
+import { bendArm, Carry, type Hold, type Load, Push } from './haul';
 import { isLevel, LEVEL_NAMES, LEVELS, level, setLevel } from './level';
 import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
 import { at as railAt, STATION } from './canyon/line';
@@ -365,6 +368,13 @@ const legs = [0, 1].map((i) => {
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
+// The jets in his back, under the airbrake's plates: one beside the spine on each side, out of a short dark pipe.
+const CRATE = DELIVER.size, backJet = new BackJet(), backFlames = [1, -1].map((sg) => {
+  const f = flame(rig.chest, 0, 0.05), [x, y, z] = BACKJET.at, pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.041, 0.07, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide, emissive: 0xff8a3c, emissiveIntensity: 0 }));
+  f.group.position.set(sg * x, y, z); pipe.position.y = 0.02; f.group.add(pipe); return { f, pipe, sg };
+});
+const pushing = new Push(), carry = new Carry(land ? { size: CRATE, deep: CRATE } : { size: 0.85, deep: 1.1 }); let haulW = 0, haulPitch = 0, haulFeet = 0; const haulOff = new THREE.Vector3(); // haulOff: the camera goes with the body when a load draws it aside
+ // src/haul.ts: his hands on a train, on a crate
 let footIk = 0, footPar = 0;
 const body = new BodyMotion(), feetOn = new FootLock(), weight = new Weight(); // src/body.ts: the whole body's answer to the flight; feet that stay where they step
 const pivot0 = rig.pivots.map((p) => p.position.clone());
@@ -1139,7 +1149,7 @@ function feel(now: number, ratio: number, speed: number) {
       if (!paused && (hornT -= 1 / 60) < 0) { hornT = 26 + Math.random() * 24; if (trainAway < 1800) { const p = traffic.place(traffic.cars[0]).p; audio.play('horn', { g: 1.5, d: Math.hypot(p[0] - suit.pos.x, p[1] - suit.pos.y, p[2] - suit.pos.z) * 0.35, pan: THREE.MathUtils.clamp(bearing(new THREE.Vector3(...p)).right, -1, 1) * 0.6 }); } } }
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
-    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, airbrake.s), charge: [palm(1), palm(-1)],
+    audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, Math.max(airbrake.s, backJet.s)),  back: backJet.k, charge: [palm(1), palm(-1)],
       water: riverNear, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
     if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
@@ -1315,6 +1325,41 @@ function clearLine(a: THREE.Vector3, b: THREE.Vector3) {
   const d = b.clone().sub(a);
   for (const k of buildingsAlong(a, b)) if (throughBox(a, d, k)) return false;
   return true;
+}
+let loadWas: THREE.Vector3 | null = null; const spin = new THREE.Quaternion(), flat3 = new THREE.Vector3();
+/** What the mission has for his hands now: a train to hold, a crate to take, carry or set down. */
+function haulNow(dt: number): Hold | null {
+  const r = race.run, grip = r?.pushing && !r.done ? r.grip : null; if (grip || pushing.h.w > 0) { const h = pushing.update(dt, !!grip, grip?.at ?? [0, 0, 0], grip?.way ?? [0, 0, 1], grip?.kind ?? 'a', traffic.v); if (h.w > 0) return h; }
+  let l: Load | null = null; const job = r && !r.done && !r.failed ? r.rail?.load ?? null : null, c = r && !r.done && !r.failed ? r.air?.crate ?? null : null;
+  if (job) { const [x, y, z] = job.p; l = { at: job.at, rest: new THREE.Vector3(x, y, z), turn: spin.clone().setFromAxisAngle(Y, job.d ? Math.atan2(-job.d[2], job.d[0]) : job.yaw), k: job.k, floor: job.at === 'take' ? y - CRATE / 2 : null };
+    if (job.at === 'set') { l.v = loadWas && dt > 0 ? l.rest.clone().sub(loadWas).divideScalar(dt) : new THREE.Vector3(); (loadWas ??= new THREE.Vector3()).copy(l.rest); } else loadWas = null; }
+  else if (c) { const d = c.p.distanceTo(suit.pos), g = race.way?.gates[race.way.at]; l = { at: c.held ? 'held' : 'take', rest: c.p.clone(), turn: spin.setFromEuler(new THREE.Euler(animT * 0.7, animT * 0.4, 0)).clone(), k: c.held ? 0 : THREE.MathUtils.smoothstep(45 - d, 0, 28), floor: null, air: true, toss: c.held && g ? flat3.set(g.x, g.y, g.z).clone() : null }; }
+  const h = carry.update(dt, l, { p: suitObj.position, q: suitObj.quaternion });
+  if (carry.event === 'up') { audio?.play('land', { g: 0.5, r: 1.25 }); audio?.play('servo', { g: 0.45, r: 0.8 }); body.beat('land', 0.35); buzz(0.5, 0.4, 140); navigator.vibrate?.(30); } else if (carry.event === 'off') { audio?.play('land', { g: 0.6, r: 0.95 }); buzz(0.4, 0.3, 110); }
+  if (l && !l.air && l.k > 0.1 && l.at !== 'held' && moveKind !== 'load') { moveCam.start('load', 1); moveKind = 'load'; } else if (moveKind === 'load' && !(l && l.k > 0) && moveCam.w < 0.02) moveKind = ''; loadBusy = !!l && !l.air && l.at !== 'held' && l.k > 0.1;
+  return carry.shown ? h : null;
+}
+let loadBusy = false;
+const hq0 = new THREE.Quaternion(), hq1 = new THREE.Quaternion(), hv0 = new THREE.Vector3(), hv1 = new THREE.Vector3();
+/** Bends the suit to it: trunk, then the legs onto the ground or hanging, then the wrists onto the load and the hands round it. */
+function haulPose(h: Hold) {
+  const w = h.w; suitObj.position.lerp(h.p, w); suitObj.quaternion.slerp(h.q, w);
+  if (w > 0) { rig.root.quaternion.slerp(hq0.identity(), w); rig.waist.quaternion.slerp(hq0.setFromAxisAngle(X, h.prone ? -0.05 : 0.1), w); rig.chest.quaternion.slerp(hq0.setFromAxisAngle(X, h.prone ? -0.1 : 0.12), w); }
+  suitObj.updateMatrixWorld(true);
+  if (w > 0.002) for (const [li, l] of legs.entries()) {
+    const [a, k] = h.legs[li], g = [a, (li ? -1 : 1) * 0.07, k]; if (h.plant > 0.01) { const [hx, hz, kb] = legIk(rig.root.worldToLocal(hv0.copy(h.feet[li])).sub(l.hip.position)); g[0] += (hx - g[0]) * h.plant; g[1] += (hz - g[1]) * h.plant; g[2] += (kb - g[2]) * h.plant; }
+    l.hip.rotation.set(THREE.MathUtils.lerp(l.hip.rotation.x, g[0], w), 0, THREE.MathUtils.lerp(l.hip.rotation.z, g[1], w)); l.knee.rotation.set(THREE.MathUtils.lerp(l.knee.rotation.x, g[2], w), 0, 0);
+    if (h.prone) l.f.set(THREE.MathUtils.lerp(1.5, 0, h.plant) * w);
+  }
+  if (h.arms < 0.002) return; hq1.copy(suitObj.quaternion).invert(); const cq = rig.root.quaternion.clone().multiply(rig.waist.quaternion).multiply(rig.chest.quaternion), ci = cq.clone().invert(), k = h.arms;
+  for (const [i, a] of arms.entries()) {
+    const q = h.hands[i], S = a.pivot.getWorldPosition(hv0), ua = new THREE.Vector3(), fa = new THREE.Vector3(); bendArm(S, q.p, q.pole, RIG.upperArm, RIG.forearm, ua, fa);
+    const u = a.dir.clone().lerp(ua.applyQuaternion(hq1), k).normalize(), f = a.fore.clone().lerp(fa.applyQuaternion(hq1), k).normalize();
+    a.pivot.quaternion.copy(ci).multiply(hq0.setFromUnitVectors(DOWN, u)); a.elbow.quaternion.setFromUnitVectors(DOWN, hv1.copy(f).applyQuaternion(hq0.copy(cq).multiply(a.pivot.quaternion).invert()));
+    if (hand0) { const fd = q.fingers.clone().applyQuaternion(hq1), pn = q.palm.clone().applyQuaternion(hq1); pn.addScaledVector(fd, -pn.dot(fd)).normalize();
+      const R = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(fd, pn, fd.clone().cross(pn)).multiply(hand0[i])); rig.hands[i].quaternion.slerp(cq.clone().multiply(a.pivot.quaternion).multiply(a.elbow.quaternion).invert().multiply(R), k); }
+    if (k > 0.3) { a.f.set(0); handCurl[i] = h.curl; }
+  }
 }
 /** The next ring or place in the view: a diamond with its distance; off the screen an arrow at the edge points to it. */
 function drawGoal(c: CanvasRenderingContext2D, W: number, H: number) {
@@ -1706,7 +1751,7 @@ function frame(now: number) {
     for (let n = 0; acc >= DT && n < 8; n++) {
       const wasVClimb = suit.vClimb, wasMode = suit.mode, vy0 = suit.vel.y, vy0v = suit.vel.length(); // vy0: the fall speed before a touchdown
       suit.step(inp);
-      airbrake.step(DT, suit);
+      airbrake.step(DT, suit); backJet.step(DT, suit, !!race.run?.pushing && !race.run.done, airbrake.open);
       const push = thrustFeel.step(DT, suit);
       if (push) { thrustOnset(push); if (suit.mode === 'cruise' && wasMode === 'cruise') body.beat('boost', 0.6 + 0.4 * push); }
       if (air) { washed = suit.cling ? 0 : blow(suit, DT, now / 1000); if (suit.gripped) { landShake = Math.max(landShake, 0.35); body.beat('land', 0.8); audio?.play('land', { g: 0.9 }); audio?.play('servo', { g: 0.5 }); buzz(0.7, 0.5, 160); navigator.vibrate?.(45); recenterTouch(); } if (suit.letGo) { landShake = Math.max(landShake, 0.3); body.beat('launch'); audio?.play('ignite', { g: 0.7, r: 1.1 }); buzz(0.8, 0.6, 200); navigator.vibrate?.(50); } if (washed > 0.05) landShake = Math.max(landShake, 0.10 * washed); if (suit.pos.y < FLOOR || Math.hypot(suit.pos.x, suit.pos.z) > 3500) backUp(); }
@@ -1769,7 +1814,7 @@ function frame(now: number) {
   // Braced stance: released by time, any stick, or leaving hover. Lean is a spring so the recoil jolt settles.
   if ((suit.mode !== 'hover' && suit.mode !== 'ground') || Math.max(Math.abs(inp.lx), Math.abs(inp.ly), Math.abs(inp.rx), Math.abs(inp.ry)) > 0.2) stance = 0;
   stance = Math.max(0, stance - real);
-  if (race.run?.pushing && !race.run.done) { stance = 0.4; landShake = Math.max(landShake, 0.12); if (!paused && Math.random() < 0.2) buzz(0.5, 0.3, 90); } // against the engine of the train
+  if (race.run?.pushing && !race.run.done) { if (moveKind !== 'push') { moveCam.start('push', 1); moveKind = 'push'; audio?.play('slam', { g: 0.8, r: 0.9, hush: 0.5 }); landShake = 0.6; buzz(1, 1, 350); navigator.vibrate?.(120); } landShake = Math.max(landShake, 0.12); if (!paused && Math.random() < 0.2) buzz(0.5, 0.3, 90); } // against the engine of the train
   brace += ((stance > 0 ? 1 : 0) - brace) * Math.min(1, real * 6);
   for (let k = 0, m = Math.max(1, Math.ceil(real * 240)); k < m; k++) [lean, leanV] = spring(lean, leanV, (0.2 * brace + 0.15 * chestPose) * (1 - animW) - 0.45 * airbrake.pose, 12, real / m); // clips carry their own lean; hard braking in cruise rears the body up into the air
   suitObj.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)); // + = torso forward (visual only)
@@ -2198,15 +2243,19 @@ function frame(now: number) {
     }
   }
 
+  // His hands on a train or a crate (src/haul.ts): trunk, legs and arms go where the load wants them.
+  { const h = haulNow(real * ts); haulW = h?.w ?? 0; haulPitch = h ? h.pitch * h.w : 0; haulFeet = h ? h.w * h.plant : 0; if (h && (h.w > 0.002 || h.arms > 0.002)) haulPose(h);
+    tmp.set(0, 0, 0); if (h && h.w > 0) tmp.copy(h.p).sub(suit.pos).addScaledVector(hv0.set(0, -0.75, 0).applyQuaternion(h.q), h.prone ? 1 : 0.15).multiplyScalar(h.w); haulOff.lerp(tmp, 1 - Math.exp(-real * 9)); }
+
   // Ankles: on the ground the sole stays parallel to the floor (in a step's swing the toes hang down); in flight
   // the feet point (cruise, dive, vertical climb). Limited to the model's ankle range (-25..45°).
   const bodyPitch = lean + runLean * runAxis.x;
   for (const [li, l] of legs.entries()) {
-    const flat = -(l.hip.rotation.x + l.knee.rotation.x + bodyPitch);
+    const flat = -(l.hip.rotation.x + l.knee.rotation.x + bodyPitch * (1 - haulW) + haulPitch);
     const swing = suit.mode === 'ground' ? Math.max(0, Math.cos(walkPh + li * Math.PI)) * Math.min(1, walkAmp * 3) : 0;
     const t0 = suit.onGround || suit.mode === 'ground' ? flat * (1 - 0.6 * swing)
       : suit.vClimb ? 0.5 : suit.mode === 'cruise' ? 0.45 : suit.mode === 'fall' ? 0.15 + 0.4 * suit.diveS : 0.2;
-    const t = apOn ? t0 + (ap.ank[li] - t0) * animW * (1 - footIk) : t0; // clip ankle while stepping; planted feet stay flat
+    const t = haulW > 0.01 ? THREE.MathUtils.lerp(t0, haulFeet > 0.3 ? flat : 0.45, haulW) : apOn ? t0 + (ap.ank[li] - t0) * animW * (1 - footIk) : t0; // clip ankle while stepping; planted feet stay flat
     ankleS[li] += (THREE.MathUtils.clamp(t, -0.44, 0.79) - ankleS[li]) * Math.min(1, real * 20);
     rig.ankles[li].rotation.set(THREE.MathUtils.clamp(ankleS[li] + body.ank[li], -0.44, 0.79), 0, 0); // + = toes down
     rig.kneecaps[li].rotation.x = l.knee.rotation.x / 2; // the kneecap slides at half the knee angle
@@ -2236,6 +2285,8 @@ function frame(now: number) {
   }
   for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
 
+  // The back jets blow down along the back in the air, straight back on a run, a little outwards, clear of the open plates.
+  for (const { f, pipe, sg } of backFlames) { const k = paused ? backJet.k : backJet.k * (0.93 + 0.07 * Math.sin(animT * 47 + sg)); f.group.rotation.set(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.72, 0.34, haulW * THREE.MathUtils.smoothstep(haulPitch, 0.9, 1.35)), 0.62, backJet.back), 0, sg * 0.16); f.set(k < 0.02 ? 0 : 0.12 + BACKJET.length * k); pipe.visible = backJet.s > 0.03 || airbrake.s > 0.03; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * backJet.k; }
   // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
   const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : landY(suit.pos.x, suit.pos.z) + (suit.water ? WATER_FLOOR : 0);
   for (const nz of nozzles) { nz.wind.copy(suit.vel).negate(); nz.floorY = floorN; }
@@ -2248,14 +2299,14 @@ function frame(now: number) {
   // Head look (body frame, on a spring): toward the newest aim, else ahead along the path in cruise, else into the turn.
   const aimH = aims[aims.length - 1] ?? armSeq.find((q) => q && q.t < 0.45), hd = new THREE.Vector3();
   if (aimH) hd.copy(aimH.at).sub(suit.pos).applyQuaternion(inv);
-  else if (suit.mode === 'cruise') hd.set(0, 1, 0.75);
+  else if (suit.mode === 'cruise' || (haulW > 0.5 && pushing.h.w > 0.5)) hd.set(0, 1, 0.75);
   else hd.set(THREE.MathUtils.clamp(wb.y * 0.35, -0.6, 0.6), -0.1, 1);
   if (!aimH) hd.normalize().applyAxisAngle(suit.mode === 'cruise' ? FWD : Y, suit.mode === 'cruise' ? -bo.hy : bo.hy).applyAxisAngle(X, bo.hx); // the eyes go first
   hd.normalize();
   if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round
   head.quaternion.slerp(chestQi.clone().multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd)), Math.min(1, real * 7)); // look in the body frame; the head rides the chest
   rig.sync(suit.onGround || suit.mode === 'ground' ? suit.pos.y - cfg.comHeight * suit.up().y : undefined); // the model's skeleton follows the rig
-  rig.flaps(airbrake.u);
+  rig.flaps(airbrake.u.map((u, i) => Math.max(u, backJet.u[i])));
 
   // Trail from the feet.
   const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos).clone();
@@ -2317,7 +2368,7 @@ function frame(now: number) {
     // Steep climb, loop, vertical climb: one wingman spot ~3 m to the side, 1 m above (one target, so the hand-over is smooth).
     .lerp(new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw)).addScaledVector(rightV, 3).addScaledVector(Y, 1), Math.max(climbS, vcS));
   // The manoeuvre's own camera (movecam.ts).
-  if (!paused) moveCam.step(real * ts, (moveKind === 'approach' && (suit.autoLand || suit.running && suit.rolling > 0)) || (moveKind === 'emergency' && suit.stopping) || (moveKind === 'roll' && !!suit.rollArmed) || (moveKind === 'slam' && suit.slam),
+  if (!paused) moveCam.step(real * ts, (moveKind === 'approach' && (suit.autoLand || suit.running && suit.rolling > 0)) || (moveKind === 'emergency' && suit.stopping) || (moveKind === 'load' && loadBusy) || (moveKind === 'push' && !!race.run?.pushing && !race.run.done) || (moveKind === 'roll' && !!suit.rollArmed) || (moveKind === 'slam' && suit.slam),
     lookId !== -1 || snipe ? 0 : 1 - 0.6 * Math.min(1, suit.mode === 'cruise' || suit.autoLand || suit.rolling > 0 || suit.stun > 0 || suit.stopping ? 0 : Math.hypot(inp.rx, inp.ry)), calmMotion);
   place(want, moveCam); if (want.y < floorN + 0.35 - suit.pos.y) want.y = floorN + 0.35 - suit.pos.y;
   // Attack camera: looks at the target and keeps what fires in the picture. Hand beam: body cam at the firing shoulder (below);
@@ -2349,7 +2400,7 @@ function frame(now: number) {
     camVel.addScaledVector(want.clone().sub(camOff), k * h).addScaledVector(camVel, -2 * Math.sqrt(k) * h);
     camOff.addScaledVector(camVel, h);
   }
-  camera.position.copy(suit.pos).add(camOff);
+  camera.position.copy(suit.pos).add(camOff).add(haulOff);
   // Hand beam = body cam, like a first-person shooter: behind, above and a little outside the firing shoulder, so the arm and
   // its hand run into the picture towards the target. The other hand: over the head to that shoulder.
   bodyCam = THREE.MathUtils.smoothstep(atkS, 0, 0.9) * (1 - chestS) * (fpv ? 0 : 1);
@@ -2374,7 +2425,7 @@ function frame(now: number) {
     const t = camTilt * (free ? 0.45 : 1);
     camera.up.copy(Y).multiplyScalar(Math.cos(t)).addScaledVector(left, -Math.sin(t));
   } else camera.up.copy(Y);
-  const lookP = suit.pos.clone().addScaledVector(back, -2 * (1 - moveCam.center * (1 - atkS))).addScaledVector(rightV, (1 - moveCam.center) * lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22 * (1 - moveCam.center)) + BRAKE_CAM.low * brakeCam * (1 - moveCam.center) - moveCam.low * (1 - atkS), 0));
+  const lookP = suit.pos.clone().add(haulOff).addScaledVector(back, -2 * (1 - moveCam.center * (1 - atkS))).addScaledVector(rightV, (1 - moveCam.center) * lead * (cruise ? 2 : 1.2 * (1 - dragS))).add(new THREE.Vector3(0, (cruise ? 0 : 0.22 * (1 - moveCam.center)) + BRAKE_CAM.low * brakeCam * (1 - moveCam.center) - moveCam.low * (1 - atkS), 0));
   if (atkS > 0.001) { // view held on the target
     const d0 = lookP.clone().sub(camera.position).normalize(), d1 = atkDir.clone().multiplyScalar(Math.max(20, atkAt.distanceTo(suit.pos))).add(suit.pos).sub(camera.position).normalize();
     lookP.copy(camera.position).add(d0.lerp(d1, atkS));
@@ -2489,7 +2540,7 @@ function frame(now: number) {
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
   course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion);
-  jobView?.update(railJob(), suit); layRocks?.((railJob()?.foes ?? []).flatMap((q) => (q.rock ? [{ x: q.x, y: q.on || q.out > 0 ? q.y - q.size * 0.3 : -5000, z: q.z, size: q.size, yaw: q.yaw, roll: q.out * 2.6 }] : [])));
+  jobView?.update(railJob(), carry.holds ? carry : null); layRocks?.((railJob()?.foes ?? []).flatMap((q) => (q.rock ? [{ x: q.x, y: q.on || q.out > 0 ? q.y - q.size * 0.3 : -5000, z: q.z, size: q.size, yaw: q.yaw, roll: q.out * 2.6 }] : [])));
   locals?.draw(drones.list, (i) => alive(i) && !railJob()?.foes[i]?.rock, paused ? 0 : real * ts); if (!air) drones.draw(locals ? () => false : alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (lent && !race.on && !race.open) { const m = lent; lent = null; relight(...m); } // the mission and its board are over: his own light again
   if (city && post) {
@@ -2498,7 +2549,7 @@ function frame(now: number) {
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
     city.weather(paused ? 0 : real * ts, camera);
-    if (air) { air.put(race.run?.air?.crate?.p ?? null); post.heat(calmMotion ? null : air.hot(camera), new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorldInverse), camera, now / 1000); }
+    if (air) { air.put(carry.shown ? carry.p : null, carry.q); post.heat(calmMotion ? null : air.hot(camera), new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorldInverse), camera, now / 1000); }
     city.look(camera); post.render(scene, camera, now / 1000); city.looked();
   } else renderer.render(scene, camera);
 

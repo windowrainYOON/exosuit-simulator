@@ -19,6 +19,8 @@ export const MOVES: Record<string, Move> = {
   land: { yaw: 0.5, up: -0.25, dist: 3.4, fov: 0, center: 0.7, low: 0.25, t: [0.25, 0.5, 1.5] },
   jump: { yaw: 0.4, up: -0.35, dist: 3.4, fov: -2, center: 0.5, t: [0.2, 0.45, 1.2] },
   jumpLand: { yaw: 0.2, up: -0.3, dist: 3.2, fov: 0, center: 0.4, t: [0.12, 0.2, 0.9] },
+  push: { yaw: 1.15, up: -0.1, dist: 3.7, fov: -4, center: 1, t: [0.7, 1.2, 2.6] }, // against the train: from the side, held as long as it goes on
+  load: { yaw: 0.9, up: 0.1, dist: 3.5, fov: -2, center: 0.9, low: 0.45, t: [0.35, 0.7, 1.7] }, // a crate picked up or set down
   roll: { yaw: 0, up: 0.2, dist: 8.6, fov: 24, center: 0.5, t: [0.25, 0.6, 1.2] },
 };
 const smooth = (x: number) => { const q = Math.min(Math.max(x, 0), 1); return q * q * (3 - 2 * q); };
