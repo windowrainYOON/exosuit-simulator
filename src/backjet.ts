@@ -1,22 +1,21 @@
-// The helper jets (user, 2027-01-01): two beside the spine under the airbrake's plates, two in each calf behind plates of their own, and one under the ribs on
-// each side. Hands and feet carry him; back and calves only join in when his hands are not free (aiming, a load, a train) or when it takes more push than they
-// give (a start from the ground, a full climb, a full boost, a run); in a hover the back pair idles along. The pair under the ribs never pushes him along or up:
-// it throws his chest round, in a hard turn and when he pulls the nose up hard, and is out as soon as he flies straight. Visual only, like the airbrake.
+// The helper jets (user, 2027-01-01), each behind a plate that opens first and blowing along under it, wherever it points: one under each shoulder blade (the
+// whole plate lifts), three under each side of the breast (like ribs, one lifting under the other), two in each calf. Hands and feet carry him; back and calves
+// only join in when his hands are not free (aiming, a load, a train) or when it takes more push than they give (a start from the ground, a full climb, a full
+// boost, a run); in a hover the back pair idles along. The ribs never push him along or up: they throw his chest round, in a hard turn and when he pulls the
+// nose up hard, and shut as soon as he flies straight. Visual only, like the airbrake.
 export const BACKJET = {
-  open: 0.62, // how far the back plates open for it (1 = the airbrake's full opening)
   idle: 0.17, // back, in any hover
   run: 0.5, sprint: 1, // back, on a steady run, and while it gains speed
   rise: 1.7, // s after a start from the ground
   full: 0.8, // stick or throttle from which on it is all he has
   gain: 2.5, // m/s² gained in cruise that is a boost
   pull: [2.6, 1.7, 6], // g toward his back (gravity not counted): the ribs light above the first, go out under the second, full at the third
-  length: 0.95, // m of flame at full thrust
-  at: [0.082, 0.205, -0.125] as const, // the left one in the chest frame (m)
 };
-/** Under the ribs: the left one in the chest frame (m), just below the edge of the breastplate; in: how far it stands back in there while it is out; the way it blows. */
-export const RIB = { at: [0.132, -0.064, 0.082] as const, in: [-0.012, 0.045, -0.035] as const, way: [0.16, -0.8, 0.58] as const, length: 0.6, r: 0.026 };
-/** The plates in the calves: full angle (rad), m of flame, and the way it blows: from straight down the limb (0) out to the plate's own side (1). */
-export const PLATE = { calf: { angle: 0.8, length: 0.5, out: 0.38, r: 0.022 } };
+/** The plates over the jets, by name (src/jetplates.json has hinge, full angle and nozzle of each): m of flame, radius of the nozzle, its width along the hinge (times the radius), and how far the plate opens for a jet (1 = its full angle). */
+export const PLATE: Record<string, { length: number; r: number; wide: number; open: number }> = {
+  rib0: { length: 0.46, r: 0.017, wide: 2.3, open: 1 }, rib1: { length: 0.5, r: 0.017, wide: 2.3, open: 1 }, rib2: { length: 0.54, r: 0.017, wide: 2, open: 1 },
+  hatch: { length: 0.8, r: 0.028, wide: 1.9, open: 0.8 }, calfin: { length: 0.38, r: 0.022, wide: 1, open: 1 }, calfout: { length: 0.38, r: 0.022, wide: 1, open: 1 },
+};
 export type JetState = { mode: string; onGround: boolean; running: boolean; launched: boolean; launchT: number; vert: number; vClimb: boolean; throttle: number; crashed: boolean; stun: number; slam: boolean; cling: unknown; vel: { x: number; y: number; z: number } };
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), ease = (x: number) => { const q = cl(x); return q * q * (3 - 2 * q); };
 
@@ -34,11 +33,11 @@ export class Flap {
 export type Need = { hold?: boolean; busy?: number; brake?: number; up?: { x: number; y: number; z: number } }; // up: the way his back looks
 export class BackJet {
   readonly back = new Flap(); readonly chest = new Flap(); readonly calf = new Flap();
-  /** Which way the back pair blows: 0 down along the back (in the air), 1 straight back (upright on his feet). */
-  aft = 0;
-  /** Per back plate, in the order of FLAPS. */
-  readonly u = [0, 0, 0];
-  private rise = 0; private gain = 0; private last = -1; private was = ''; private pull = 0; private v0 = { x: 0, y: 0, z: 0 };
+  /** How far the back plates lift: little in a hover (the flame stays at his back), wide on a run (it blows straight back). */
+  hatch = 0;
+  /** The three ribs of a side, from the top: one after the other. */
+  readonly ribs = [0, 0, 0];
+  private rise = 0; private gain = 0; private last = -1; private was = ''; private pull = 0; private lift = 0.55; private v0 = { x: 0, y: 0, z: 0 };
   /** All of them together 0..1, for the sound. */
   get k() { return Math.min(1, Math.max(this.back.k, 0.8 * this.chest.k, 0.8 * this.calf.k)); }
   step(dt: number, st: JetState, { hold = false, busy = 0, brake = 0, up }: Need = {}) {
@@ -58,7 +57,7 @@ export class BackJet {
       if (brake > 0.05) back = calf = 0; // the back plates brake
     }
     this.back.step(dt, back, brake > 0.05); this.chest.step(dt, chest); this.calf.step(dt, calf);
-    this.aft += ((foot && !hold ? 1 : 0) - this.aft) * Math.min(1, dt * 7); const s = this.back.s * B.open;
-    this.u[0] = ease((s - 0.06) / 0.6); this.u[1] = ease(s / 0.9); this.u[2] = 0.75 * ease((s - 0.05) / 0.9);
+    this.lift += ((foot ? 1.2 : 0.55 + 0.45 * cl(this.back.want / 0.6)) - this.lift) * Math.min(1, dt * 6); this.hatch = this.back.s * this.lift;
+    for (let i = 0; i < 3; i++) this.ribs[i] = ease((this.chest.s - 0.16 * i) / 0.68);
   }
 }

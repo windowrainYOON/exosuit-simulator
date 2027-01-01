@@ -16,7 +16,7 @@ import { MapUI } from './mapui';
 import { RULE } from './rules';
 import { DELIVER } from './railjobs';
 import { Pings } from './ping';
-import { BackJet, BACKJET, PLATE, RIB } from './backjet';
+import { BackJet, PLATE } from './backjet';
 import { bendArm, Carry, type Hold, type Load, Push } from './haul';
 import { isLevel, LEVEL_NAMES, LEVELS, level, setLevel } from './level';
 import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
@@ -368,19 +368,10 @@ const legs = [0, 1].map((i) => {
   // q = [hip pitch, hip roll, knee bend] with spring velocities qv.
   return { hip, knee, f, q: [0, 0, 0], qv: [0, 0, 0] };
 });
-// The jets in his back, under the airbrake's plates: one beside the spine on each side, out of a short dark pipe.
-const CRATE = DELIVER.size, backJet = new BackJet(), backFlames = [1, -1].map((sg) => {
-  const f = flame(rig.chest, 0, 0.05), [x, y, z] = BACKJET.at, pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.041, 0.07, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide, emissive: 0xff8a3c, emissiveIntensity: 0 }));
-  f.group.position.set(sg * x, y, z); pipe.position.y = 0.02; f.group.add(pipe); return { f, pipe, sg };
-});
+const CRATE = DELIVER.size, backJet = new BackJet();
 const jetPipe = (r: number) => { const p = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r * 0.85, 0.045, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide, emissive: 0xff8a3c, emissiveIntensity: 0 })); p.visible = false; return p; };
-// In the calves: behind a plate each, blowing down the limb and a little out, under the lifted edge (rig.jets: suitModel.ts puts them there).
-const calfFlames = rig.jets.map((j) => {
-  const P = PLATE.calf, f = flame(j.at, 0, P.r), pipe = jetPipe(P.r), n = new THREE.Vector3(...(j.normal as [number, number, number])), way = new THREE.Vector3(0, -1, 0).lerp(new THREE.Vector3(n.x * 0.55, n.y, n.z).normalize(), P.out).normalize(); // not at the other leg
-  f.group.position.copy(n).multiplyScalar(0.004); f.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), way); f.group.add(pipe); return { f, pipe };
-});
-// Under the ribs: they come down out of the breastplate's lower edge.
-const jetUp = new THREE.Vector3(), ribFlames = [1, -1].map((sg) => { const f = flame(rig.chest, 0, RIB.r), pipe = jetPipe(RIB.r); f.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(sg * RIB.way[0], RIB.way[1], RIB.way[2]).normalize()); f.group.add(pipe); return { f, pipe, sg }; });
+// The helper jets, each behind its plate (rig.jets: suitModel.ts puts them there and turns them with the plate): flat where the plate is wide.
+const jetUp = new THREE.Vector3(), plateJets = rig.jets.map((j) => { const P = PLATE[j.name], f = flame(j.at, 0, P.r), pipe = jetPipe(P.r); f.group.scale.set(P.wide, 1, 1); f.group.add(pipe); return { f, pipe, P, name: j.name, kind: j.name.startsWith('rib') ? 'chest' as const : j.name === 'hatch' ? 'back' as const : 'calf' as const, n: +j.name.slice(3) || 0 }; });
 /** How far his hands are not free to fly with, 0..1: one or both aiming, both on a load. */
 const handsBusy = () => (chestT > 0 || msWas || carry.holds ? 1 : Math.min(1, (aims.filter((a) => a.t < AIM_T).length + (snipe ? 1 : 0)) / 2));
 const pushing = new Push(), carry = new Carry(land ? { size: CRATE, deep: CRATE } : { size: 0.85, deep: 1.1 }); let haulW = 0, haulPitch = 0, haulFeet = 0; const haulOff = new THREE.Vector3(); // haulOff: the camera goes with the body when a load draws it aside
@@ -2298,11 +2289,9 @@ function frame(now: number) {
 
   // The back jets blow down along the back in the air, straight back on a run, a little outwards, clear of the open plates.
   const lit = (k: number, n: number) => (paused ? k : k * (0.93 + 0.07 * Math.sin(animT * 47 + n * 2.1)));
-  for (const { f, pipe, sg } of backFlames) { const k = lit(backJet.back.k, sg); f.group.rotation.set(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.72, 0.34, haulW * THREE.MathUtils.smoothstep(haulPitch, 0.9, 1.35)), 0.62, backJet.aft), 0, sg * 0.16); f.set(k < 0.02 ? 0 : 0.1 + BACKJET.length * k); f.group.scale.setScalar(THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(backJet.back.k, 0.15, 0.55))); pipe.visible = backJet.back.s > 0.03 || airbrake.s > 0.03; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, backJet.back.k * 2); }
-  const jetOut = (f: { set: (l: number) => void }, pipe: THREE.Mesh, j: { s: number; k: number }, n: number, length: number) => { const k = lit(j.k, n); f.set(k < 0.02 ? 0 : 0.07 + length * k); pipe.visible = j.s > 0.05; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, j.k * 2); };
-  for (const [n, { f, pipe }] of calfFlames.entries()) jetOut(f, pipe, backJet.calf, n, PLATE.calf.length);
-  for (const { f, pipe, sg } of ribFlames) { jetOut(f, pipe, backJet.chest, sg, RIB.length); const o = 1 - Math.min(1, backJet.chest.s); f.group.position.set(sg * (RIB.at[0] + RIB.in[0] * o), RIB.at[1] + RIB.in[1] * o, RIB.at[2] + RIB.in[2] * o); }
-  rig.plates(backJet.calf.s);
+  const plateOpen = (name: string) => (name.startsWith('rib') ? backJet.ribs[+name[3]] : name === 'hatch' ? Math.max(1.15 * airbrake.u[2], PLATE.hatch.open * backJet.hatch) : backJet.calf.s);
+  for (const [i, { f, pipe, P, name, kind, n }] of plateJets.entries()) { const j = backJet[kind], k = lit(j.k, i) * (kind === 'chest' ? THREE.MathUtils.smoothstep(backJet.ribs[n], 0.5, 0.9) : 1); f.set(k < 0.02 ? 0 : 0.07 + P.length * k); if (kind === 'back') { const q = THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(j.k, 0.15, 0.55)); f.group.scale.set(P.wide * q, q, q); } const u = plateOpen(name); pipe.visible = kind !== 'chest' && u > 0.05; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, j.k * 2); }
+  rig.plates(plateOpen);
   // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
   const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : landY(suit.pos.x, suit.pos.z) + (suit.water ? WATER_FLOOR : 0);
   for (const nz of nozzles) { nz.wind.copy(suit.vel).negate(); nz.floorY = floorN; }
@@ -2322,7 +2311,7 @@ function frame(now: number) {
   if (hd.z < 0.3) hd.z = 0.3, hd.normalize(); // the neck cannot turn all the way round
   head.quaternion.slerp(chestQi.clone().multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd)), Math.min(1, real * 7)); // look in the body frame; the head rides the chest
   rig.sync(suit.onGround || suit.mode === 'ground' ? suit.pos.y - cfg.comHeight * suit.up().y : undefined); // the model's skeleton follows the rig
-  rig.flaps(airbrake.u.map((u, i) => Math.max(u, backJet.u[i])));
+  rig.flaps(airbrake.u);
 
   // Trail from the feet.
   const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos).clone();

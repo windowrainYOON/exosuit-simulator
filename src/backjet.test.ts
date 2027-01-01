@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BackJet, type JetState, type Need } from './backjet';
+import { BackJet, PLATE, type JetState, type Need } from './backjet';
 import PLATES from './jetplates.json';
 const st = (o: Partial<JetState> = {}): JetState => ({ mode: 'hover', onGround: false, running: false, launched: false, launchT: 0, vert: 0, vClimb: false, throttle: 0, crashed: false, stun: 0, slam: false, cling: null, vel: { x: 0, y: 0, z: 0 }, ...o });
 const go = (j: BackJet, n: number, f: (i: number) => JetState, need: Need = {}) => { for (let i = 0; i < n; i++) j.step(1 / 60, f(i), need); return j; }, on = (j: BackJet) => [j.back, j.chest, j.calf].map((f) => f.k > 0.25), v = (y: number, z = 0) => ({ x: 0, y, z });
@@ -16,5 +16,5 @@ describe('the helper jets', () => {
     expect([turn(5, 60).chest.k > 0.5, turn(1.5, 60).chest.k, turn(5, 60, new BackJet(), -1).chest.k]).toEqual([true, 0, 0]); const j = turn(5, 60); for (let i = 0; i < 60; i++) j.step(1 / 60, st({ mode: 'cruise', throttle: 1, vel: v(0, 60 + i * 0.3) }), { up: v(1) }); expect([j.chest.k < 0.02, j.chest.s < 0.05]).toEqual([true, true]);
   });
   it('no flame before its plate is out of the way', () => { const j = new BackJet(); let lit = 0, open = 0; for (let i = 1; i < 60; i++) { j.step(1 / 60, st(), { busy: 1 }); if (!open && j.calf.s > 0.5) open = i; if (!lit && j.calf.k > 0.05) lit = i; } expect(open > 0 && lit >= open).toBe(true); });
-  it('the plates: two in each calf', () => expect(PLATES.map((p) => `${p.name}${p.side}`).sort()).toEqual(['calfin-1', 'calfin1', 'calfout-1', 'calfout1']));
+  it('the plates: three ribs and one under the shoulder blade on each side, two in each calf, every one with a jet', () => { expect(PLATES.map((p) => `${p.name}${p.side}`).sort()).toEqual(['calfin', 'calfout', 'hatch', 'rib0', 'rib1', 'rib2'].flatMap((n) => [`${n}-1`, `${n}1`])); for (const p of PLATES) expect(PLATE[p.name].length > 0 && p.angle > 0.5 && p.verts.length > 0).toBe(true); });
 });
