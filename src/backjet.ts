@@ -13,8 +13,8 @@ export const BACKJET = {
 };
 /** The plates over the jets, by name (src/jetplates.json has hinge, full angle and nozzle of each): m of flame, radius of the nozzle, its width along the hinge and its depth (times the radius), how much it flares toward its end, and how far the plate opens for a jet (1 = its full angle). The calves (user, 2027-01-01): plate half open, a short flat fan from under its edge, down the leg toward the foot; the two of a leg run into one. */
 export const PLATE: Record<string, { length: number; r: number; wide: number; deep?: number; flare?: number; open: number }> = {
-  rib0: { length: 0.46, r: 0.017, wide: 2.3, open: 1 }, rib1: { length: 0.5, r: 0.017, wide: 2.3, open: 1 }, rib2: { length: 0.54, r: 0.017, wide: 2, open: 1 },
-  hatch: { length: 0.8, r: 0.028, wide: 1.9, open: 0.8 }, calfin: { length: 0.25, r: 0.022, wide: 1.1, deep: 0.45, flare: 3, open: 0.55 }, calfout: { length: 0.25, r: 0.022, wide: 1.1, deep: 0.45, flare: 3, open: 0.55 },
+  rib0: { length: 0.16, r: 0.017, wide: 1.5, deep: 0.6, flare: 2, open: 1 }, rib1: { length: 0.17, r: 0.017, wide: 1.5, deep: 0.6, flare: 2, open: 1 }, rib2: { length: 0.18, r: 0.017, wide: 1.5, deep: 0.6, flare: 2, open: 1 },
+  hatch: { length: 0.4, r: 0.028, wide: 2.1, deep: 0.38, flare: 2.8, open: 0.8 }, calfin: { length: 0.25, r: 0.022, wide: 1.1, deep: 0.45, flare: 3, open: 0.55 }, calfout: { length: 0.25, r: 0.022, wide: 1.1, deep: 0.45, flare: 3, open: 0.55 },
 };
 export type JetState = { mode: string; onGround: boolean; running: boolean; launched: boolean; launchT: number; vert: number; vClimb: boolean; throttle: number; crashed: boolean; stun: number; slam: boolean; cling: unknown; vel: { x: number; y: number; z: number } };
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), ease = (x: number) => { const q = cl(x); return q * q * (3 - 2 * q); };
