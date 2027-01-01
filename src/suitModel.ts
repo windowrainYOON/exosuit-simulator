@@ -60,8 +60,8 @@ export function buildRig() {
   return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, give: [new THREE.Vector3(), new THREE.Vector3()], sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, jets: PLATES.map((p) => ({ ...p, at: new THREE.Group() })), plates: (_open: (name: string) => number) => {}, fade: (_a: number) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
-/** Where a jet would rather blow than straight down: outward, to the front (times as much as down). */
-const rib = { out: -0.1, fore: 0.75 }, AIM: Record<string, { out: number; fore: number }> = { rib0: rib, rib1: rib, rib2: rib, hatch: { out: -0.1, fore: -0.7 }, calfin: { out: 0.25, fore: -0.35 }, calfout: { out: -0.25, fore: -0.5 } };
+/** Where a jet would rather blow than straight down: outward, to the front (times as much as down). free: just so, not along its plate; at: moved there (outward, up, to the front, m). */
+const rib = { out: -0.1, fore: 0.75 }, AIM: Record<string, { out: number; fore: number; free?: boolean; at?: [number, number, number] }> = { rib0: rib, rib1: rib, rib2: rib, hatch: { out: -0.1, fore: -0.7 }, calfin: { out: 0, fore: -0.14, free: true, at: [0, -0.07, -0.016] }, calfout: { out: 0.05, fore: -0.14, free: true, at: [0, -0.07, -0.016] } };
 const JET = { q: new THREE.Quaternion(), n: new THREE.Vector3(), d: new THREE.Vector3(), x: new THREE.Vector3(), m: new THREE.Matrix4() };
 /** Gives each plate over a jet (src/jetplates.json) a bone of its own at its hinge; the calves get a dark bed under it (chest and back have a bay in the model). Before the first picture. */
 function hingePlates(rig: Rig, model: THREE.Object3D, bone: Record<string, THREE.Object3D>, at: (n: string) => THREE.Vector3) {
@@ -73,12 +73,12 @@ function hingePlates(rig: Rig, model: THREE.Object3D, bone: Record<string, THREE
     const from = names.indexOf(j.on), n = sk.bones.length; sk.bones.push(b); sk.boneInverses.push(new THREE.Matrix4().makeTranslation(o.x - piv.x, o.y - piv.y, o.z - piv.z).multiply(sk.boneInverses[from]));
     for (const [a, c] of j.verts) for (let i = a; i < a + c; i++) { idx.setXYZW(i, n, n, n, n); w.setXYZW(i, 1, 0, 0, 0); }
     let bed: THREE.Mesh | null = null; if (j.bed && j.tris && j.mid) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(j.bed, 3)); g.setIndex(j.tris); g.computeVertexNormals(); bed = new THREE.Mesh(g, dark); bed.position.copy(V(j.mid)).sub(o); bed.visible = false; on.add(bed); }
-    j.at.position.copy(V(j.noz)).sub(o); on.add(j.at); turn.push({ b, ax: V(j.axis), n: V(j.normal), j, bed, u: -1 });
+    j.at.position.copy(V(j.noz)).sub(o); { const a = AIM[j.name].at; if (a) j.at.position.add(new THREE.Vector3(a[0] * j.side, a[1], a[2])); } on.add(j.at); turn.push({ b, ax: V(j.axis), n: V(j.normal), j, bed, u: -1 });
   }
   idx.needsUpdate = w.needsUpdate = true; sk.init();
   rig.plates = (open) => { for (const t of turn) { const u = open(t.j.name); if (u === t.u) continue; t.u = u; t.b.quaternion.setFromAxisAngle(t.ax, u * t.j.angle); if (t.bed) t.bed.visible = u > 0.02;
     // The jet runs along under its plate: flat against it as it stands now, and within that toward AIM.
-    const { q, n, d, x, m: M } = JET; n.copy(t.n).applyQuaternion(q.copy(t.b.quaternion)); d.set(AIM[t.j.name].out * t.j.side, -1, AIM[t.j.name].fore); d.addScaledVector(n, -d.dot(n)).normalize(); x.crossVectors(d, n).normalize(); M.makeBasis(x, d.clone().negate(), n.negate()); t.j.at.quaternion.setFromRotationMatrix(M); } };
+    const { q, n, d, x, m: M } = JET; n.copy(t.n).applyQuaternion(q.copy(t.b.quaternion)); d.set(AIM[t.j.name].out * t.j.side, -1, AIM[t.j.name].fore); if (!AIM[t.j.name].free) d.addScaledVector(n, -d.dot(n)); d.normalize(); x.crossVectors(d, n).normalize(); if (AIM[t.j.name].free) n.crossVectors(d, x).negate(); M.makeBasis(x, d.clone().negate(), n.negate()); t.j.at.quaternion.setFromRotationMatrix(M); } };
 }
 
 // Helper bone rules of the model (modeling/source.tar.gz: arm/pose.py bones(), suit/rig5.py), right arm, model axes

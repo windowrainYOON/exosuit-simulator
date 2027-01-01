@@ -20,7 +20,7 @@ const vert = /* glsl */ `
 const frag = /* glsl */ `
   ${fragHead}
   uniform vec3 uHalf, uCam, uFloorN; // camera and floor plane in plume space
-  uniform float uFloorD, uLen, uR, uPow, uTime, uSeed, uFlash;
+  uniform float uFloorD, uLen, uR, uPow, uTime, uSeed, uFlash, uFlare;
   uniform vec2 uBend;
   varying vec3 vP;
   void main() {
@@ -52,7 +52,7 @@ const frag = /* glsl */ `
       vec2 q = p.xz - uBend * k * k;
       float r = length(q);
       // Outline: leaves the nozzle at uR, swells a little, then tapers to a tip.
-      float R = uR * (1.0 + 0.8 * smoothstep(0.0, 0.2, k)) * pow(max(1.0 - k, 0.0), 0.45) + 1e-4;
+      float wide = 1.0 + uFlare * k, R = uR * (1.0 + 0.8 * smoothstep(0.0, 0.2, k)) * wide * pow(max(1.0 - k, 0.0), 0.45 / wide) + 1e-4, thin = uFlare > 0.0 ? smoothstep(1.0, 0.15, k) / wide : 1.0; // flare: it opens like a bell and thins out
       float x = r / R;
       if (x > 1.7 || k > 1.0) continue;
       // Turbulence streams away from the nozzle and eats the edge, more so downstream.
@@ -60,7 +60,7 @@ const frag = /* glsl */ `
       float n = n3(np) * 0.65 + n3(np * 2.3 + 7.0) * 0.35;
       float edge = x + (n - 0.42) * (0.35 + 1.7 * k);
       float sheath = pow(smoothstep(1.15, 0.0, edge), 1.6) * (1.0 - 0.75 * k);
-      float core = exp(-pow(r / (R * 0.36), 2.0)) * smoothstep(1.0, 0.1, k + (n - 0.5) * 0.3);
+      float core = exp(-pow(r / (R * 0.36), 2.0)) * smoothstep(1.0, 0.1, k * (1.0 + 0.35 * min(uFlare, 2.0)) + (n - 0.5) * 0.3); core *= thin; sheath *= sqrt(thin);
       // Shock diamonds stand still: bright lens, pinched waist, fading downstream.
       float ph = s / cell, d = pow(0.5 + 0.5 * cos(6.2832 * (ph - 0.55)), 5.0) * exp(-ph * 0.33) * step(0.12, ph);
       core *= 1.0 + dia * (5.5 * d * exp(-pow(r / (R * 0.34), 2.0)) - 0.3);
@@ -109,7 +109,7 @@ const M = new THREE.Matrix4(), N = new THREE.Matrix3(), A = new THREE.Vector3(),
 
 /** Flame length in nozzle radii per flight state: multiply by the radius (foot 0.075 m, palm 0.05 m). */
 export const THRUST = { off: 0, idle: 3.5, hover: 10, climb: 19, cruise: 15, boost: 32 } as const;
-export type NozzleOptions = { /** Nozzle radius (m). */ radius?: number; /** Seconds to grow / to die down. */ rise?: number; fall?: number };
+export type NozzleOptions = { /** Nozzle radius (m). */ radius?: number; /** How much wider it gets toward its end (0 = a dart, 3 = a bell). */ flare?: number; /** Seconds to grow / to die down. */ rise?: number; fall?: number };
 
 /** One nozzle: the flame leaves the parent's local -Y (turn `group` for another direction). */
 export class Nozzle implements Fx {
@@ -119,6 +119,7 @@ export class Nozzle implements Fx {
   /** Air velocity relative to the suit (world, m/s) and ground height under it. */
   readonly wind = new THREE.Vector3();
   floorY = -1e5;
+  get flare() { return this.u.uFlare.value; } set flare(v: number) { this.u.uFlare.value = v; }
   /** Eased flame length (m), 0 = out. */
   length = 0;
   private want = 0;
@@ -133,7 +134,7 @@ export class Nozzle implements Fx {
     this.r = o.radius ?? 0.075; this.rise = o.rise ?? 0.08; this.fall = o.fall ?? 0.16;
     this.u = {
       uHalf: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() }, uFloorN: { value: new THREE.Vector3(0, 1, 0) }, uFloorD: { value: 1e3 },
-      uLen: { value: 1 }, uR: { value: this.r }, uPow: { value: 0 }, uTime: { value: 0 }, uSeed: { value: seed }, uFlash: { value: 0 }, uBend: { value: this.bend }, uNoise: { value: noise },
+      uLen: { value: 1 }, uR: { value: this.r }, uPow: { value: 0 }, uTime: { value: 0 }, uSeed: { value: seed }, uFlash: { value: 0 }, uFlare: { value: o.flare ?? 0 }, uBend: { value: this.bend }, uNoise: { value: noise },
     };
     this.flame = new THREE.Mesh(flameHull(), new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: this.u, defines: { STEPS: o.quality === 'low' ? 11 : 20 }, ...premultiplied }));
     this.flame.frustumCulled = false; this.flame.visible = false; this.flame.renderOrder = 8;
@@ -171,7 +172,7 @@ export class Nozzle implements Fx {
     u.uFloorN.value.set(0, 1, 0).applyMatrix3(N).normalize();
     u.uFloorD.value = this.group.getWorldPosition(A).y - this.floorY;
     u.uLen.value = L; u.uPow.value = p; u.uTime.value = t; u.uFlash.value = this.flash;
-    const w = r * 2.3;
+    const fl = u.uFlare.value, w = r * 2.3 * (1 + 0.85 * fl);
     u.uHalf.value.set(w, 1, w);
     const c = u.uCam.value, inside = Math.abs(c.x) < w + cap + 0.15 && Math.abs(c.z) < w + cap + 0.15 && c.y < 0.2 && c.y > -L - 0.15;
     this.flame.material.side = inside ? THREE.BackSide : THREE.FrontSide;
