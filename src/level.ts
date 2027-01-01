@@ -3,7 +3,8 @@
 import { RULE } from './rules';
 import { BRIDGES, DELIVER, ESCORT, ROCKS } from './railjobs';
 import { CHASE, type Course } from './race';
-import { CARGO, FLOW_RINGS, GUARD, PREY } from './sky/jobs';
+import { crew } from './sky/missions';
+import { FLOW_RINGS, GUARD, PREY, RESCUE } from './sky/jobs';
 
 export type Level = 'easy' | 'normal' | 'hard';
 export const LEVELS: Level[] = ['easy', 'normal', 'hard'], LEVEL_NAMES: Record<Level, string> = { easy: '쉬움', normal: '보통', hard: '어려움' };
@@ -22,16 +23,19 @@ const TUNE = [
   t(BRIDGES, 'v', 30, 43), t(ROCKS, 'v', 17, 28), t(ROCKS, 'at', ROCKS.at.map(([s, n]) => [s, Math.max(1, n - 1)]), ROCKS.at.map(([s, n]) => [s, n + 1])),
   // above the clouds
   t(GUARD, 'waves', [1, 2, 2, 2], [3, 3, 4, 5]), t(GUARD, 'v', 14, 21), t(GUARD, 'most', 7, 3),
-  t(CARGO, 'come', 10, 6), t(CARGO, 'back', 10, 6.5), t(CARGO, 'take', 17, 10), t(CARGO, 'set', 19, 12), t(CARGO, 'side', 1.6, 3.4),
+  t(RESCUE, 'n', 3, 7), t(RESCUE, 'come', 9, 5.5), t(RESCUE, 'back', 10, 6.5), t(RESCUE, 'take', 17, 10), t(RESCUE, 'set', 19, 12), t(RESCUE, 'side', 1.6, 3.4),
   t(FLOW_RINGS, 'v', 15.5, 21.5), t(PREY, 'waves', [1, 2, 2], [3, 3, 4]), t(PREY, 'wide', 18, 36), t(PREY, 'w', 0.34, 0.6),
 ];
 let now: Level = 'normal';
 export const level = () => now;
 export function setLevel(l: Level) { now = l; for (const f of TUNE) f(l); }
+/** The catches of the rescue on a level: as many as passengers, and the net. */
+const crowd = (l: Level) => crew({ easy: 3, normal: 5, hard: 7 }[l]);
 const made = new Map<string, Course>();
 /** This mission as it is flown on the level: a copy with its own rings, marks and medals. */
 export function levelled(c: Course, l: Level = now): Course {
   if (l === 'normal') return c; const key = `${l} ${c.id}`, had = made.get(key); if (had) return had; const q = COURSE[l];
-  const course = c.m.course!.map((g) => ({ ...g, r: g.foes ? g.r : g.r * (g.kind === 'ring' ? q.rings : g.scan ? q.where : q.where), ...(g.foes ? { foes: Math.max(1, Math.min(5, g.foes + q.foes)) } : {}), ...(g.scan ? { scan: g.scan * q.scan } : {}) }));
-  const o: Course = { ...c, m: { ...c.m, course }, medals: c.medals.map((m) => Math.round((m * q.time) / 5) * 5) as Course['medals'], ...(c.lid ? { lid: c.lid * q.lid } : {}) }; made.set(key, o); return o;
+  const all = c.kind === 'rescue' ? crowd(l) : null, time = q.time * (all ? all.length / c.m.course!.length : 1); // more passengers, more time
+  const course = (all ?? c.m.course!).map((g) => ({ ...g, r: g.foes ? g.r : g.r * (g.kind === 'ring' ? q.rings : g.scan ? q.where : q.where), ...(g.foes ? { foes: Math.max(1, Math.min(5, g.foes + q.foes)) } : {}), ...(g.scan ? { scan: g.scan * q.scan } : {}) }));
+  const o: Course = { ...c, m: { ...c.m, course }, medals: c.medals.map((m) => Math.round((m * time) / 5) * 5) as Course['medals'], ...(c.lid ? { lid: c.lid * q.lid } : {}) }; made.set(key, o); return o;
 }

@@ -5,6 +5,7 @@ import { traffic } from './canyon/train';
 import { put } from './ruins/sites';
 import { STORY, STEPS } from './story';
 import { RULE } from './rules';
+import { RESCUE } from './sky/jobs';
 import { bestKey, type Level, LEVELS, LEVEL_NAMES, level, levelled } from './level';
 import { type Story, tessaBox } from './storyui';
 import { type Best, CHASE, clock, type Course, courseOf, COURSES, delta, medal, MEDALS, readBest, Run, words } from './race';
@@ -19,7 +20,7 @@ export type RaceHooks = {
 /** Missions that are flown with the weapons. */
 export const armed = (c: Course) => c.kind === 'alarm' || c.kind === 'guard' || c.kind === 'chase' || c.kind === 'escort' || c.kind === 'rocks';
 const HOLD = 3.2; // s of counting
-const UNIT: Record<string, string> = { skycheck: '점검', skydrop: '짐', skyace: '무리', skyguard: '무리', skydeck: '지점' };
+const UNIT: Record<string, string> = { skycheck: '점검', skydrop: '명', skyace: '무리', skyguard: '무리', skydeck: '지점' };
 const PLACES: [Course['map'], string, string][] = [['manhattan', '뉴욕', '빌딩 숲과 센트럴파크'], ['canyon', '협곡', '강과 붉은 절벽, 화물 열차'], ['ruins', '폐허 도시', '버려진 도시와 연구소'], ['sky', '고고도', '구름 위 여객기 옆']];
 const E = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
 
@@ -120,7 +121,7 @@ export class RaceUI {
     if (e === 'under') { this.gapT = 2; this.g.className = 'g early'; this.put(this.g, `다리 밑 통과 −${CHASE.under}초`); this.h.tone(1046); this.h.buzz(); return; }
     if (e === 'fail') { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, '실패'); this.h.tone(150, true); return; }
     if (e === 'drop') { this.gapT = 2.2; this.g.className = 'g late'; this.put(this.g, '상자가 깨졌습니다'); this.h.tone(196, true); return; }
-    if (e === 'lost') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, r.c.kind === 'guard' ? '여객기에 부딪혔습니다' : r.c.kind === 'escort' ? '화물칸을 잃었습니다 +20초' : '짐을 놓쳤습니다'); this.h.tone(196, true); return; }
+    if (e === 'lost') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, r.c.kind === 'guard' ? '여객기에 부딪혔습니다' : r.c.kind === 'escort' ? '화물칸을 잃었습니다 +20초' : r.c.kind === 'rescue' ? `낙하산이 펴졌습니다 +${RESCUE.cost}초` : '짐을 놓쳤습니다'); this.h.tone(196, true); return; }
     if (e === 'back') { const p = r.place(); this.h.stage(r.c.m, p); r.placed(); return; }
     if (e === 'seen') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, '들켰습니다'); this.h.tone(196, true); return; }
     if (this.h.story.now(r.c)) { const t = this.h.story.step!.at?.[r.gate]; if (t && !r.done) this.h.story.say(t); }

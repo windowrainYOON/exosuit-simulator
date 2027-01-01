@@ -6,7 +6,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), 
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), ease = (x: number) => { const q = cl(x); return q * q * (3 - 2 * q); };
 export type Hand = { p: THREE.Vector3; palm: THREE.Vector3; fingers: THREE.Vector3; pole: THREE.Vector3 }; // world: the wrist, the way the palm looks, the fingers point and the elbow goes
 /** w: how far trunk and legs are there, arms: the hands; feet: on the ground (w of them in `plant`); legs: [hip, knee] while they hang. pitch: of the trunk, rad from upright. */
-export type Hold = { w: number; arms: number; p: THREE.Vector3; q: THREE.Quaternion; pitch: number; hands: [Hand, Hand]; plant: number; feet: [THREE.Vector3, THREE.Vector3]; legs: [[number, number], [number, number]]; curl: number; prone: boolean };
+export type Hold = { w: number; arms: number; p: THREE.Vector3; q: THREE.Quaternion; pitch: number; hands: [Hand, Hand]; plant: number; feet: [THREE.Vector3, THREE.Vector3]; legs: [[number, number], [number, number]]; curl: number; prone: boolean; each?: [number, number] }; // each: one arm alone (left, right; times arms)
 const hand = (): Hand => ({ p: V(), palm: V(), fingers: V(), pole: V() });
 const hold = (): Hold => ({ w: 0, arms: 0, p: V(), q: new THREE.Quaternion(), pitch: 0, hands: [hand(), hand()], plant: 0, feet: [V(), V()], legs: [[0, 0], [0, 0]], curl: 0, prone: false });
 
@@ -35,6 +35,19 @@ export class Push {
       h.feet[i].copy(O).addScaledVector(W, wall + P.reach + b - 0.1).addScaledVector(UP, P.tie + lift * (1 - k) + 0.02 * k * Math.abs(Math.sin(this.t * 23 + i * 2))).addScaledVector(S, (i ? 1 : -1) * 0.17); }
     h.legs[0] = [0.1 + 0.05 * Math.sin(this.t * 7.3), 0.16 + 0.05 * Math.sin(this.t * 9.1)]; h.legs[1] = [-0.06 + 0.05 * Math.sin(this.t * 8.1 + 1), 0.3 + 0.06 * Math.sin(this.t * 6.7)]; return h;
   }
+}
+
+// ---------------------------------------------------------------- people
+/** One by each hand (src/sky/people.ts): the arms out and back a little under him, the palms round another's hand. on: somebody hangs there (right, left). */
+export class Grip {
+  readonly h = hold(); private a = [0, 0];
+  constructor() { this.h.curl = 0.45; this.h.arms = 1; this.h.each = [0, 0]; }
+  update(dt: number, on: readonly number[], body: { p: THREE.Vector3; q: THREE.Quaternion }) {
+    for (const i of [0, 1]) { const k = on[1 - i] ? 1 : 0; this.a[i] += (k - this.a[i]) * (1 - Math.exp(-dt * 7)); if (this.a[i] < 0.003 && !k) this.a[i] = 0; this.h.each![i] = ease(this.a[i]); const s = i ? -1 : 1, q = this.h.hands[i], b = (x: number, y: number, z: number) => V(s * x, y, z).applyQuaternion(body.q); // left first, as everywhere here
+      q.p.copy(b(0.47, -0.16, 0.36)).add(body.p); q.palm.copy(b(-0.5, 0.1, 0.85)).normalize(); q.fingers.copy(b(0.35, -0.75, 0.55)).normalize(); q.pole.copy(b(0.6, -0.5, -0.5)); }
+    return this.h;
+  }
+  get busy() { return (this.a[0] > 0.3 ? 0.5 : 0) + (this.a[1] > 0.3 ? 0.5 : 0); }
 }
 
 // ---------------------------------------------------------------- a crate

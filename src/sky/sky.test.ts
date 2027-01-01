@@ -9,7 +9,7 @@ import { stage } from '../missions';
 import { courseOf, medal, Run } from '../race';
 import { thumbs } from '../thumbs';
 import { airspeed, BASE, blow, boxesOf, CONE, ENGINES, jets, LOOPS, skinOf, wash } from './craft';
-import { CARGO, FLOW_RINGS, GUARD, PREY } from './jobs';
+import { FLOW_RINGS, GUARD, PREY, RESCUE } from './jobs';
 
 const craft = boxesOf(JSON.parse(readFileSync('public/sky/jumbo.json', 'utf8'))), skinRaw = readFileSync('public/sky/skin.bin'), skin = skinOf(skinRaw.buffer.slice(skinRaw.byteOffset, skinRaw.byteOffset + skinRaw.byteLength) as ArrayBuffer), hit = (x: number, y: number, z: number, m: number) => craft.filter((b) => Math.abs(b.x - x) < b.hx + m && Math.abs(b.z - z) < b.hz + m && y > b.y0 - m && y < b.h + m);
 describe('the airliner', () => {
@@ -42,7 +42,7 @@ function novice(id: string, seed: number, slow = 0.35) {
   for (; !r.done && !r.failed && r.t < 300; n++) {
     const g = c.m.course![r.gate];
     if (n % Math.round(slow / DT) === 0) {
-      const v = over(s), flow = g.kind === 'ring' || c.kind === 'cargo', arms = c.kind === 'guard' || c.kind === 'chase', dx = g.x - s.pos.x - v.x * 0.9, dy = g.y + (g.mode ? (Math.hypot(g.x - s.pos.x, g.z - s.pos.z) > g.r ? 5 : 1.5) : 0) - s.pos.y - v.y * 0.7, dz = g.z - s.pos.z, ok = g.mode ? 2.5 : 5;
+      const v = over(s), flow = g.kind === 'ring' || c.kind === 'rescue', arms = c.kind === 'guard' || c.kind === 'chase', dx = g.x - s.pos.x - v.x * 0.9, dy = g.y + (g.mode ? (Math.hypot(g.x - s.pos.x, g.z - s.pos.z) > g.r ? 5 : 1.5) : 0) - s.pos.y - v.y * 0.7, dz = g.z - s.pos.z, ok = g.mode ? 2.5 : 5;
       if (s.cling) want = s.gripT < 0.8 ? {} : { lx: -0.9, rx: 0.9 };
       else if (arms) { const j = jets.filter((q) => q.on).sort((p, q) => p.pos.distanceTo(s.pos) - q.pos.distanceTo(s.pos))[0], e = j ? Math.atan2(j.pos.x - s.pos.x, j.pos.z - s.pos.z) - s.heading : 0; want = Math.abs(e) > 0.2 ? { ly: -Math.sign(e) * 0.35, ry: Math.sign(e) * 0.35 } : {}; }
       else if (Math.abs(dy) > ok && Math.abs(dy) > Math.abs(dx) * 0.6) { const k = Math.sign(dy) * Math.min(0.55, 0.3 + Math.abs(dy) * 0.012); want = { ly: -k, ry: -k }; }
@@ -68,6 +68,11 @@ describe('its missions', () => {
   }, 60000);
   it('the rings: hands off alone is no medal, one meets a ring every few seconds', () => { const c = courseOf('skyring')!, gap = FLOW_RINGS.gap / (FLOW_RINGS.v - BEHIND); expect(gap > 3.5 && gap < 6).toBe(true); const w = c.m.course!; for (let i = 1; i < w.length; i++) expect(Math.hypot(w[i].x - w[i - 1].x, w[i].y - w[i - 1].y) / gap).toBeLessThan(6.5); });
   it('the guard: nobody there, it fails', () => { const c = courseOf('skyguard')!, q = new Run(c, new Suit()); let n = 0; while (!q.failed && !q.done && n++ < 60 * 300) q.tick(); expect([q.failed, q.job!.why, q.t < 200]).toEqual([true, `드론이 여객기에 ${GUARD.most}번 부딪혔습니다.`, true]); });
-  it('the cargo left alone is lost and comes again', () => { const c = courseOf('skydrop')!, s = new Suit(); s.wind = new Vector3(0, 0, -HEAD); stage(s, { mode: 'cruise', v: HEAD, y: BASE + 200, at: [-200, 0, 0] }, -200, 0, 0); const q = new Run(c, s); let e = null, n = 0; while (!(e = q.tick()) && n++ < 60 * 300) s.step(ZERO_INPUT); expect([e, q.gate, q.t > n * DT + CARGO.cost - 0.1]).toEqual(['lost', 0, true]); });
+  it('a passenger he misses comes down by parachute, the next one comes', () => { const c = courseOf('skydrop')!, s = new Suit(); s.wind = new Vector3(0, 0, -HEAD); stage(s, { mode: 'cruise', v: HEAD, y: BASE + 200, at: [-200, 0, 0] }, -200, 0, 0); const q = new Run(c, s); let e = null, n = 0; while (!(e = q.tick()) && n++ < 60 * 300) s.step(ZERO_INPUT); expect([e, q.gate, q.t > n * DT + RESCUE.cost - 0.1]).toEqual(['lost', 0, true]); });
+  it('the rescue: as many as the level says, hand in hand in the order they were caught, all on the net at the end', () => {
+    try { for (const [l, n] of [['easy', 3], ['normal', 5], ['hard', 7]] as const) { setLevel(l); const c = levelled(courseOf('skydrop')!); expect([RESCUE.n, c.m.course!.length]).toEqual([n, n + 1]); const s = new Suit(); s.wind = new Vector3(0, 0, -HEAD); stage(s, c.m.start, c.m.start.at![0], c.m.start.at![1], 0); const q = new Run(c, s); let most = 0;
+      for (let i = 0; i < 60 * 200 && !q.done; i++) { const j = q.air!, p = j.net ?? j.people.find((x) => x.st === 'fall')?.p; if (p) s.pos.copy(p); q.tick(); const held = j.people.filter((x) => x.st === 'chain'); most = Math.max(most, held.length); expect(held.map((x) => x.place)).toEqual(held.map((_, k) => k)); }
+      expect([q.done, most, q.air!.people.filter((p) => p.st === 'saved').length]).toEqual([true, n, n]); } } finally { setLevel('normal'); }
+  });
   it('the jets of the chase stay ahead of him and over the airliner', () => { const c = courseOf('skyace')!, s = new Suit(); s.wind = new Vector3(0, 0, -HEAD); stage(s, c.m.start, 0, 90, 0); const r = new Run(c, s); let bad = 0, seen = 0; for (let t = 0; t < 40; t += DT) { s.step(ZERO_INPUT); r.tick(); for (const j of jets) if (j.on && t > 3) { seen++; if (j.pos.z - s.pos.z < 70 || Math.abs(Math.atan2(j.pos.x - s.pos.x, j.pos.z - s.pos.z)) > 0.35 || hit(j.pos.x, j.pos.y, j.pos.z, 3).length) bad++; } } expect([bad, seen > 1000, PREY.waves.length]).toEqual([0, true, 3]); });
 });

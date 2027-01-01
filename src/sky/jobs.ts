@@ -1,5 +1,5 @@
 // Missions with rules of their own up there. All of them are flown with the head to the front (user, 2027-01-02: only cruise, on a phone): nothing asks him to turn round or to go back,
-// what he needs comes to him with the wind. No page code (sky.test.ts); race.ts runs them, sky.ts draws the crates, main.ts shows the jets as targets.
+// what he needs comes to him with the wind. No page code (sky.test.ts); race.ts runs them, people.ts draws the passengers, main.ts shows the jets as targets.
 import { Vector3 } from 'three';
 import { DT } from '../flight/config';
 import type { Suit } from '../flight';
@@ -7,12 +7,13 @@ import { BEHIND } from '../flight/carried';
 import type { Gate } from '../missions';
 import { attack, BASE, ENGINES, FLOOR, jets, KINDS, step } from './craft';
 
-export type SkyKind = 'guard' | 'cargo' | 'flow' | 'chase';
+export type SkyKind = 'guard' | 'rescue' | 'flow' | 'chase';
 export type SkyEvent = 'ring' | 'miss' | 'lost' | 'fail' | null;
 /** guard: jets per wave, their speed (m/s), from how far (m), how near counts as a hit (m), s until the next wave comes anyway, hits it stands. Made easy on purpose: it must work with thumbs on a phone. */
 export const GUARD = { waves: [2, 2, 3, 3], v: 17, far: 430, near: 9, wait: 17, most: 5, cost: 10 };
-/** cargo: crates; m/s they fall, go aside and at least aft; s until they are with him (hands off); m to catch; the net: m high over the airliner, ahead of him, s until it is with him, m round; s added for a lost crate. */
-export const CARGO = { n: 3, fall: 2.2, side: 2.2, slow: 9, come: 8, take: 13, high: 6, ahead: 70, back: 8, set: 15, cost: 10 };
+/** rescue: how many passengers; m/s they fall, go aside and at least aft; s until one is with him (hands off); m to catch; s between two; the net: m high over the airliner, ahead of him, s until it is with him, m round;
+ * s added for one he misses (the parachute opens: nobody is lost); weight: share of his speed to the side that each of them takes away, per s. */
+export const RESCUE = { n: 5, fall: 2.2, side: 2.2, slow: 9, come: 6.5, take: 13, gap: 0.9, high: 6, ahead: 70, back: 8, set: 15, cost: 8, weight: 0.07 };
 /** flow: m/s of the rings against the airliner, m to the first and between them. Hands off he meets one every gap / (v - BEHIND) s. */
 export const FLOW_RINGS = { v: 17.5, first: 90, gap: 54 };
 /** chase: jets per group, m ahead of him, m they weave to each side and up and down, rad/s. */
@@ -20,8 +21,11 @@ export const PREY = { waves: [2, 2, 3], ahead: 115, wide: 26, tall: 9, w: 0.42 }
 export const DOOR: [number, number, number] = [0, -4.5, -19];
 const MARKS: [number, number, number][] = [...ENGINES, [0, 3, 30], [0, 8, -38], [30, 1.6, -18], [-30, 1.6, -18]];
 
+/** who: which of the figures; chain: his place among those who hold on; chute: missed, a parachute carries him; saved: on the net. */
+export type Person = { who: number; st: 'door' | 'fall' | 'chain' | 'chute' | 'saved'; p: Vector3; v: Vector3; t: number; place: number };
+
 export abstract class SkyJob {
-  failed = false; why = ''; extra = 0; /** The crate, if one is out. */ crate: { p: Vector3; held: boolean } | null = null;
+  failed = false; why = ''; extra = 0; /** Passengers in the air, in the order they came out (people.ts draws them), and the net. */ people: Person[] = []; net: Vector3 | null = null;
   constructor(protected suit: Suit, protected way: Gate[]) {}
   abstract step(gate: number): SkyEvent; abstract get hint(): string; abstract get status(): string; get result() { return ''; } get shown() { return true; } hit(i: number) { jets[i].on = false; }
 }
@@ -46,26 +50,32 @@ class Guard extends SkyJob {
   get status() { return `부딪힘 ${this.hits}/${GUARD.most}`; } get result() { return `격추 ${this.down}대 · 부딪힘 ${this.hits}번${this.hits ? ` (+${this.hits * GUARD.cost}초)` : ''}`; }
 }
 /** A crate blown out of the hold. Everything comes to him: the crate, then the net that takes it; he only has to be in its way. */
-class Cargo extends SkyJob {
-  lost = 0; private wait = 1.2; private v = new Vector3(); private o = new Vector3(); private net = new Vector3(); private sent = 0;
-  constructor(s: Suit, w: Gate[]) { super(s, w); this.drop(); this.point(0); }
-  private drop() { this.crate = { p: new Vector3(DOOR[0], DOOR[1] + BASE, DOOR[2]), held: false }; this.v.set(0, 0, 0); this.sent++; }
+class Rescue extends SkyJob {
+  lost = 0; held = 0; private wait = 1.2; private v = new Vector3(); private o = new Vector3(); private sent = 0;
+  constructor(s: Suit, w: Gate[]) { super(s, w); this.next(); this.point(0); }
+  /** The one who is out now and not yet caught. */
+  private get now() { return this.people.find((p) => p.st === 'door' || p.st === 'fall'); }
+  private next() { this.people.push({ who: this.sent++, st: 'door', p: new Vector3(DOOR[0], DOOR[1] + BASE, DOOR[2]), v: new Vector3(), t: 0, place: 0 }); }
   /** m/s aft at which something at z is with him after `t` s, hands off. */
   private aft(z: number, t: number) { return BEHIND + Math.max(0, z - this.suit.pos.z) / t; }
-  private point(gate: number) { const g = this.way[gate], c = this.crate; if (!g || !c) return; const p = c.held ? this.net : c.p; g.x = p.x; g.y = p.y; g.z = p.z; g.r = c.held ? CARGO.set : CARGO.take * 0.6; g.text = c.held ? '짐을 회수 고리로 가져가세요' : '날아오는 짐을 붙잡으세요'; }
+  private point(gate: number) { const g = this.way[gate], p = this.net ?? this.now?.p; if (!g || !p) return; g.x = p.x; g.y = p.y; g.z = p.z; g.r = this.net ? RESCUE.set : RESCUE.take * 0.6; g.text = this.net ? '모두 구조 그물로 데려가세요' : '날아오는 승객을 붙잡으세요'; }
   step(gate: number): SkyEvent {
-    if (this.wait > 0) { this.wait -= DT; if (this.wait <= 0) this.v.set(CARGO.side * (this.sent % 2 ? 1 : -1), -CARGO.fall, -Math.max(CARGO.slow, this.aft(this.crate!.p.z, CARGO.come))); this.point(gate); return null; } const c = this.crate!, s = this.suit; let e: SkyEvent = null;
-    if (!c.held) {
-      c.p.addScaledVector(this.v, DT); if (c.p.distanceTo(s.pos) < CARGO.take) { c.held = true; this.net.set(CARGO.side * 5 * (this.sent % 2 ? -1 : 1), BASE + CARGO.high, s.pos.z + CARGO.ahead); this.v.set(0, 0, -this.aft(this.net.z, CARGO.back)); }
-      else if (c.p.y < FLOOR + 150 || c.p.z < s.pos.z - 35) { this.lost++; this.extra += CARGO.cost; this.drop(); this.wait = 1; e = 'lost'; }
-    } else {
-      c.p.set(0, -1.15, 0.75).applyQuaternion(s.q).add(s.pos); this.net.addScaledVector(this.v, DT); if (this.net.z < s.pos.z - 25) this.net.z = s.pos.z + CARGO.ahead; // missed: it comes again
-      if (this.o.copy(s.pos).sub(this.net).length() < CARGO.set) { this.crate = null; if (gate + 1 < this.way.length) { this.drop(); this.wait = 1.2; } this.point(gate + 1); return 'ring'; }
+    const s = this.suit, R = RESCUE; let e: SkyEvent = null; for (const p of this.people) { p.t += DT; if (p.st === 'chute') { p.v.x += (Math.sign(p.v.x || 1) * 3 - p.v.x) * DT; p.v.y += (3.5 - p.v.y) * DT * 1.5; p.v.z += ((p.t < 1.6 ? -BEHIND - 1 : -26) - p.v.z) * DT * (p.t < 1.6 ? 5 : 1); /* beside him a moment, to be seen; then the wind has it */ p.p.addScaledVector(p.v, DT); } }
+    this.people = this.people.filter((p) => p.st !== 'chute' || p.t < 9); if (this.held) s.vel.x -= s.vel.x * Math.min(1, R.weight * this.held * DT); // the longer the chain, the lazier he swings aside
+    if (this.net) {
+      this.net.addScaledVector(this.v, DT); if (this.net.z < s.pos.z - 25) this.net.z = s.pos.z + R.ahead; // missed: it comes again
+      if (this.o.copy(s.pos).sub(this.net).length() < R.set) { for (const p of this.people) if (p.st === 'chain') p.st = 'saved', p.t = 0; this.held = 0; this.point(gate); return 'ring'; }
+      this.point(gate); return null;
     }
+    const p = this.now; if (!p) { if ((this.wait -= DT) <= 0) { this.next(); this.wait = 0.5; } return null; }
+    if (p.st === 'door') { if ((this.wait -= DT) <= 0) { p.st = 'fall'; p.t = 0; p.v.set(R.side * (p.who % 2 ? -1 : 1), -R.fall, -Math.max(R.slow, this.aft(p.p.z, R.come))); } this.point(gate); return null; }
+    p.p.addScaledVector(p.v, DT);
+    if (p.p.distanceTo(s.pos) < R.take) { p.st = 'chain'; p.t = 0; p.place = this.held++; this.wait = R.gap; if (gate + 2 >= this.way.length) { this.net = new Vector3(R.side * 5 * (p.who % 2 ? 1 : -1), BASE + R.high, s.pos.z + R.ahead); this.v.set(0, 0, -this.aft(this.net.z, R.back)); } this.point(gate + 1); return 'ring'; }
+    if (p.p.y < FLOOR + 150 || p.p.z < s.pos.z - 4) { p.st = 'chute'; p.t = 0; this.lost++; this.extra += R.cost; this.wait = R.gap; e = 'lost'; }
     this.point(gate); return e;
   }
-  get hint() { const c = this.crate; return !c ? '' : this.wait > 0 ? '짐칸 문이 열립니다' : c.held ? '짐을 회수 고리로 가져가세요' : '짐이 바람에 날려 옵니다. 붙잡으세요'; }
-  get status() { return this.lost ? `놓침 ${this.lost}` : ''; } get result() { return this.lost ? `놓친 짐 ${this.lost}개 (+${this.lost * CARGO.cost}초)` : '짐을 하나도 놓치지 않음'; }
+  get hint() { return this.net ? '구조 그물이 옵니다. 모두 데려가세요' : this.now?.st === 'fall' ? (this.held ? '다음 승객입니다. 앞사람 손을 잡게 하세요' : '승객이 바람에 휩쓸려 옵니다. 붙잡으세요') : this.held ? '꼭 잡으세요. 다음 승객이 나옵니다' : '객실 문이 열렸습니다'; }
+  get status() { return this.held ? `손잡은 승객 ${this.held}명` : ''; } get result() { return this.lost ? `낙하산으로 내려간 승객 ${this.lost}명 (+${this.lost * RESCUE.cost}초)` : '모두 첫 번에 붙잡음'; }
 }
 /** Rings that come with the wind, once round the airliner: hands off he meets one every few seconds, he only steers up, down and aside. */
 class Flow extends SkyJob {
@@ -92,4 +102,4 @@ class Chase extends SkyJob {
   get hint() { const l = jets.filter((j) => j.on).length; return l ? `앞서가는 제트 드론 ${l}대를 떨어뜨리세요` : '다음 무리가 앞질러 갑니다'; }
   get status() { return `격추 ${this.down}/${PREY.waves.reduce((a, b) => a + b, 0)}`; } get result() { return `격추 ${this.down}대`; }
 }
-export const takeSkyJob = (kind: SkyKind, s: Suit, way: Gate[], rnd: () => number = Math.random): SkyJob => (kind === 'guard' ? new Guard(s, way, rnd) : kind === 'chase' ? new Chase(s, way, rnd) : kind === 'flow' ? new Flow(s, way) : new Cargo(s, way));
+export const takeSkyJob = (kind: SkyKind, s: Suit, way: Gate[], rnd: () => number = Math.random): SkyJob => (kind === 'guard' ? new Guard(s, way, rnd) : kind === 'chase' ? new Chase(s, way, rnd) : kind === 'flow' ? new Flow(s, way) : new Rescue(s, way));

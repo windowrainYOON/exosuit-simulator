@@ -79,3 +79,7 @@ SOFTWARE.
 ## Airliner of the sky map
 
 `public/sky/jumbo*` and `scripts/sky/747-8i.ac.gz`: from FlightGear's 747-8 by Grupo FGBr, John Williams and Gijs de Rooy (https://github.com/FGMEMBERS/747-8i), GNU General Public License 2.0, modified. Licence, changes and source: `public/sky/README.md`.
+
+## Passengers of the sky map
+
+`public/sky/people.bin.gz`: body shapes, skeleton and weights from MakeHuman (https://github.com/makehumancommunity/makehuman), base mesh and targets released CC0 1.0; clothes, colours and poses made for this project (`scripts/sky/people.py`).
