@@ -128,5 +128,6 @@ export function contact(suit: State, prevY: number) {
     }
   }
 
+  suit.hollow?.hold(suit);
   sane(suit);
 }

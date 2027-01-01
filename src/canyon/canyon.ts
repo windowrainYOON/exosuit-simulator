@@ -12,6 +12,7 @@ import { layRail } from './line';
 import { createRail } from './rail';
 import { solids as railway } from './train';
 import { sunMap } from './shade';
+import { CavePicture, HOLE, loadCave } from './cavepicture';
 import { type Mood, moodOf, setMood } from '../moods';
 import { Rain } from '../city/weather';
 import type { Hour } from '../city/times';
@@ -19,7 +20,7 @@ import type { Weather } from '../city/weather';
 
 type Full = Awaited<ReturnType<typeof createCity>>;
 /** What main.ts needs of a place to fly in. */
-export type Place = Pick<Full, 'feet' | 'lampAt' | 'weather' | 'look' | 'looked' | 'foggy' | 'wet' | 'expose' | 'bright' | 'lite' | 'update' | 'sunAt' | 'background' | 'horizon' | 'sunDir' | 'environment' | 'suit' | 'step' | 'drawn' | 'walls' | 'dispose'> & { haze?: readonly [number, number]; stats: () => { share: number }; /** Both at once (Manhattan). */ setHour?(h: Hour): void; setWeather?(w: Weather): void; /** Another hour and weather (the other maps). */ mood?(h: Hour, w: Weather): Promise<void> };
+export type Place = Pick<Full, 'feet' | 'lampAt' | 'weather' | 'look' | 'looked' | 'foggy' | 'wet' | 'expose' | 'bright' | 'lite' | 'update' | 'sunAt' | 'background' | 'horizon' | 'sunDir' | 'environment' | 'suit' | 'step' | 'drawn' | 'walls' | 'dispose'> & { /** 0..1: how deep in the cave. */ deep?: number; haze?: readonly [number, number]; stats: () => { share: number }; /** Both at once (Manhattan). */ setHour?(h: Hour): void; setWeather?(w: Weather): void; /** Another hour and weather (the other maps). */ mood?(h: Hour, w: Weather): Promise<void> };
 export type Quality = 'high' | 'low' | 'lite';
 /** grid: squares a side of a piece; leaf: m, the smallest piece; near: a piece is split closer than this many times its size; loose: m to the last stone, to the last bush; fine: m to the last fully shaped stone. */
 const LEVEL = {
@@ -53,7 +54,7 @@ export const canyonLand = () => (kept ??= loadLand(url('height.bin.gz'), gunzipS
 
 export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality, hour: Hour, weather: Weather): Promise<Place & { rocks: (l: { x: number; y: number; z: number; size: number; yaw: number; roll: number }[]) => void; solids: (x: number, z: number, r: number, y: number) => { x: number; z: number; hx: number; hz: number; h: number; y0?: number }[] }> {
   let mood: Mood = moodOf('canyon', hour, weather); const Q = { ...LEVEL[quality] }, low = quality !== 'high', tail = low ? '-low' : '', root = new THREE.Group(), dead: (() => void)[] = [];
-  const [land, light, rockA, rockB, stoneA, stoneB, bushA, stoneBin] = await Promise.all([canyonLand(), picture(`light${tail}.webp`), layers(`rock-a${tail}.webp`, Q.rock, true), layers(`rock-b${tail}.webp`, Q.rock, false), flat('stones-a.webp', true), flat('stones-b.webp', false), flat(`shrubs${tail}.webp`, true), fetch(url('stones.bin')).then((r) => r.arrayBuffer())]);
+  const [caveFile, land, light, rockA, rockB, stoneA, stoneB, bushA, stoneBin] = await Promise.all([loadCave(), canyonLand(), picture(`light${tail}.webp`), layers(`rock-a${tail}.webp`, Q.rock, true), layers(`rock-b${tail}.webp`, Q.rock, false), flat('stones-a.webp', true), flat('stones-b.webp', false), flat(`shrubs${tail}.webp`, true), fetch(url('stones.bin')).then((r) => r.arrayBuffer())]);
   // ---------------------------------------------------------------- light and river, seen from above
   const M = light.naturalWidth, step = land.n / M, sunB = bytes(light, 0, M), skyB = bytes(light, M, M), wetB = bytes(light, M * 2, M), map = new Uint8Array(M * M * 4), wet = new Uint8Array(M * M);
   for (let j = 0, k = 0; j < M; j++) for (let i = 0; i < M; i++, k++) {
@@ -78,9 +79,10 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
   }
   dead.push(() => { for (const m of [dome, under]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } envRT?.dispose(); [skyRT, landT, wetT, strataT, rockA, rockB, stoneA, stoneB, bushA].forEach((t) => t.dispose()); });
   // ---------------------------------------------------------------- materials
-  Object.assign(U, { uCast: { value: null }, uCastM: { value: new THREE.Matrix4() }, uCastS: { value: new THREE.Vector2(1 / 4096, 0.05) }, uLand: { value: landT }, uWet: { value: wetT }, uStrata: { value: strataT }, uMap: { value: new THREE.Vector4(1 / land.size, (ORIGIN[0] + 0.5) / land.n, (ORIGIN[1] + 0.5) / land.n, 0) }, uSuit: { value: new THREE.Vector4(0, -99, 0, 0) }, uHead: { value: new THREE.Vector4(0, -99, 0, 0) }, uTime: U0.uTime, uSky: { value: skyRT.texture }, uRockA: { value: rockA }, uRockB: { value: rockB } });
+  Object.assign(U, HOLE, { uCast: { value: null }, uCastM: { value: new THREE.Matrix4() }, uCastS: { value: new THREE.Vector2(1 / 4096, 0.05) }, uLand: { value: landT }, uWet: { value: wetT }, uStrata: { value: strataT }, uMap: { value: new THREE.Vector4(1 / land.size, (ORIGIN[0] + 0.5) / land.n, (ORIGIN[1] + 0.5) / land.n, 0) }, uSuit: { value: new THREE.Vector4(0, -99, 0, 0) }, uHead: { value: new THREE.Vector4(0, -99, 0, 0) }, uTime: U0.uTime, uSky: { value: skyRT.texture }, uRockA: { value: rockA }, uRockB: { value: rockB } });
   sky(); shine();
   const landM = new THREE.ShaderMaterial({ name: 'canyon', vertexShader: S.LAND_VERT, fragmentShader: S.landFrag(!low), uniforms: U }); dead.push(() => landM.dispose());
+  const cave = caveFile ? new CavePicture(caveFile, U, !low) : null; if (cave) { scene.add(cave.root); dead.push(() => { scene.remove(cave.root); cave.dispose(); }); }
   // ---------------------------------------------------------------- the land in squares
   const squares = new Squares(root, land, landM, Q), ground = squares.look;
   // ---------------------------------------------------------------- loose rock and bushes
@@ -128,7 +130,7 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
   /** What of it main.ts reads. */
   const seen = () => ({ foggy: false, wet: mood.wet, expose: mood.expose, bright: mood.bright, environment: envRT!.texture as THREE.Texture, suit: mood.suit, haze: mood.haze });
   const me = {
-    feet: [new THREE.Vector4(), new THREE.Vector4()], lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, ...seen(),
+    feet: [new THREE.Vector4(), new THREE.Vector4()], deep: 0, lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, ...seen(),
     async mood(h: Hour, w: Weather) {
       const was = mood; mood = moodOf('canyon', h, w); if (mood === was) return; setMood(U, mood); sunDir.set(...mood.sun).normalize(); sky(); Object.assign(me, seen()); if (mood.sun.every((v, i) => v === was.sun[i])) return;
       shine(); const n = ++asked; rail?.dispose(); rail = null; U.uCast.value = blank; const made = await createRail(renderer, root, land, U, (x, y, z) => sunAt({ x, y, z }), quality); if (n !== asked || gone) { made.dispose(); return; } rail = made; jumped = true; // (the light is baked into its shapes)
@@ -137,6 +139,7 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
     sunAt, background: skyRT.texture, horizon, sunDir, step: () => 0, drawn: () => false, walls() {}, stats: () => ({ share: 1, pieces: squares.pieces, shown: root.children.filter((m) => m.visible).length, stones: parts.map((p) => (p.m.geometry as THREE.InstancedBufferGeometry).instanceCount), bushes: bushG.instanceCount }),
     update(dt: number, camera: THREE.PerspectiveCamera, suit: { pos: THREE.Vector3; vel: THREE.Vector3 }) {
       U.uTime.value = (U.uTime.value + dt) % 3600; const s = suit as Suit; if (s.q) { head.set(0, 0.2, 0).applyQuaternion(s.q).add(s.pos); U.uHead.value.set(head.x, head.y, head.z, 0); head.set(0, -1.35, 0).applyQuaternion(s.q).add(s.pos); U.uSuit.value.set(head.x, head.y, head.z, 0); }
+      if (cave && s.q) { head.set(0, 0.12, 0.3).applyQuaternion(s.q).add(s.pos); cave.update(dt, camera, s.pos, s.indoors, head); root.visible = cave.outside; me.deep = cave.deep; camera.getWorldDirection(head); me.lampAt[0].set(s.pos.x - head.x * 1.5, s.pos.y + 1.3, s.pos.z - head.z * 1.5, 0.22 * cave.deep); if (!cave.outside) return; }
       eye.copy(camera.position).addScaledVector(suit.vel, first ? 0 : 0.5); const jump = first || eye.distanceTo(last) > 400 && last.x < 1e8 && suit.vel.length() < 5; ground(eye, jump ? Infinity : low ? 4 : 5); if (last.distanceTo(eye) > (low ? 9 : 12)) scatter(eye, jump ? 1e9 : low ? 2 : 4); first = false; rail?.update(dt, camera, jump || jumped); jumped = false;
       if (mood.rain && !rain) { rain = new Rain({ ...U, uAir: { value: horizon }, uLights: { value: 0 }, uLampAt: { value: me.lampAt } }, low ? 6000 : 12000, 0); root.add(rain.root); } if (rain) { rain.root.visible = mood.rain > 0; if (mood.rain) rain.update(dt, camera, renderer.domElement.height); }
     },

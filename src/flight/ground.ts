@@ -15,6 +15,7 @@ export function groundStep(suit: State, inp: Input, dt: number) {
   let launch = false;
   if (inp.to > 0.5) {
     if (!suit.jumping && !suit.toSpent) suit.launchT += dt;
+    if (suit.indoors && suit.launchT >= cfg.takeoffHold) { suit.lowRoof = suit.toSpent = true; suit.launchT = 0; }
     if (suit.launchT >= cfg.takeoffHold) { launch = suit.toSpent = true; suit.launchT = 0; }
   } else {
     if (suit.launchT > 0) { suit.jumping = suit.jumped = true; suit.vel.y = cfg.jumpSpeed; suit.launchT = 0; }

@@ -1,5 +1,6 @@
 // The map: where he is, where the missions begin, what is still to do in the one being flown. A picture of the land made once when it is first opened.
 import type { Suit } from './flight';
+import { den, MOUTH, outward, ROOMS } from './canyon/cave';
 import type { RaceMap, Run } from './race';
 import { COURSES, type Course, medal, readBest } from './race';
 import type { Story } from './storyui';
@@ -42,10 +43,10 @@ export class MapUI {
   private get area() { return AREA[this.h.map as RaceMap]; }
   private clamp() { const a = this.area; this.cx = Math.max(a[0], Math.min(a[2], this.cx)); this.cz = Math.max(a[1], Math.min(a[3], this.cz)); }
   private get fit() { const a = this.area; return Math.min(this.cv.clientWidth / (a[2] - a[0]), this.cv.clientHeight / (a[3] - a[1])); }
-  private zoom(f: number) { this.k = Math.max(this.fit * 0.95, Math.min(this.h.map === 'sky' ? 8 : 1.2, this.k * f)); this.clamp(); }
+  private zoom(f: number) { this.k = Math.max(this.fit * 0.95, Math.min(this.h.map === 'sky' ? 8 : den.now ? 5 : 1.2, this.k * f)); this.clamp(); }
   show(v: boolean) {
     if (v === this.open || !this.area) return; this.open = v; this.board.hidden = !v; if (!v) { this.fingers.clear(); this.h.pause(this.was); return; }
-    this.was = this.h.paused(); this.h.pause(true); this.base ??= this.paint(); this.sel = this.h.story.target?.id ?? null; const a = this.area; this.cx = (a[0] + a[2]) / 2; this.cz = (a[1] + a[3]) / 2; this.k = this.fit; this.fill(); this.draw();
+    this.was = this.h.paused(); this.h.pause(true); this.base ??= this.paint(); this.sel = this.h.story.target?.id ?? null; const a = this.area; this.cx = (a[0] + a[2]) / 2; this.cz = (a[1] + a[3]) / 2; this.k = this.fit; if (this.h.suit.indoors) { const p = outward(62, 8); this.cx = p[0]; this.cz = p[1]; this.k = Math.min(5, Math.min(this.cv.clientWidth, this.cv.clientHeight) / 150); } this.fill(); this.draw();
   }
   private fill() {
     const s = this.side, r = this.h.run(), g = this.h.story.target; s.textContent = ''; const head = E(s, 'div', 'head'); E(head, 'h2', '', '지도'); const x = E(head, 'button', '', '닫기'); x.addEventListener('click', () => this.show(false)); let first: HTMLElement = x;
@@ -87,6 +88,12 @@ export class MapUI {
     const r = this.h.rail(); if (r.length) { g.beginPath(); r.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo']((x - x0) / m, (z - z0) / m)); g.strokeStyle = 'rgba(20, 16, 12, 0.85)'; g.lineWidth = 3; g.stroke(); g.setLineDash([4, 4]); g.strokeStyle = '#efe6d2'; g.lineWidth = 1.4; g.stroke(); g.setLineDash([]); }
     return c;
   }
+  private plan: { c: HTMLCanvasElement; m: number; u0: number; v0: number } | null = null;
+  /** The floor of the cave, one point for every 0.25 m. */
+  private cave() {
+    const w = den.now!.walk, c = document.createElement('canvas'); c.width = w.nu; c.height = w.nv; const g = c.getContext('2d')!, im = g.createImageData(w.nu, w.nv);
+    for (let i = 0; i < w.nu; i++) for (let j = 0; j < w.nv; j++) { const o = i * w.nv + j, k = (j * w.nu + i) * 4, open = w.roof[o] > 24, free = w.way[o] > 1; im.data.set(open ? (free ? [206, 176, 138, 255] : [120, 98, 76, 255]) : [30, 20, 14, 150], k); } g.putImageData(im, 0, 0); return { c, m: w.s, u0: w.u, v0: w.v };
+  }
   /** Once per picture while it is open. */
   update(dt: number) { if (this.open) { this.t += dt; this.draw(); } }
   private draw() {
@@ -94,11 +101,15 @@ export class MapUI {
     const g = cv.getContext('2d')!, a = this.area, [px, py] = this.to(a[0], a[1]); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#0a141c'; g.fillRect(0, 0, w, H); g.imageSmoothingQuality = 'high'; g.drawImage(this.base, px, py, (a[2] - a[0]) * this.k, (a[3] - a[1]) * this.k);
     g.textAlign = 'center'; g.textBaseline = 'middle'; const word = (t: string, x: number, y: number, col: string, f = 13) => { g.font = `600 ${f}px system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`; g.lineWidth = 3.5; g.strokeStyle = 'rgba(0, 0, 0, 0.8)'; g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); };
     for (const [t, x, z] of NAMES[this.h.map] ?? []) { const p = this.to(x, z); word(t, p[0], p[1], 'rgba(255, 255, 255, 0.8)', 12); }
+    if (den.now && this.k > 0.9) { // the base in the rock, from above
+      this.plan ??= this.cave(); const q = this.to(...outward(this.plan.u0, this.plan.v0)), A = MOUTH.a, m = this.plan.m * this.k, S = Math.sin(A), C = Math.cos(A); g.save(); g.transform(S * m, C * m, -C * m, S * m, q[0], q[1]); g.drawImage(this.plan.c, 0, 0); g.restore();
+      for (const r of ROOMS) { const p = this.to(...outward(...r.at)); word(r.name, p[0], p[1], '#ffe2b0', 12); }
+    } else if (den.now && this.k > 0.25) { const p = this.to(...outward(0, 0)); word('동굴 기지', p[0], p[1], '#ffe2b0', 12); }
     const train = this.h.train(); if (train) { const p = this.to(...train); g.fillStyle = '#ffb347'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath(); g.rect(p[0] - 9, p[1] - 5, 18, 10); g.fill(); g.stroke(); word('열차', p[0], p[1] - 14, '#ffb347', 12); }
     const s = this.h.suit.pos, me = this.to(s.x, s.z), r = this.h.run(), beat = 0.5 + 0.5 * Math.sin(this.t * 4); let goal: [number, number] | null = null;
     if (r && !r.done && !r.failed) {
       const way = r.c.m.course!; if (r.c.kind !== 'search' && !way[0].live) { g.beginPath(); g.moveTo(...me); for (const q of way.slice(r.gate)) g.lineTo(...this.to(q.x, q.z)); g.strokeStyle = 'rgba(127, 255, 159, 0.55)'; g.lineWidth = 2; g.stroke(); }
-      for (let i = way.length - 1; i >= r.gate; i--) { const q = way[i], now = i === r.gate; if (q.live && !now) continue; if (r.c.kind === 'search') { const p = this.to(...about(q.x, q.z)); g.beginPath(); g.arc(p[0], p[1], Math.max(9, NEARBY * this.k), 0, 7); g.fillStyle = now ? `rgba(255, 210, 74, ${0.25 + 0.2 * beat})` : 'rgba(255, 210, 74, 0.13)'; g.fill(); g.strokeStyle = '#ffd24a'; g.lineWidth = now ? 2.5 : 1.2; g.stroke(); word(String(i + 1), p[0], p[1], '#fff', 13); if (now) goal = p; }
+      for (let i = way.length - 1; i >= r.gate; i--) { const q = way[i], now = i === r.gate; if (q.live && !now || (r.comb && !r.comb.shown)) continue; if (r.c.kind === 'search') { const p = this.to(...about(q.x, q.z)); g.beginPath(); g.arc(p[0], p[1], Math.max(9, NEARBY * this.k), 0, 7); g.fillStyle = now ? `rgba(255, 210, 74, ${0.25 + 0.2 * beat})` : 'rgba(255, 210, 74, 0.13)'; g.fill(); g.strokeStyle = '#ffd24a'; g.lineWidth = now ? 2.5 : 1.2; g.stroke(); word(String(i + 1), p[0], p[1], '#fff', 13); if (now) goal = p; }
         else { const p = this.to(q.x, q.z), R = now ? 8 + 2 * beat : 4; g.beginPath(); g.arc(p[0], p[1], R, 0, 7); g.fillStyle = now ? '#7fff9f' : 'rgba(200, 235, 255, 0.85)'; g.fill(); if (now) goal = p; } }
     } else {
       this.here.forEach((c, i) => { const p = this.to(c.m.start.at![0], c.m.start.at![1]), on = this.sel === c.id, next = this.h.story.target === c; if (next) goal = p; g.beginPath(); g.arc(p[0], p[1], (on ? 14 : 11) + (next ? 2 * beat : 0), 0, 7); g.fillStyle = next ? '#ffd24a' : on ? '#7fff9f' : '#12303c'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.font = '700 13px system-ui'; g.fillStyle = next || on ? '#062014' : '#fff'; g.fillText(String(i + 1), p[0], p[1] + 0.5); if (on) word(c.name, p[0], p[1] - 24, '#fff', 14); });

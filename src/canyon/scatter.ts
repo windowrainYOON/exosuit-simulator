@@ -1,4 +1,5 @@
 // Loose rock and bushes: where they lie. Pure, the same every time; cells of 64 m, filled when one comes near.
+import { offPad } from './cave';
 import { type CanyonLand, random } from './land';
 
 export const CELL = 64, KINDS = 4; // boulders; bushes: 0..2 green, 3 dry
@@ -9,7 +10,7 @@ export interface Cell { stones: Stone[]; bushes: Bush[] }
 
 export function fillCell(land: CanyonLand, ci: number, cj: number): Cell {
   const stones: Stone[] = [], bushes: Bush[] = [];
-  const clear = (x: number, z: number, m: number) => { const n = land.bed?.(x, z); return !n || n[0] > m; };
+  const clear = (x: number, z: number, m: number) => { const n = land.bed?.(x, z); return (!n || n[0] > m) && offPad(x, z) > m * 0.25; };
   const at = (k: number) => { const x = (ci + random(ci, cj, k)) * CELL, z = (cj + random(ci, cj, k + 1)) * CELL, y = land.at(x, z), gx = (land.at(x + 1.5, z) - land.at(x - 1.5, z)) / 3, gz = (land.at(x, z + 1.5) - land.at(x, z - 1.5)) / 3; return { x, y, z, gx, gz, g: Math.hypot(gx, gz) }; };
   for (let i = 0; i < 60; i++) {
     const k = i * 8, r = random(ci, cj, k + 2), p = at(k); if (land.water(p.x, p.z) || p.g > 1.15 || !clear(p.x, p.z, 5.5)) continue;

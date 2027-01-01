@@ -35,6 +35,7 @@ export class State {
   softLanded = false; // true for the step a gentle touchdown happens
   onGround = false;
   desk: Desk | null = null; // set by the host while mouse and keys fly (desk.ts); null: the two sticks
+  hollow: { hold(s: State): void } | null = null; indoors = false; barred = false; lowRoof = false; // set by the host: a cave with its walls and roof (canyon/cave.ts); he is in it: then only on foot; true for the step he flew against its gate / would have taken off in it
   land: Land | null = null; // set by the host: hills and cliffs instead of flat ground at 0
   wind: Vector3 | null = null; // set by the host: he flies beside an airliner, in air that comes from ahead (carried.ts); then only cruise
   skin: ((x: number, z: number) => number | null) | null = null; // its top side: height there
@@ -109,7 +110,7 @@ export class State {
     this.w.set(0, 0, 0);
     this.heading = this.look = this.lastLook = 0; this.follow = this.faceLook = false;
     this.mode = 'hover'; this.stopV0 = this.stopA = this.rolling = this.slowT = 0; this.autoLand = this.fromFast = false;
-    this.stun = 0; this.cling = this.gripLatch = this.armLatch = false; this.freeAt = this.calmT = 0;
+    this.indoors = false; this.stun = 0; this.cling = this.gripLatch = this.armLatch = false; this.freeAt = this.calmT = 0;
     this.throttle = 0;
     this.pitchLatch = false;
     this.vsCmd = 0;

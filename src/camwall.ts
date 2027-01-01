@@ -42,6 +42,7 @@ export class CameraWalls {
   readonly solids: Solid[] = [];
   floor = 0;
   /** Hills instead of a flat floor. */ ground: ((x: number, z: number) => number) | null = null;
+  /** A cave: m from rock and roof, minus = in it. */ hollow: ((x: number, y: number, z: number) => number) | null = null;
   /** 0..1: how far it is pulled in; m moved aside; 1 = the suit is fully drawn. */
   pull = 0; readonly side = new THREE.Vector3(); alpha = 1;
   /** Pivot, wanted offset, target. */
@@ -52,6 +53,7 @@ export class CameraWalls {
   dist(x: number, y: number, z: number, far = 4): number {
     let best = Math.min(far, y - this.floor); const G = this.ground;
     if (G) { const h = y - G(x, z); best = Math.min(far, h > 12 ? h * 0.35 : h / Math.hypot(1, (G(x + 0.4, z) - G(x - 0.4, z)) / 0.8, (G(x, z + 0.4) - G(x, z - 0.4)) / 0.8)); }
+    if (this.hollow) best = Math.min(best, this.hollow(x, y, z));
     for (const s of this.solids) {
       const bx = x < s.x0 ? s.x0 - x : x > s.x1 ? x - s.x1 : 0, bz = z < s.z0 ? s.z0 - z : z > s.z1 ? z - s.z1 : 0, dy = y > s.y1 ? y - s.y1 : y < s.y0 ? s.y0 - y : Math.max(s.y0 - y, y - s.y1);
       if (bx >= best || bz >= best || dy >= best) continue;
@@ -92,6 +94,7 @@ export class CameraWalls {
   private in(s: Solid, x: number, y: number, z: number) { return y > s.y0 && y < s.y1 && x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1 && (!s.rings || planar(x, z, s.rings) < 0); }
   /** 0..1: may the camera stand in the wall behind the suit? `got` = where the line meets it. */
   private clear(pivot: THREE.Vector3, off: THREE.Vector3, got: number, D: number): number {
+    if (this.hollow) return 0;
     const e = 0.02, n = this.n.copy(pivot).addScaledVector(off, got), x = n.x, y = n.y, z = n.z;
     const gx = this.dist(x + e, y, z) - this.dist(x - e, y, z), gy = this.dist(x, y + e, z) - this.dist(x, y - e, z), gz = this.dist(x, y, z + e) - this.dist(x, y, z - e), l = Math.hypot(gx, gy, gz);
     if (l < 1e-6 || Math.abs(gy) > 0.3 * l) return 0;

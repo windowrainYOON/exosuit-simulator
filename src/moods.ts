@@ -74,7 +74,7 @@ export const FIRST_MOOD: Record<string, [Hour, Weather]> = { manhattan: ['gold',
 /** The hour and weather of each mission, by its id. */
 export const MOOD: Record<string, [Hour, Weather]> = {
   midtown: ['day', 'clear'], skyline: ['gold', 'clear'], alarm: ['dusk', 'rain'], alley: ['night', 'rain'], trace: ['night', 'clear'], square: ['night', 'clear'],
-  river: ['day', 'clear'], creek: ['gold', 'clear'], low: ['dusk', 'clear'], patrol: ['night', 'clear'], distress: ['day', 'fog'], escort: ['gold', 'clear'], rocks: ['day', 'rain'], train: ['dusk', 'clear'], deliver: ['day', 'clear'], bridges: ['gold', 'clear'],
+  river: ['day', 'clear'], creek: ['gold', 'clear'], low: ['dusk', 'clear'], cave: ['gold', 'clear'], patrol: ['night', 'clear'], distress: ['day', 'fog'], escort: ['gold', 'clear'], rocks: ['day', 'rain'], train: ['dusk', 'clear'], deliver: ['day', 'clear'], bridges: ['gold', 'clear'],
   signs: ['day', 'fog'], town: ['gold', 'clear'], nest: ['dusk', 'clear'], fence: ['night', 'fog'],
   skyring: ['day', 'clear'], skycheck: ['day', 'clear'], skydrop: ['gold', 'clear'], skyace: ['gold', 'clear'], skyguard: ['dusk', 'clear'], skydeck: ['night', 'clear'],
 };

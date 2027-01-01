@@ -18,6 +18,7 @@ export type SoundState = {
   slow: number; // 1 = real time
   rain: number; // 0..1
   place?: Place; water?: number; // where it is; canyon: m to the river
+  inside?: number; // canyon: 0..1, how deep in the cave base
   train?: [away: number, speed: number]; // canyon: m to the nearest car, m/s
 };
 export type Place = 'city' | 'canyon' | 'ruins' | 'sky';
@@ -30,7 +31,9 @@ export const PLACES: Record<Place, { only: string[]; every: [number, number]; ca
   sky: { only: [], every: [0, 0], calls: [] },
   ruins: { only: ['hollow', 'crow', 'creak1', 'creak2', 'clang'], every: [6, 16], calls: [['crow', 1.2, 0.3], ['creak1', 1, 0.42], ['creak2', 1, 0.42], ['clang', 0.7, 0.36]] },
 };
-export const loads = (n: string, place: Place) => PLACES[place].only.includes(n) || !Object.values(PLACES).some((p) => p.only.includes(n));
+/** What is heard in the cave base, out of the dead town. */
+export const CAVE = { loads: ['hollow', 'creak1', 'creak2'], calls: [['creak1', 1, 0.3], ['creak2', 1, 0.3]] as [Shot, number, number][] };
+export const loads = (n: string, place: Place) => PLACES[place].only.includes(n) || (place === 'canyon' && CAVE.loads.includes(n)) || !Object.values(PLACES).some((p) => p.only.includes(n));
 type Loop = (typeof LOOPS)[number]; export type Shot = (typeof SHOTS)[number];
 const cl = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), up = (x: number, a: number, b: number) => { const q = cl((x - a) / (b - a)); return q * q * (3 - 2 * q); };
 /** Mix: everything against the engines at full thrust = 1. */
@@ -47,13 +50,13 @@ export function layers(s: SoundState, spool: number) {
   const falling = s.mode === 'fall', walks = s.mode === 'ground', load = cl(spool / 3.2), on = falling ? 0 : walks ? 0.12 : 1, v = s.speed;
   const loud = walks ? 0.5 * (s.back ?? 0) : falling ? 0 : 0.16 + 0.84 * load ** 0.8, near = up(v, 12, 95);
   const low = 1 - up(s.height, 3, 260), engines = Math.max(loud, near), duck = 1 - 0.65 * engines; // the city under one's own noise
-  const place = s.place ?? 'city', town = place === 'city' ? 1 : 0, gorge = place === 'canyon' ? 1 : 0, shells = place === 'ruins' ? 1 : 0;
+  const place = s.place ?? 'city', town = place === 'city' ? 1 : 0, deep = s.inside ?? 0, gorge = place === 'canyon' ? 1 - 0.95 * deep : 0, shells = place === 'ruins' ? 1 : place === 'canyon' ? 0.75 * deep : 0;
   const wet = river(s.water ?? Infinity), tr = s.train ? 1 / (1 + (s.train[0] / 55) ** 1.5) : 0, run = s.train ? cl(s.train[1] / 40) : 0;
   return {
     thrust: { g: MIX.engine * loud, r: 0.82 + 0.3 * load + 0.1 * near, f: 380 + 4600 * load ** 1.4 + 900 * near },
     reactor: { g: MIX.engine * (0.1 * on + 0.38 * load * on), r: 0.8 + 0.34 * load + 0.16 * near, f: 2400 },
     turbine: { g: MIX.engine * 0.17 * on * up(spool, 0.6, 3), r: 0.72 + 0.5 * load + 0.22 * near, f: 5200 },
-    wind: { g: MIX.air * (0.1 + 0.5 * up(v, 3, 30) * (1 - 0.6 * near) + 0.18 * up(s.height, 30, 400)), r: 0.95 + 0.45 * up(v, 5, 60), f: 700 + 60 * v },
+    wind: { g: MIX.air * (1 - 0.9 * deep) * (0.1 + 0.5 * up(v, 3, 30) * (1 - 0.6 * near) + 0.18 * up(s.height, 30, 400)), r: 0.95 + 0.45 * up(v, 5, 60), f: 700 + 60 * v },
     rush: { g: MIX.air * 1.15 * up(v, 14, 110) * (1 + 0.5 * s.flaps), r: 0.72 + 0.55 * up(v, 20, 180) - 0.12 * s.flaps, f: 500 + 26 * v },
     city: { g: town * MIX.city * (0.16 + 0.84 * low) * (0.35 + 0.65 * s.built) * duck, r: 1, f: 350 + 9000 * low ** 2 },
     traffic: { g: town * MIX.city * 0.75 * (1 - up(s.height, 2, 90)) * s.built * duck, r: 1, f: 500 + 8000 * (1 - up(s.height, 0, 70)) },
@@ -115,7 +118,7 @@ export class Sound {
   private callT = 4; private lastCall = '';
   /** Birds, crows, creaking steel: one now and then, from somewhere around, not twice the same in a row; the louder one flies, the less of it. */
   private calls(s: SoundState, dt: number, at: number) {
-    const { every: [a, b], calls } = PLACES[this.place]; if (!calls.length || (this.callT -= dt) > 0) return;
+    const { every: [a, b] } = PLACES[this.place], calls = (s.inside ?? 0) > 0.3 ? CAVE.calls : PLACES[this.place].calls; if (!calls.length || (this.callT -= dt) > 0) return;
     this.callT = a + Math.random() * (b - a); const quiet = (1 - up(s.speed, 25, 80)) * (1 - 0.7 * cl(this.spool / 3.2)) * (1 - up(s.height, 60, 350)); if (quiet < 0.08) return;
     const c = calls.filter((x) => x[0] !== this.lastCall); let r = Math.random() * c.reduce((q, x) => q + x[1], 0); const p = c.find((x) => (r -= x[1]) < 0) ?? c[0]; this.lastCall = p[0];
     this.play(p[0], { g: p[2] * (0.5 + 0.5 * quiet), d: 10 + Math.random() * 60, pan: Math.random() * 1.6 - 0.8, r: 0.92 + Math.random() * 0.16, at });

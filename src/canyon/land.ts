@@ -1,6 +1,7 @@
 // The land of the canyon: how high it is anywhere, how steep, where the river is. Pure (no scene), the same for the picture and for the flight.
 // Real elevations (6 m a sample, scripts/canyon/land.py); in between a smooth surface, on steep ground broken into ledges and ribs of rock.
 // Past the edge the land goes on mirrored, so it never ends. y = 0 is the river where the flight starts; x east, z south.
+import { laid as gate } from './cave';
 import type { Land } from '../flight/world';
 
 export const ORIGIN = [1080, 1061] as const; // the sample at x = z = 0
@@ -48,7 +49,7 @@ export class CanyonLand implements Land {
     return row(j - 1) * b * (-0.5 + b * (1 - 0.5 * b)) + row(j) * (1 + b * b * (-2.5 + 1.5 * b)) + row(j + 1) * b * (0.5 + b * (2 - 1.5 * b)) + row(j + 2) * b * b * (-0.5 + 0.5 * b);
   }
   /** m above the river at the start. What one stands on and flies into. */
-  at(x: number, z: number) { return this.bed ? this.laid(x, z, this.bare(x, z)) : this.bare(x, z); }
+  at(x: number, z: number) { const y = this.bed ? this.laid(x, z, this.bare(x, z)) : this.bare(x, z); return gate(x, z, y); }
   private bare(x: number, z: number) {
     const s = this.soft(this.rock, x, z); if (s < 0.004) return this.smooth(x, z) + (this.water(x, z) ? 0 : 0.12 * noise(x * 0.31, z * 0.31));
     const wx = noise(x * 0.085, z * 0.085) + 0.5 * noise(x * 0.23 + 9, z * 0.23), wz = noise(x * 0.085 + 40, z * 0.085 + 17) + 0.5 * noise(x * 0.23, z * 0.23 + 31);

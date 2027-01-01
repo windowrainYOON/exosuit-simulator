@@ -5,6 +5,7 @@ import { BRIDGES, DELIVER, ESCORT, ROCKS } from './railjobs';
 import { CHASE, type Course } from './race';
 import { crew } from './sky/missions';
 import { STAY } from './stay';
+import { COMB } from './canyon/comb';
 import { FLOW_RINGS, GUARD, PREY, RESCUE } from './sky/jobs';
 
 export type Level = 'easy' | 'normal' | 'hard';
@@ -24,6 +25,8 @@ const TUNE = [
   t(BRIDGES, 'v', 30, 43), t(ROCKS, 'v', 17, 28), t(ROCKS, 'at', ROCKS.at.map(([s, n]) => [s, Math.max(1, n - 1)]), ROCKS.at.map(([s, n]) => [s, n + 1])),
   // the night at the square
   t(STAY, 'long', 110, 220), t(STAY, 'give', 30, 18), t(STAY, 'near', 20, 10), t(STAY, 'grab', 9, 4), t(STAY, 'rise', 1.1, 2.2),
+  // the empty base
+  t(COMB, 'hold', 0.5, 1.6), t(COMB, 'load', 3, 8), t(COMB, 'near', 3.2, 2.2), t(COMB, 'show', 22, 9), t(COMB, 'hear', 90, 45),
   // above the clouds
   t(GUARD, 'waves', [1, 2, 2, 2], [3, 3, 4, 5]), t(GUARD, 'v', 14, 21), t(GUARD, 'most', 7, 3),
   t(RESCUE, 'n', 3, 7), t(RESCUE, 'come', 9, 5.5), t(RESCUE, 'back', 10, 6.5), t(RESCUE, 'take', 17, 10), t(RESCUE, 'set', 19, 12), t(RESCUE, 'side', 1.6, 3.4),

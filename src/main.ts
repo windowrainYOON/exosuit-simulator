@@ -25,6 +25,10 @@ import { traffic as trainNow } from './canyon/train';
 import { HOME as HOMES, LocalDrones, manner } from './drones/local';
 import { JobView } from './jobview';
 import { canyonLand, createCanyon, type Place } from './canyon/canyon';
+import { den, MOUTH, over as overCave } from './canyon/cave';
+import { loadCave } from './canyon/cavepicture';
+import { COMB } from './canyon/comb';
+import { CombView } from './combview';
 import { ride, traffic } from './canyon/train';
 import { SITES, survey } from './ruins/sites';
 import { createRuins, ruinsPlan } from './ruins/ruins';
@@ -137,7 +141,8 @@ let hour: Hour = [params.get('time'), store.get(`hour${OWN}`)].find(isHour) ?? H
 let weather: Weather = [params.get('weather'), store.get(`weather${OWN}`)].find((w): w is Weather => isWeather(w) && skiesOf(mapName).includes(w)) ?? HOME_MOOD[1], setWeather = (w: Weather) => { store.set(`weather${OWN}`, w); lent = null; relight(hour, w); }, wetSkin = () => {};
 let city: Place | null = null, buildCity = async () => {}, oldLook = () => {};
 /** The canyon's land: hills instead of flat ground at 0. */
-const land = mapName === 'canyon' ? await canyonLand() : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
+const within = { now: false }; // he is in the cave base: its floor is the ground there
+const land = mapName === 'canyon' ? (await Promise.all([canyonLand(), loadCave()]))[0] : null, hills = mapName === 'ruins' ? (await ruinsPlan()).land : null, terra = land ?? hills, landY = (x: number, z: number) => (within.now && overCave(x, z) ? MOUTH.y : terra ? terra.at(x, z) : 0); // terra: uneven ground of either kind
 let mapPicture: CanvasImageSource | null = null;
 let air: Sky | null = null, washed = 0, suitSkin: Suit['skin'] = null; // the sky map
 let siteSolids: Building[][] = []; // ruins: the marks of the survey
@@ -269,6 +274,7 @@ for (const b of buildings)
 // Solids for the chase camera (camwall.ts): the drawn outlines where the city has them, else these boxes. Gathered again
 // every few metres, kept in between.
 const camWalls = new CameraWalls(), boxSolid = new Map<Building, Solid>(), camAt = new THREE.Vector3(1e9, 0, 0);
+const caveRoom = (x: number, y: number, z: number) => den.now!.room(x, y, z);
 let camSlots = 0; // walls are gathered again when a tile comes or goes
 function gatherWalls(p: THREE.Vector3, dt: number) {
   camSlots -= dt;
@@ -464,7 +470,7 @@ dbgGroup.visible = false;
 scene.add(dbgGroup);
 
 // --- State & tools ---
-const suit = new Suit();
+const suit = new Suit(); if (den.now) { suit.hollow = den.now; Object.defineProperty(within, 'now', { get: () => suit.indoors }); }
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches; // no extra camera moves when the system asks for calm
 const thrustFeel = new ThrustFeel(); // weight of thrust (camera, flames, body, sound, rumble): FEEL in feel.ts
 let brakeCam = 0; // camera share of the airbrake, eased
@@ -815,6 +821,7 @@ function kill(i: number, by: Kind) {
 function lockIn(range: number, not?: (i: number) => boolean): number | undefined {
   return [...locked].filter((j) => alive(j) && enemies[j].distanceTo(suit.pos) < range && !not?.(j)).sort((a, b) => (aimDist[a] ?? 1e9) - (aimDist[b] ?? 1e9))[0];
 }
+let wasIn = false, noArms = false; // in the cave: a weapon's button is down, told once
 const chased = (i: number) => missiles.some((m) => m.t === i);
 /** BEAM button: aims at a lock in reach and charges; the shot leaves on letting go. No lock: aim mode. side: +1 = left (LT), -1 = right (RT). */
 function fire(side: 1 | -1) {
@@ -1026,7 +1033,7 @@ let man = 0, lead = 0, fovS = 60, lastHeading = 0; // smoothed camera drama stat
 /** The canyon's start: over the river, the red walls ahead. */
 const CANYON = { x: 0, up: 330, z: 0, heading: 2.6 };
 function resetAll() {
-  suit.reset(); pcAnew = true; suit.land = terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9; if (mapName === 'sky') stage(suit, { mode: 'cruise', v: HEAD, y: HOME[1], at: [HOME[0], HOME[2], 0] }, HOME[0], HOME[2]), suit.wind = new THREE.Vector3(0, 0, -HEAD), suit.skin = suitSkin;
+  suit.reset(); pcAnew = true; suit.land = den.now ? { at: landY } : terra; if (hills) suit.pos.y += landY(0, 0); if (land) { suit.pos.set(CANYON.x, landY(CANYON.x, CANYON.z) + CANYON.up, CANYON.z); suit.heading = suit.look = suit.lastLook = CANYON.heading; suit.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), CANYON.heading); } look = null; atkWay = null; moveCam.reset(); hitT = 9; if (mapName === 'sky') stage(suit, { mode: 'cruise', v: HEAD, y: HOME[1], at: [HOME[0], HOME[2], 0] }, HOME[0], HOME[2]), suit.wind = new THREE.Vector3(0, 0, -HEAD), suit.skin = suitSkin;
   snipe = null;
   camOff.set(0, 3, -8);
   camVel.set(0, 0, 0);
@@ -1141,7 +1148,7 @@ function thrustOnset(k: number) {
   if (!suit.launched) navigator.vibrate?.(Math.round(15 + 25 * k)); // a launch has its own
   if (suit.launched || suit.mode !== 'hover') buzz(0.15 + 0.4 * Math.min(k, 1), 0.25, 130); // still while hovering, a climb too
 }
-let walkedWas = false, riverT = 0, riverTurn = 0, riverWant = 1200, riverNear = 1200, hornT = 6; // how near the canyon's river is, as heard
+let barredAt = -1e9, walkedWas = false, riverT = 0, riverTurn = 0, riverWant = 1200, riverNear = 1200, hornT = 6; // how near the canyon's river is, as heard
 function feel(now: number, ratio: number, speed: number) {
   if (audio) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight - landY(suit.pos.x, suit.pos.z);
@@ -1153,10 +1160,11 @@ function feel(now: number, ratio: number, speed: number) {
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, Math.max(airbrake.s, 0.62 * backJet.back.s, 0.5 * backJet.calf.s)),  back: backJet.k, charge: [palm(1), palm(-1)],
-      water: riverNear, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
+      water: riverNear, inside: city?.deep ?? 0, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
     if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
+  if (suit.lowRoof) say('동굴 안에서는 걷거나 뛰기만 할 수 있어요'); else if (suit.barred && now - barredAt > 4000) { barredAt = now; say('착륙장에 내려 걸어 들어가세요'); }
   const act = gamepad()?.vibrationActuator;
   if (suit.braked) {
     buzz(0.3, 0.4, 90); // the hit itself comes with the legs, 0.2 s later
@@ -1343,6 +1351,7 @@ function haulNow(dt: number): Hold | null {
   return carry.shown ? h : null;
 }
 /** The night at Times Square (stay.ts). */
+const combView = den.now ? new CombView(scene, COMB.n) : null;
 const stayView = mapName === 'manhattan' ? new StayView(scene) : null;
 let loadBusy = false, carryTilt = 0;
 const hq0 = new THREE.Quaternion(), hq1 = new THREE.Quaternion(), hv0 = new THREE.Vector3(), hv1 = new THREE.Vector3();
@@ -1703,6 +1712,8 @@ function frame(now: number) {
     pend[sd] += real;
     if (!(sd === 1 ? inp.lt : inp.rt) || pend[sd] >= CHORD || reload.chest > 0 || !chestReady()) { pend[sd] = -1; fire(sd); }
   }
+  if (suit.indoors !== wasIn) document.body.classList.toggle('cave', (wasIn = suit.indoors));
+  if (suit.indoors) { if ((inp.lt > 0 || inp.rt > 0 || inp.rk > 0 || inp.ms > 0) && !noArms) say('동굴 안에서는 무기를 쓸 수 없어요'); noArms = inp.lt > 0 || inp.rt > 0 || inp.rk > 0 || inp.ms > 0; inp.lt = inp.rt = inp.rk = inp.ms = 0; }
   if (inp.rk <= 0 || paused) rkWait = false; else if (!rkWas || (rkWait && reload.rocket <= 0)) { rkWait = reload.rocket > 0; pressRocket(); } // pressed while reloading: aims as soon as it is ready
   rkWas = inp.rk > 0;
   if (inp.ms <= 0 && msWas && !paused) pressMissile(); // on letting go, like every weapon
@@ -2474,7 +2485,7 @@ function frame(now: number) {
   // Out of the walls (camwall.ts): only the position moves, so the aim stays put; the climb camera looks back at the suit.
   if (!fpv) {
     gatherWalls(suit.pos, real);
-    camWalls.floor = suit.water ? WATER_FLOOR : 0; camWalls.ground = terra && !suit.water ? landY : null; if (terra && suit.water) camWalls.floor += landY(suit.pos.x, suit.pos.z);
+    camWalls.hollow = suit.indoors ? caveRoom : null; camWalls.floor = suit.water ? WATER_FLOOR : 0; camWalls.ground = terra && !suit.water ? landY : null; if (terra && suit.water) camWalls.floor += landY(suit.pos.x, suit.pos.z);
     if (camWalls.update(paused ? 0 : real, suit.pos, camera.position, (1 - snipeS) * (1 - atkS)) && Math.max(climbS, vcS) > 0.01) camera.lookAt(tmp.copy(lookP).lerp(suit.pos, Math.max(climbS, vcS)));
     rig.fade(camWalls.fade(real, camera.position, tmp.set(0, 0.25, 0).applyQuaternion(suit.q).add(suit.pos), tmp2.set(0, -1.3, 0).applyQuaternion(suit.q).add(suit.pos), 1 - 0.55 * Math.max(snipeS, atkS))); // (the aiming cameras are close on purpose)
   } else if (camWalls.alpha !== 1) { camWalls.reset(); rig.fade(1); }
@@ -2540,7 +2551,7 @@ function frame(now: number) {
     // Sun on the suit: dimmed in the shadow of a building, over ~0.15 s.
     const lit = city.sunAt(suit.pos);
     sunK += (lit - sunK) * Math.min(1, real * 7);
-    const l = city.suit; sun.intensity = l.sunMin + l.sunAdd * sunK; hemi.intensity = (l.hemiMin + l.hemiAdd * sunK) * (0.75 + 0.25 * sunK); scene.environmentIntensity = l.env * (0.6 + 0.4 * sunK); // in the shade also less to mirror
+    const l = city.suit, dim = 1 - 0.95 * (city.deep ?? 0); sun.intensity = (l.sunMin + l.sunAdd * sunK) * dim; hemi.intensity = (l.hemiMin + l.hemiAdd * sunK) * (0.75 + 0.25 * sunK) * dim; scene.environmentIntensity = l.env * (0.6 + 0.4 * sunK) * dim; // in the shade also less to mirror
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), landY(suit.pos.x, suit.pos.z));
     if (suit.pos.y < 8 && !land) suitObj.position.y += city.step(suit.pos.x, suit.pos.z, real) * (1 - THREE.MathUtils.smoothstep(suit.pos.y - cfg.comHeight, 0.4, 2.5)); // up on the pavement
     sun.target.position.copy(suitObj.position); sun.position.copy(city.sunDir).multiplyScalar(10).add(suitObj.position); sun.target.updateMatrixWorld();
@@ -2558,6 +2569,7 @@ function frame(now: number) {
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
     city.weather(paused ? 0 : real * ts, camera);
+    combView?.update(paused ? 0 : real * ts, race.run?.comb ?? null);
     if (stayView) { const d = stayView.update(paused ? 0 : real * ts, race.run?.stay ?? null, calmMotion, suit.pos), q = (city as { square?: { drop: number } | null }).square; if (q) q.drop = d ?? (stayView.on ? 1 : 0); }
     if (air) { post.heat(calmMotion ? null : air.hot(camera), new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorldInverse), camera, now / 1000); }
     city.look(camera); post.render(scene, camera, now / 1000); city.looked();

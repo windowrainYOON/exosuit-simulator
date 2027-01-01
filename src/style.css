@@ -69,7 +69,7 @@ body.nohud #hudc { display: none; }
 #ob .b { display: flex; gap: 6px; flex: none; }
 #ob button { pointer-events: auto; padding: 0 8px; font: 600 12.5px/1.2 system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; touch-action: manipulation; }
 #ob .c, #ob .a { background: transparent; border-style: dashed; }
-body.quiet .trig, body.quiet .msl { display: none !important; }
+body.quiet .trig, body.quiet .msl, body.cave .trig, body.cave .msl { display: none !important; }
 #ob.task { border-color: #ffd24a; }
 #ob.task .n { color: #ffd24a; }
 #ob.warn { --c: #ffd24a; border-color: rgba(255, 210, 74, 0.8); }

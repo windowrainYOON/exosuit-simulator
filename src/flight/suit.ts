@@ -17,7 +17,7 @@ import { contact, groundAt, wallAhead } from './world';
 export class Suit extends State {
   step(inp: Input, dt = DT) {
     this.hardLanded = false;
-    this.crashed = false;
+    this.crashed = this.barred = this.lowRoof = false;
     this.softLanded = false;
     this.braked = false;
     this.launched = false; this.gripped = this.letGo = false;

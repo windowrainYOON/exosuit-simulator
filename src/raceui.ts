@@ -126,7 +126,7 @@ export class RaceUI {
     if (e === 'seen') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, '들켰습니다'); this.h.tone(196, true); return; }
     if (this.h.story.now(r.c)) { const t = this.h.story.step!.at?.[r.gate]; if (t && !r.done) this.h.story.say(t); }
     this.next(); const i = r.gate - 1, d = this.best ? r.at[i] - this.best.at[i] : null; this.gapT = 2.2; this.g.className = `g ${e === 'miss' || (d !== null && d > 0) ? 'late' : 'early'}`;
-    const note = r.stay?.note; if (note !== undefined) this.g.className = note.startsWith('늦') ? 'g late' : 'g early'; this.put(this.g, note !== undefined ? note : `${e === 'miss' ? `놓침 +${RULE.penalty}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
+    const note = r.stay?.note ?? r.comb?.note; if (note !== undefined) this.g.className = note.startsWith('늦') ? 'g late' : 'g early'; this.put(this.g, note !== undefined ? note : `${e === 'miss' ? `놓침 +${RULE.penalty}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
     if (r.done) { this.endT = r.stay ? 6 : 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, r.stay ? '새해!' : r.c.kind === 'train' ? '정지!' : r.job && r.c.kind !== 'bridges' ? '성공!' : '완주!'); }
   }
   /** Once per drawn frame. */
@@ -138,7 +138,7 @@ export class RaceUI {
       if (this.wait <= 0) { this.h.tone(880, true); this.gapT = 0.8; }
     } else if (this.gapT > 0) this.gapT -= dt;
     if (this.gapT <= 0) { const up = r.lid !== null && r.seen > 0; this.g.className = up ? 'g late hint' : 'g hint'; this.put(this.g, r.done ? '' : up ? `내려가세요! 들킴 ${Math.round(r.seen * 100)}%` : r.hint); }
-    if (r.c.kind === 'search' && this.wait <= 0 && !r.done && (this.beep -= dt) <= 0) { this.beep = 1.7 - 1.58 * Math.sqrt(r.signal); this.h.tone(r.track.l.scan > 0 ? 1180 : 740 + 260 * r.signal); }
+    { const k = r.comb; if ((r.c.kind === 'search' || (k && k.signal > 0)) && this.wait <= 0 && !r.done && (this.beep -= dt) <= 0) { const q = k ? k.signal : r.signal; this.beep = 1.7 - 1.58 * Math.sqrt(q); this.h.tone((k ? k.hold : r.track.l.scan) > 0 ? 1180 : 740 + 260 * q); } }
     if (r.lid !== null && r.seen > 0 && this.h.suit.pos.y > r.lid && (this.beep -= dt) <= 0) { this.beep = 0.28; this.h.tone(620); }
     if (this.wait <= 0 && !r.done && !r.failed && this.gapT <= 0 && !this.big.hidden) this.big.hidden = true;
     if (this.wait <= 0 && !r.done && !r.failed && r.gate > 0) this.big.hidden = true;

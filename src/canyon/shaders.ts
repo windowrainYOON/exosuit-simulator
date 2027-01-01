@@ -1,5 +1,9 @@
 // The canyon's picture. Light: one low sun (its shadows baked, `uLand`), the sky, the air. Colours in linear light, finished like the city's (three's tone mapping step).
 import { MOOD_GLSL } from '../moods';
+import { PAD } from './cave';
+/** What the land leaves out: the way into the rock (the cave base). uMouth: where, which way; uMouthY: its floor, from where to where, is it there. */
+const HOLE = /* glsl */ `uniform vec4 uMouth, uMouthY;
+bool hole(vec3 P) { vec2 q = P.xz - uMouth.xy; float u = dot(q, uMouth.zw); return uMouthY.w > 0.5 && u > uMouthY.y && u < uMouthY.z && abs(dot(q, vec2(-uMouth.w, uMouth.z))) < ${PAD.half.toFixed(2)} && P.y - uMouthY.x < ${PAD.top.toFixed(2)}; }`;
 export const SUN: [number, number, number] = [-0.89863, 0.29237, 0.32708];
 export const AIR = /* glsl */ `
 ${MOOD_GLSL}
@@ -16,7 +20,7 @@ vec3 air(vec3 c, vec3 P, vec3 eye) {
   return mix(c, heaven(normalize(vec3(v.x, max(v.y, 0.0) * 0.5 + 0.03, v.z))), k);
 }`;
 /** What the land is made of at a height, and how much sun and sky gets to a place. */
-const GROUND = /* glsl */ `
+export const GROUND = /* glsl */ `
 uniform sampler2D uLand, uStrata; uniform vec4 uMap; uniform vec4 uSuit, uHead; uniform float uTime;
 vec4 place(vec2 p) { return texture2D(uLand, p * uMap.x + uMap.yz); } // normal x, z; sun; sky
 vec3 strata(float y) { return texture2D(uStrata, vec2(y / 1700.0 + 0.02, 0.5)).rgb; }
@@ -44,13 +48,14 @@ void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = norma
 export const landFrag = (rich: boolean) => /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
-${AIR}${GROUND}
+${AIR}${GROUND}${HOLE}
 uniform sampler2DArray uRockA, uRockB; uniform sampler2D uWet; uniform samplerCube uSky;
 varying vec3 vP; varying vec3 vN;
 vec3 A(vec2 p, float l) { return texture(uRockA, vec3(p, l)).rgb * 4.0; }
 vec3 B(vec2 p, float l) { return texture(uRockB, vec3(p, l)).rgb; }
 void main() {
 #include <logdepthbuf_fragment>
+  if (hole(vP)) discard;
   vec3 P = vP, V = P - cameraPosition; float d = length(V); V /= d; vec4 L = place(P.xz); vec2 uv = P.xz * uMap.x + uMap.yz;
   vec3 far = vec3(L.x * 2.0 - 1.0, 0.0, L.y * 2.0 - 1.0); far.y = sqrt(max(1.0 - dot(far, far), 0.02)); if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) far = normalize(vN);
   vec3 N = normalize(mix(normalize(vN), far, smoothstep(180.0, 700.0, d))), G = N;
