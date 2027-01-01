@@ -1,6 +1,7 @@
 // Cars under way on the streets of the near tiles: lanes, turns at junctions, lights, keeping their distance. No scene here (traffic.test.ts).
 // Only those around the suit move; one that leaves that circle comes back in somewhere else on its rim, out of sight.
 import { hash3 } from './source';
+import { inSquare, SQUARE } from './squareplan';
 
 /** A street between two junctions: half its width, metres of each end that belong to the junction, x z pairs. */
 export interface Way { half: number; cutA: number; cutB: number; p: ArrayLike<number> }
@@ -44,12 +45,12 @@ export class Traffic {
         const s0 = Math.min(len * 0.45, ca + 1), s1 = Math.max(s0, len - (cb > 0.1 ? cb + 6.4 + LEN / 2 : 0.4)), dx = x[n - 1] - x[n - 2], dz = z[n - 1] - z[n - 2];
         const lane: Lane = { tile, way: tile * 4096 + k, x, z, at, off: Math.abs(c), a, b, s0, s1, stop: cb > 0.1, axis: Math.abs(dx) > Math.abs(dz) ? 0 : 1 };
         mine.push(lane); a.out.push(lane);
-        for (let s = s0 + 6 * this.rnd(); s < s1 - 4; s += 11 + this.rnd() * 6) if (this.rnd() < share * 0.14) this.put(lane, s);
+        for (let s = s0 + 6 * this.rnd(); s < s1 - 4; s += 11 + this.rnd() * 6) { const q = inSquare(x[0], z[0], 40) && Math.abs(x[n - 1] - x[0]) < 40; if (q) s -= 4.6; if (this.rnd() < (q ? SQUARE.cars : share * 0.14)) this.put(lane, s, q); }
       }
     });
   }
-  private put(lane: Lane, s: number) {
-    const code = carCode(this.rnd(), this.rnd()), c: Car = { id: this.ids++, lane, s, v: 6, top: 8.5 + this.rnd() * 3.5, kind: code >> 4, paint: code % 16, x: 0, z: 0, h: 0, next: null, bend: null, bendLen: 0, brake: false, t: 0, run: this.rnd() * 9, steer: 0, dip: 0 };
+  private put(lane: Lane, s: number, cab = false) {
+    const code = cab && this.rnd() < SQUARE.cabs ? 10 : carCode(this.rnd(), this.rnd()), c: Car = { id: this.ids++, lane, s, v: 6, top: 8.5 + this.rnd() * 3.5, kind: code >> 4, paint: code % 16, x: 0, z: 0, h: 0, next: null, bend: null, bendLen: 0, brake: false, t: 0, run: this.rnd() * 9, steer: 0, dip: 0 };
     this.place(c, true); this.cars.push(c);
   }
   remove(tile: number) {

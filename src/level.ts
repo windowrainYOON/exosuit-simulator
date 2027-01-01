@@ -4,6 +4,7 @@ import { RULE } from './rules';
 import { BRIDGES, DELIVER, ESCORT, ROCKS } from './railjobs';
 import { CHASE, type Course } from './race';
 import { crew } from './sky/missions';
+import { STAY } from './stay';
 import { FLOW_RINGS, GUARD, PREY, RESCUE } from './sky/jobs';
 
 export type Level = 'easy' | 'normal' | 'hard';
@@ -21,6 +22,8 @@ const TUNE = [
   t(ESCORT, 'waves', [1, 2, 2, 3, 3], [3, 3, 4, 5, 5]), t(ESCORT, 'hold', 14, 7), t(ESCORT, 'max', 6, 3),
   t(DELIVER, 'v', 6, 10), t(DELIVER, 'set', 0.6, 1.2), t(DELIVER, 'side', 4, 2.6), t(DELIVER, 'high', 6, 4.3), t(DELIVER, 'rel', 10, 7),
   t(BRIDGES, 'v', 30, 43), t(ROCKS, 'v', 17, 28), t(ROCKS, 'at', ROCKS.at.map(([s, n]) => [s, Math.max(1, n - 1)]), ROCKS.at.map(([s, n]) => [s, n + 1])),
+  // the night at the square
+  t(STAY, 'long', 110, 220), t(STAY, 'give', 30, 18), t(STAY, 'near', 20, 10), t(STAY, 'grab', 9, 4), t(STAY, 'rise', 1.1, 2.2),
   // above the clouds
   t(GUARD, 'waves', [1, 2, 2, 2], [3, 3, 4, 5]), t(GUARD, 'v', 14, 21), t(GUARD, 'most', 7, 3),
   t(RESCUE, 'n', 3, 7), t(RESCUE, 'come', 9, 5.5), t(RESCUE, 'back', 10, 6.5), t(RESCUE, 'take', 17, 10), t(RESCUE, 'set', 19, 12), t(RESCUE, 'side', 1.6, 3.4),
@@ -37,5 +40,5 @@ export function levelled(c: Course, l: Level = now): Course {
   if (l === 'normal') return c; const key = `${l} ${c.id}`, had = made.get(key); if (had) return had; const q = COURSE[l];
   const all = c.kind === 'rescue' ? crowd(l) : null, time = q.time * (all ? all.length / c.m.course!.length : 1); // more passengers, more time
   const course = (all ?? c.m.course!).map((g) => ({ ...g, r: g.foes ? g.r : g.r * (g.kind === 'ring' ? q.rings : g.scan ? q.where : q.where), ...(g.foes ? { foes: Math.max(1, Math.min(5, g.foes + q.foes)) } : {}), ...(g.scan ? { scan: g.scan * q.scan } : {}) }));
-  const o: Course = { ...c, m: { ...c.m, course }, medals: c.medals.map((m) => Math.round((m * time) / 5) * 5) as Course['medals'], ...(c.lid ? { lid: c.lid * q.lid } : {}) }; made.set(key, o); return o;
+  const o: Course = { ...c, m: { ...c.m, course }, medals: c.kind === 'stay' ? ([5, 15, 60].map((m) => ({ easy: 110, normal: 160, hard: 220 })[l] + m) as Course['medals']) : c.medals.map((m) => Math.round((m * time) / 5) * 5) as Course['medals'], ...(c.lid ? { lid: c.lid * q.lid } : {}) }; made.set(key, o); return o;
 }

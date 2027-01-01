@@ -48,6 +48,8 @@ import { Eye, glowInAlpha, Post } from './city/post';
 import { isWeather, WEATHER, type Weather } from './city/weather';
 import { LITE, nextStep, slower, OLD, PHONE, PixelTuner, remembered, SlowWatch, STEPS } from './city/auto';
 import { readCity } from './city/data';
+import { StayView } from './stayview';
+import { squareBoxes, STEPS3 } from './city/squareplan';
 import { Drones, FILMS, HillWorld, LandWorld, World } from './drones';
 import { PadUI } from './padui';
 import { type ArmWay, armWay, lay, type Look, lookW, mirrored, pick, toward } from './variety';
@@ -182,7 +184,7 @@ if (mapName === 'sky') {
   let tiles = new Int16Array(0);
   if (!old) try {
     const [b, t] = await Promise.all([load('city/nyc.bin').then((r) => r.arrayBuffer()), load('city/tiles.json').then((r) => r.json() as Promise<number[][]>)]);
-    for (const q of readCity(b)) buildings.push(q);
+    for (const q of readCity(b)) buildings.push(q); for (const q of squareBoxes()) buildings.push(q);
     tiles = Int16Array.from(t.flat());
   } catch (e) { console.error('city data:', e); old = true; buildings.length = 0; }
   if (old) {
@@ -231,7 +233,7 @@ if (mapName === 'sky') {
     scene.environment = plain.env; scene.environmentIntensity = 1;
     sun.castShadow = false; sun.position.set(100, 200, 50); sun.target.position.set(0, 0, 0); sun.color.set(0xffffff); sun.intensity = 1.5; hemi.color.set(0xffffff); hemi.groundColor.set(0x445544); hemi.intensity = 2.5;
   };
-  const input: CityInput = { buildings, tiles, nodeX: Float32Array.from(road.x), nodeZ: Float32Array.from(road.z), edges: ed.slice(), image: tex, rect: [-5000, -15000, 10000, 26000], mask, mw: MW, mh: MH };
+  const input: CityInput = { buildings: buildings.slice(0, -STEPS3.n), tiles, nodeX: Float32Array.from(road.x), nodeZ: Float32Array.from(road.z), edges: ed.slice(), image: tex, rect: [-5000, -15000, 10000, 26000], mask, mw: MW, mh: MH };
   buildCity = async () => { // (again after a lost graphics context, or for another level)
     const { look } = STEPS[gfxStep], c = await createCity(renderer, scene, input, look === 'high' ? 'high' : 'low', hour);
     city?.dispose(); city = c; if (weather !== 'clear') c.setWeather(weather);
@@ -1340,6 +1342,8 @@ function haulNow(dt: number): Hold | null {
   if (l && !l.air && l.k > 0.1 && l.at !== 'held' && moveKind !== 'load') { moveCam.start('load', 1); moveKind = 'load'; } else if (moveKind === 'load' && !(l && l.k > 0) && moveCam.w < 0.02) moveKind = ''; loadBusy = !!l && !l.air && l.at !== 'held' && l.k > 0.1;
   return carry.shown ? h : null;
 }
+/** The night at Times Square (stay.ts). */
+const stayView = mapName === 'manhattan' ? new StayView(scene) : null;
 let loadBusy = false, carryTilt = 0;
 const hq0 = new THREE.Quaternion(), hq1 = new THREE.Quaternion(), hv0 = new THREE.Vector3(), hv1 = new THREE.Vector3();
 /** Bends the suit to it: trunk, then the legs onto the ground or hanging, then the wrists onto the load and the hands round it. */
@@ -2554,6 +2558,7 @@ function frame(now: number) {
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
     city.weather(paused ? 0 : real * ts, camera);
+    if (stayView) { const d = stayView.update(paused ? 0 : real * ts, race.run?.stay ?? null, calmMotion, suit.pos), q = (city as { square?: { drop: number } | null }).square; if (q) q.drop = d ?? (stayView.on ? 1 : 0); }
     if (air) { post.heat(calmMotion ? null : air.hot(camera), new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorldInverse), camera, now / 1000); }
     city.look(camera); post.render(scene, camera, now / 1000); city.looked();
   } else renderer.render(scene, camera);

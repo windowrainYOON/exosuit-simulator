@@ -73,7 +73,7 @@ export const skyName = (map: string, w: Weather) => (map === 'canyon' && w === '
 export const FIRST_MOOD: Record<string, [Hour, Weather]> = { manhattan: ['gold', 'clear'], canyon: ['gold', 'clear'], ruins: ['day', 'fog'], sky: ['day', 'clear'] };
 /** The hour and weather of each mission, by its id. */
 export const MOOD: Record<string, [Hour, Weather]> = {
-  midtown: ['day', 'clear'], skyline: ['gold', 'clear'], alarm: ['dusk', 'rain'], alley: ['night', 'rain'], trace: ['night', 'clear'],
+  midtown: ['day', 'clear'], skyline: ['gold', 'clear'], alarm: ['dusk', 'rain'], alley: ['night', 'rain'], trace: ['night', 'clear'], square: ['night', 'clear'],
   river: ['day', 'clear'], creek: ['gold', 'clear'], low: ['dusk', 'clear'], patrol: ['night', 'clear'], distress: ['day', 'fog'], escort: ['gold', 'clear'], rocks: ['day', 'rain'], train: ['dusk', 'clear'], deliver: ['day', 'clear'], bridges: ['gold', 'clear'],
   signs: ['day', 'fog'], town: ['gold', 'clear'], nest: ['dusk', 'clear'], fence: ['night', 'fog'],
   skyring: ['day', 'clear'], skycheck: ['day', 'clear'], skydrop: ['gold', 'clear'], skyace: ['gold', 'clear'], skyguard: ['dusk', 'clear'], skydeck: ['night', 'clear'],

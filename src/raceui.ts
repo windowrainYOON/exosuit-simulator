@@ -126,8 +126,8 @@ export class RaceUI {
     if (e === 'seen') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, '들켰습니다'); this.h.tone(196, true); return; }
     if (this.h.story.now(r.c)) { const t = this.h.story.step!.at?.[r.gate]; if (t && !r.done) this.h.story.say(t); }
     this.next(); const i = r.gate - 1, d = this.best ? r.at[i] - this.best.at[i] : null; this.gapT = 2.2; this.g.className = `g ${e === 'miss' || (d !== null && d > 0) ? 'late' : 'early'}`;
-    this.put(this.g, `${e === 'miss' ? `놓침 +${RULE.penalty}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
-    if (r.done) { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, r.c.kind === 'train' ? '정지!' : r.job && r.c.kind !== 'bridges' ? '성공!' : '완주!'); }
+    const note = r.stay?.note; if (note !== undefined) this.g.className = note.startsWith('늦') ? 'g late' : 'g early'; this.put(this.g, note !== undefined ? note : `${e === 'miss' ? `놓침 +${RULE.penalty}초  ` : ''}${d === null ? '' : delta(d)}`); this.h.tone(e === 'miss' ? 220 : r.done ? 1318 : 880, r.done); if (e === 'ring') this.h.buzz();
+    if (r.done) { this.endT = r.stay ? 6 : 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, r.stay ? '새해!' : r.c.kind === 'train' ? '정지!' : r.job && r.c.kind !== 'bridges' ? '성공!' : '완주!'); }
   }
   /** Once per drawn frame. */
   update(dt: number, paused: boolean) {
@@ -144,6 +144,6 @@ export class RaceUI {
     if (this.wait <= 0 && !r.done && !r.failed && r.gate > 0) this.big.hidden = true;
     this.draw(); if ((r.done || r.failed) && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
   }
-  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.job && r.c.map === 'canyon' ? r.job.status : r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : `${r.job?.status ? `${r.job.status} · ` : ''}${UNIT[r.c.id] ? UNIT[r.c.id] : r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
+  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.job && (r.c.map === 'canyon' || r.stay) ? r.job.status : r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : `${r.job?.status ? `${r.job.status} · ` : ''}${UNIT[r.c.id] ? UNIT[r.c.id] : r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
   private put(e: HTMLElement, s: string) { if (e.textContent !== s) e.textContent = s; }
 }

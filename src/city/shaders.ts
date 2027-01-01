@@ -1023,3 +1023,91 @@ void main() {
   gl_FragColor = vec4(c * vKeep * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), smoothstep(0.35, 0.0, r) * 0.7 * vKeep);
 #include <colorspace_fragment>
 }`;
+
+// ---------------------------------------------------------------- Times Square (square.ts): the screens, what they throw on the street, the steps, the crowd
+/** aCell: kind of picture (0 wide, 1 square, 2 tall), which one, a number of its own, changes or not (1, 0). aPut: place inside the picture. */
+export const SCREEN_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 aCell; attribute vec2 aPut; varying vec3 vPos; varying vec2 vPut; flat varying vec4 vCell;
+void main() { vPos = position; vPut = aPut; vCell = aCell; gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+export const SCREEN_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${LIGHT}
+uniform sampler2D uAds; uniform float uTime;
+varying vec3 vPos; varying vec2 vPut; flat varying vec4 vCell;
+// The pictures: 16 wide ones in four rows, 16 square ones in two, 8 tall ones below.
+vec4 cell(float kind, float i) { return kind < 0.5 ? vec4(mod(i, 4.0) * 0.25, floor(i / 4.0) * 0.125, 0.25, 0.125) : kind < 1.5 ? vec4(mod(i, 8.0) * 0.125, 0.5 + floor(i / 8.0) * 0.125, 0.125, 0.125) : vec4(i * 0.125, 0.75, 0.125, 0.25); }
+vec3 ad(float i, vec2 dx, vec2 dy) { vec4 c = cell(vCell.x, i); vec2 p = clamp(vPut, 0.006, 0.994); return pow(textureGrad(uAds, c.xy + vec2(p.x, 1.0 - p.y) * c.zw, dx * c.zw, dy * c.zw).rgb, vec3(2.2)); }
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 c;
+  if (vCell.x > 2.5) c = lit(vec3(0.035), vec3(0.0, 1.0, 0.0), lightAt(vPos, vec3(0.0))); // frames and backs
+  else {
+    vec2 dx = dFdx(vPut) * vec2(1.0, -1.0), dy = dFdy(vPut) * vec2(1.0, -1.0); float n = vCell.x > 1.5 ? 8.0 : 16.0, t = uTime / (11.0 + 9.0 * vCell.z) + vCell.z * 7.0, k = floor(t) * vCell.w, s = smoothstep(0.0, 0.05, fract(t));
+    c = ad(mod(vCell.y + k * 5.0, n), dx, dy); if (vCell.w > 0.5 && s < 1.0) c = mix(ad(mod(vCell.y + (k - 1.0) * 5.0, n), dx, dy), c, s); // every now and then the next picture
+    c *= (0.86 + 0.28 * vCell.z) * mix(0.95, 1.15, uLights) / toneMappingExposure;
+  }
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+/** Light of the screens on the street: added on top. aGlow: x, z, radius, strength; aTint. */
+export const SPILL_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 aGlow; attribute vec3 aTint; varying vec2 vQ; varying vec3 vPos, vC; uniform float uLights;
+void main() { vQ = position.xy; vC = aTint * aGlow.w * uLights; if (uLights < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } vPos = vec3(aGlow.x + position.x * aGlow.z, 0.26, aGlow.y + position.y * aGlow.z); gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+export const SPILL_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+varying vec2 vQ; varying vec3 vPos, vC; uniform float uHaze;
+void main() {
+  #include <logdepthbuf_fragment>
+  float r = length(vQ); gl_FragColor = vec4(vC * pow(max(1.0 - r * r, 0.0), 2.0) * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), 1.0);
+#include <colorspace_fragment>
+}`;
+/** aTone: colour, glow (times uLights). */
+export const PIECE_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 aTone; varying vec3 vPos, vN; varying vec4 vTone;
+void main() { vec4 p = modelMatrix * vec4(position, 1.0); vPos = p.xyz; vN = normalize(mat3(modelMatrix) * normal); vTone = aTone; gl_Position = projectionMatrix * viewMatrix * p;
+  #include <logdepthbuf_vertex>
+}`;
+export const PIECE_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${LIGHT}
+varying vec3 vPos, vN; varying vec4 vTone;
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 a = pow(vTone.rgb, vec3(2.2)), n = normalize(vN); vec3 c = (lit(a, n, lightAt(vPos, vec3(0.0))) + a * lampLight(vPos, n)) * suitTouch(vPos) + a * vTone.a * (0.25 + 0.75 * uLights) / toneMappingExposure;
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
+/** People: iMan = x, y, z, heading; iOwn = size, a number of its own. They step out of the suit's way and are never quite still. */
+export const CROWD_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 iMan; attribute vec2 iOwn; attribute vec3 aHue; uniform float uTime, uCrowd; uniform vec3 uMe; varying vec3 vPos, vN, vC;
+void main() {
+  float d = distance(cameraPosition.xz, iMan.xz); if (d > uCrowd) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float y = position.y, o = iOwn.y * 6.2832, t = uTime, a = iMan.w + sin(t * 0.31 + o * 3.0) * 0.5, lean = smoothstep(0.1, 1.5, y); vec2 off = iMan.xz - uMe.xz; float r = length(off), push = max(0.0, 2.1 - r) * step(abs(iMan.y + 1.0 - uMe.y), 2.4); if (push > 0.0) a = mix(a, atan(-off.x, -off.y), min(1.0, push));
+  vec3 p = position * iOwn.x; p.x += lean * 0.035 * sin(t * (0.7 + iOwn.y) + o); p.z += lean * 0.03 * sin(t * (0.53 + iOwn.y * 0.6) + o * 2.0); p.y -= lean * 0.012 * (0.5 + 0.5 * sin(t * 1.3 + o));
+  float s = sin(a), c = cos(a); mat3 R = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); vPos = R * p + iMan.xyz; if (r > 0.01) vPos.xz += off / r * push; vN = R * normal; vC = aHue * (0.8 + 0.4 * fract(iOwn.y * 17.0));
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
+  #include <logdepthbuf_vertex>
+}`;
+export const CROWD_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+${LIGHT}
+varying vec3 vPos, vN, vC;
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 a = pow(vC, vec3(2.2)), n = normalize(vN), c = lit(a, n, lightAt(vPos, vec3(0.0))) + a * lampLight(vPos, n) + a * uLights * vec3(0.5, 0.48, 0.55) * (0.5 + 0.5 * abs(n.x));
+  gl_FragColor = vec4(hazed(c, vPos), 1.0);
+${OUT}}`;
