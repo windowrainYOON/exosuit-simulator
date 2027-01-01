@@ -11,6 +11,8 @@ export const BACKJET = {
   gain: 2.5, // m/s² gained in cruise that is a boost
   pull: [2.6, 1.7, 6], // g toward his back (gravity not counted): the ribs light above the first, go out under the second, full at the third
 };
+/** In cruise one looks along the back flames from behind: the flat fan would be a line, so it fills out (user, 2027-01-01). wide and deep as in `PLATE`, m longer. */
+export const CRUISE_FAN = { wide: 2, deep: 1.15, longer: 0.07 };
 /** The plates over the jets, by name (src/jetplates.json has hinge, full angle and nozzle of each): m of flame, radius of the nozzle, its width along the hinge and its depth (times the radius), how much it flares toward its end, and how far the plate opens for a jet (1 = its full angle). The calves (user, 2027-01-01): plate half open, a short flat fan from under its edge, down the leg toward the foot; the two of a leg run into one. */
 export const PLATE: Record<string, { length: number; r: number; wide: number; deep?: number; flare?: number; open: number }> = {
   rib0: { length: 0.16, r: 0.017, wide: 1.5, deep: 0.6, flare: 2, open: 1 }, rib1: { length: 0.17, r: 0.017, wide: 1.5, deep: 0.6, flare: 2, open: 1 }, rib2: { length: 0.18, r: 0.017, wide: 1.5, deep: 0.6, flare: 2, open: 1 },
@@ -35,6 +37,8 @@ export class BackJet {
   readonly back = new Flap(); readonly chest = new Flap(); readonly calf = new Flap();
   /** How far the back plates lift: little in a hover (the flame stays at his back), wide on a run (it blows straight back). */
   hatch = 0;
+  /** How far the back flames have filled out for cruise, 0..1. */
+  full = 0;
   /** The three ribs of a side, from the top: one after the other. */
   readonly ribs = [0, 0, 0];
   private rise = 0; private gain = 0; private last = -1; private was = ''; private pull = 0; private lift = 0.55; private v0 = { x: 0, y: 0, z: 0 };
@@ -56,6 +60,7 @@ export class BackJet {
         if (this.pull > B.pull[this.chest.want > 0 ? 1 : 0]) chest = 0.5 + 0.5 * cl((this.pull - B.pull[0]) / (B.pull[2] - B.pull[0])); }
       if (brake > 0.05) back = calf = 0; // the back plates brake
     }
+    this.full += ((st.mode === 'cruise' ? 1 : 0) - this.full) * Math.min(1, dt * 5);
     this.back.step(dt, back, brake > 0.05); this.chest.step(dt, chest); this.calf.step(dt, calf);
     this.lift += ((foot ? 1.2 : 0.55 + 0.45 * cl(this.back.want / 0.6)) - this.lift) * Math.min(1, dt * 6); this.hatch = this.back.s * this.lift;
     for (let i = 0; i < 3; i++) this.ribs[i] = ease((this.chest.s - 0.16 * i) / 0.68);

@@ -16,7 +16,7 @@ import { MapUI } from './mapui';
 import { RULE } from './rules';
 import { DELIVER } from './railjobs';
 import { Pings } from './ping';
-import { BackJet, PLATE } from './backjet';
+import { BackJet, CRUISE_FAN, PLATE } from './backjet';
 import { bendArm, Carry, Grip, type Hold, type Load, Push } from './haul';
 import { isLevel, LEVEL_NAMES, LEVELS, level, setLevel } from './level';
 import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
@@ -2289,7 +2289,7 @@ function frame(now: number) {
   // The back jets blow down along the back in the air, straight back on a run, a little outwards, clear of the open plates.
   const lit = (k: number, n: number) => (paused ? k : k * (0.93 + 0.07 * Math.sin(animT * 47 + n * 2.1)));
   const plateOpen = (name: string) => (name.startsWith('rib') ? backJet.ribs[+name[3]] : name === 'hatch' ? Math.max(1.15 * airbrake.u[2], PLATE.hatch.open * backJet.hatch) : PLATE.calfin.open * backJet.calf.s);
-  for (const [i, { f, pipe, P, name, kind, n }] of plateJets.entries()) { const j = backJet[kind], k = lit(j.k, i) * (kind === 'chest' ? THREE.MathUtils.smoothstep(backJet.ribs[n], 0.5, 0.9) : 1); f.set(k < 0.02 ? 0 : 0.07 + P.length * k); if (kind === 'back') { const q = THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(j.k, 0.15, 0.55)); f.group.scale.set(P.wide * q, q, (P.deep ?? 1) * q); } const u = plateOpen(name); pipe.visible = kind === 'back' && u > 0.05; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, j.k * 2); }
+  for (const [i, { f, pipe, P, name, kind, n }] of plateJets.entries()) { const j = backJet[kind], k = lit(j.k, i) * (kind === 'chest' ? THREE.MathUtils.smoothstep(backJet.ribs[n], 0.5, 0.9) : 1); const fan = kind === 'back' ? backJet.full : 0; f.set(k < 0.02 ? 0 : 0.07 + (P.length + CRUISE_FAN.longer * fan) * k); if (kind === 'back') { const q = THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(j.k, 0.15, 0.55)); f.group.scale.set(THREE.MathUtils.lerp(P.wide, CRUISE_FAN.wide, fan) * q, q, THREE.MathUtils.lerp(P.deep ?? 1, CRUISE_FAN.deep, fan) * q); } const u = plateOpen(name); pipe.visible = kind === 'back' && u > 0.05; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, j.k * 2); }
   rig.plates(plateOpen);
   // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
   const floorN = suit.onGround ? suit.pos.y - cfg.comHeight * suit.up().y : landY(suit.pos.x, suit.pos.z) + (suit.water ? WATER_FLOOR : 0);
