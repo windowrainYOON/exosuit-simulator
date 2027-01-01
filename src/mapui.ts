@@ -3,11 +3,13 @@ import type { Suit } from './flight';
 import type { RaceMap, Run } from './race';
 import { COURSES, type Course, medal, readBest } from './race';
 import type { Story } from './storyui';
+import { bestKey } from './level';
+import { type Pings, topAt } from './ping';
 
 type Box = { x: number; z: number; hx: number; hz: number; h: number };
 export type MapHooks = {
   map: string; suit: Suit; at: (x: number, z: number) => number; water: (x: number, z: number) => boolean; solids: () => Box[]; ground: () => CanvasImageSource | null; rail: () => [number, number][]; train: () => [number, number] | null;
-  run: () => Run | null; open: (c: Course) => void; story: Story; paused: () => boolean; pause: (v: boolean) => void; store: { get(k: string): string | null }; say: (t: string) => void;
+  ping: Pings; floor: (x: number, z: number) => number; run: () => Run | null; open: (c: Course) => void; story: Story; paused: () => boolean; pause: (v: boolean) => void; store: { get(k: string): string | null }; say: (t: string) => void;
 };
 /** x0, z0, x1, z1 (m) of the picture; north (-z) is up, east (+x) is right. */
 export const AREA: Record<RaceMap, [number, number, number, number]> = { manhattan: [-1500, -900, 1700, 2700], canyon: [-2700, -2750, 4200, 2700], ruins: [-1600, -1300, 1500, 1950], sky: [-150, -170, 150, 170] };
@@ -47,18 +49,24 @@ export class MapUI {
   }
   private fill() {
     const s = this.side, r = this.h.run(), g = this.h.story.target; s.textContent = ''; const head = E(s, 'div', 'head'); E(head, 'h2', '', '지도'); const x = E(head, 'button', '', '닫기'); x.addEventListener('click', () => this.show(false)); let first: HTMLElement = x;
+    { const p = this.h.ping.at, q = E(s, 'div', 'ping'); if (!p) E(q, 'span', '', '지도를 누르면 핑을 찍습니다'); else { E(q, 'b', '', `핑 ${this.far(p)}`); const b = E(q, 'button', '', '지우기'); b.addEventListener('click', () => { this.h.ping.set(null); this.fill(); }); } }
     if (r && !r.done && !r.failed) { E(s, 'b', '', r.c.name); E(s, 'p', '', `${Math.min(r.gate + 1, r.c.m.course!.length)}/${r.c.m.course!.length}  ${r.c.m.course![r.gate]?.text ?? '고리를 따라가세요'}`); if (r.c.kind === 'search') E(s, 'p', '', '원 안 어딘가에 있습니다.'); x.focus({ preventScroll: true }); return; }
     this.here.forEach((c, i) => {
-      const b = readBest(this.h.store.get(`race.${c.id}`), c), md = b && medal(c, b.t), on = this.sel === c.id, row = E(s, 'div', `row${on ? ' on' : ''}`), e = E(row, 'button', 'name'); E(e, 'i', md !== null ? `m${md}` : '', String(i + 1)); E(e, 'span', '', c.name); if (this.h.story.now(c)) E(e, 'em', '', '이야기');
+      const b = readBest(this.h.store.get(bestKey(c.id)), c), md = b && medal(c, b.t), on = this.sel === c.id, row = E(s, 'div', `row${on ? ' on' : ''}`), e = E(row, 'button', 'name'); E(e, 'i', md !== null ? `m${md}` : '', String(i + 1)); E(e, 'span', '', c.name); if (this.h.story.now(c)) E(e, 'em', '', '이야기');
       e.addEventListener('click', () => { this.sel = on ? null : c.id; this.cx = c.m.start.at![0]; this.cz = c.m.start.at![1]; this.clamp(); this.fill(); });
       if (!on) return; first = e; const w = E(row, 'div', 'act'), go = E(w, 'button', 'go', '바로 시작'), to = E(w, 'button', '', g?.id === c.id ? '안내 중' : '안내');
       go.addEventListener('click', () => { this.show(false); this.h.open(c); }); to.addEventListener('click', () => { this.h.story.goal = c.id; this.show(false); this.h.say('목적지를 표시했습니다'); });
     });
     first.focus({ preventScroll: true }); (this.side.querySelector('.row.on') as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest' });
   }
+  private far(p: { x: number; z: number }) { const d = Math.hypot(p.x - this.h.suit.pos.x, p.z - this.h.suit.pos.z); return d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`; }
+  /** On the ping: away with it. On a mission (not while one is flown): chosen. Anywhere else: the ping goes there. */
   private tap(x: number, y: number) {
-    if (this.h.run()) return; let best: Course | null = null, d = 30; for (const c of this.here) { const [a, b] = this.to(c.m.start.at![0], c.m.start.at![1]), q = Math.hypot(a - x, b - y); if (q < d) d = q, best = c; }
-    if (best) { this.sel = best.id; this.fill(); }
+    let best: Course | null = null, d = 30; const old = this.h.ping.at; if (old) { const [a, b] = this.to(old.x, old.z), q = Math.hypot(a - x, b - 12 - y); if (q < 26) { this.h.ping.set(null); this.fill(); return; } }
+    if (!this.h.run()) for (const c of this.here) { const [a, b] = this.to(c.m.start.at![0], c.m.start.at![1]), q = Math.hypot(a - x, b - y); if (q < d) d = q, best = c; }
+    if (best) { this.sel = best.id; this.fill(); return; }
+    const a = this.area, px = this.cx + (x - this.cv.clientWidth / 2) / this.k, pz = this.cz + (y - this.cv.clientHeight / 2) / this.k; if (px < a[0] || px > a[2] || pz < a[1] || pz > a[3]) return;
+    this.h.ping.set({ x: px, y: topAt(px, pz, this.h.solids(), this.h.floor(px, pz)), z: pz }); this.fill();
   }
   private to(x: number, z: number): [number, number] { return [this.cv.clientWidth / 2 + (x - this.cx) * this.k, this.cv.clientHeight / 2 + (z - this.cz) * this.k]; }
   /** The land from above, lit from the north-west. */
@@ -95,6 +103,7 @@ export class MapUI {
     } else {
       this.here.forEach((c, i) => { const p = this.to(c.m.start.at![0], c.m.start.at![1]), on = this.sel === c.id, next = this.h.story.target === c; if (next) goal = p; g.beginPath(); g.arc(p[0], p[1], (on ? 14 : 11) + (next ? 2 * beat : 0), 0, 7); g.fillStyle = next ? '#ffd24a' : on ? '#7fff9f' : '#12303c'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); g.font = '700 13px system-ui'; g.fillStyle = next || on ? '#062014' : '#fff'; g.fillText(String(i + 1), p[0], p[1] + 0.5); if (on) word(c.name, p[0], p[1] - 24, '#fff', 14); });
     }
+    const pin = this.h.ping.at; if (pin) { const p = this.to(pin.x, pin.z); goal ??= p; g.beginPath(); g.moveTo(p[0], p[1]); g.bezierCurveTo(p[0] - 4, p[1] - 9, p[0] - 11, p[1] - 13, p[0] - 11, p[1] - 21); g.arc(p[0], p[1] - 21, 11, Math.PI, 0); g.bezierCurveTo(p[0] + 11, p[1] - 13, p[0] + 4, p[1] - 9, p[0], p[1]); g.fillStyle = '#ff8ad8'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.fill(); g.stroke(); g.beginPath(); g.arc(p[0], p[1] - 21, 4, 0, 7); g.fillStyle = '#3a0a2c'; g.fill(); word(this.far(pin), p[0], p[1] + 12, '#ffb3e6', 13); }
     if (goal) { g.setLineDash([5, 5]); g.strokeStyle = 'rgba(255, 255, 255, 0.7)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(...me); g.lineTo(goal[0], goal[1]); g.stroke(); g.setLineDash([]); }
     g.save(); g.translate(Math.max(12, Math.min(w - 12, me[0])), Math.max(12, Math.min(H - 12, me[1]))); g.rotate(Math.atan2(Math.sin(this.h.suit.heading), -Math.cos(this.h.suit.heading))); g.beginPath(); g.moveTo(0, -13); g.lineTo(9, 10); g.lineTo(0, 5); g.lineTo(-9, 10); g.closePath(); g.fillStyle = '#ff4d4d'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.fill(); g.stroke(); g.restore();
   }

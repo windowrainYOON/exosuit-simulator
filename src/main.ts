@@ -14,6 +14,7 @@ import type { Sky } from './sky/sky';
 import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, jets, SEA, send, skinOf, step as jetStep } from './sky/craft';
 import { MapUI } from './mapui';
 import { RULE } from './rules';
+import { Pings } from './ping';
 import { isLevel, LEVEL_NAMES, LEVELS, level, setLevel } from './level';
 import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
 import { at as railAt, STATION } from './canyon/line';
@@ -1324,6 +1325,13 @@ function drawGoal(c: CanvasRenderingContext2D, W: number, H: number) {
   const a = Math.atan2(-v.y, v.x), rx = W * 0.3, ry = H * 0.27, x = W / 2 + Math.cos(a) * rx, y = H * 0.48 + Math.sin(a) * ry; c.save(); c.translate(x, y); c.rotate(a);
   c.beginPath(); c.moveTo(16, 0); c.lineTo(-9, 11); c.lineTo(-3, 0); c.lineTo(-9, -11); c.closePath(); c.fill(); c.restore(); c.fillText(t, x - Math.cos(a) * 26, y - Math.sin(a) * 20 + 4);
 }
+/** The place marked on the map: a pin with its distance, seen through everything; off the screen an arrow, further in than the one of a mission. */
+function drawPing(c: CanvasRenderingContext2D, W: number, H: number) {
+  if (!ping.at) return; const p = new THREE.Vector3(ping.at.x, ping.at.y + 2, ping.at.z), d = p.distanceTo(suit.pos), v = p.clone().applyMatrix4(camera.matrixWorldInverse), q = p.project(camera), t = d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`;
+  c.save(); c.fillStyle = '#ff8ad8'; c.strokeStyle = 'rgba(0, 0, 0, 0.55)'; c.lineWidth = 2.5; c.font = '700 15px system-ui, sans-serif'; c.textAlign = 'center'; const word = (x: number, y: number) => { c.strokeText(t, x, y); c.fillText(t, x, y); };
+  if (v.z < 0 && Math.abs(q.x) < 0.94 && Math.abs(q.y) < 0.86) { const x = ((q.x + 1) / 2) * W, y = ((1 - q.y) / 2) * H; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 8, y - 14); c.arc(x, y - 18, 9, Math.PI * 0.86, Math.PI * 0.14); c.closePath(); c.stroke(); c.fill(); c.beginPath(); c.arc(x, y - 18, 3.4, 0, 7); c.fillStyle = '#3a0a2c'; c.fill(); c.fillStyle = '#ffb3e6'; word(x, y - 33); c.restore(); return; }
+  const a = Math.atan2(-v.y, v.x), x = W / 2 + Math.cos(a) * W * 0.23, y = H * 0.48 + Math.sin(a) * H * 0.2; c.translate(x, y); c.rotate(a); c.beginPath(); c.moveTo(14, 0); c.lineTo(-8, 10); c.lineTo(-3, 0); c.lineTo(-8, -10); c.closePath(); c.stroke(); c.fill(); c.rotate(-a); c.fillStyle = '#ffb3e6'; word(-Math.cos(a) * 28, -Math.sin(a) * 20 + 4); c.restore();
+}
 function drawTargets() {
   const c = hctx, W = innerWidth, H = innerHeight, ax = W / 2, ay = H * 0.45;
   camera.updateMatrixWorld();
@@ -1420,7 +1428,7 @@ function drawTargets() {
     c.strokeStyle = c.fillStyle = on; c.lineWidth = 3; c.beginPath(); c.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + f * 2 * Math.PI); c.stroke(); c.beginPath(); c.arc(ax, ay, 1.8, 0, 7); c.fill();
     if (d < AIM_MODE[snipe.kind].range * 0.99) c.fillText(d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`, ax, ay + r + 14);
   }
-  drawGoal(c, W, H);
+  drawPing(c, W, H); drawGoal(c, W, H);
   // Radar: heading-up (camera), CONTACT range, top right.
   const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
   const R = Math.max(24, Math.min(56, H * 0.13, (boxTop - 78) / 2)), cx = W - R - 16, cy = 70 + R, range = CONTACT; // stays above the box
@@ -1511,7 +1519,9 @@ const race: RaceUI = new RaceUI({
   call: placeCall, begin: (c) => { training.end(); if (MOOD[c.id]) { lent ??= [hour, weather]; relight(...MOOD[c.id]); } callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
+const ping = new Pings(mapName === 'sky' ? 12 : 25);
 const mapUI = new MapUI({
+  ping, floor: (x, z) => (mapName === 'sky' ? HOME[1] : landY(x, z)),
   map: mapName, suit, at: landY, water: (x, z) => waterAt(x, z), solids: () => buildings, ground: () => mapPicture, train: () => { if (!land || !trainNow.cars.length) return null; const p = trainNow.place(trainNow.cars[0]).p; return [p[0], p[2]]; },
   rail: () => { if (!land) return []; const o: [number, number][] = []; for (let s = 0; s <= STATION; s += 40) { const p = railAt(s).p; o.push([p[0], p[2]]); } return o; },
   run: () => race.run, open: (c) => race.show(true, null, c), story, paused: () => paused, pause: (v) => (paused = v), store, say,
@@ -1730,7 +1740,7 @@ function frame(now: number) {
   }
 
   if (!paused) for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].t -= real * ts) <= 0) queue.splice(i, 1)[0].f();
-  simInput = inp; training.update(real, paused); race.update(real, paused); story.update(real, paused); mapUI.update(real); if (!paused && !race.on && !race.open && !training.now && !training.open) { const c = story.reached(suit.pos); if (c) race.show(true, null, c); } if (race.on) slow = false;
+  simInput = inp; training.update(real, paused); race.update(real, paused); story.update(real, paused); mapUI.update(real); if (!paused && ping.update(suit.pos)) say('핑에 도착했습니다'); if (!paused && !race.on && !race.open && !training.now && !training.open) { const c = story.reached(suit.pos); if (c) race.show(true, null, c); } if (race.on) slow = false;
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length();
   if (!paused) {
     updateSpray(real * ts);

@@ -267,3 +267,4 @@ body.home #ui, body.home #hudc, body.home #speedfx, body.home #ob, body.home #ob
 #rcb.free .set { grid-template-columns: 1fr 1fr; }
 @media (orientation: portrait) { #rcb.home { background: linear-gradient(0deg, rgba(3, 12, 14, 0.9) 0, rgba(3, 12, 14, 0.5) 50%, rgba(3, 12, 14, 0) 70%); } #rcb.home .card { margin: auto auto 6vh; width: min(360px, 84vw); } }
 @media (max-height: 430px) { #rcb h1 { margin-bottom: 2px; } #rcb.home .card { gap: 9px; } #rcb.home button { min-height: 52px; } }
+#mapb .ping { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin-bottom: 6px; font-size: 14px; } #mapb .ping b { color: #ffb3e6; font-size: 15px; } #mapb .ping span { opacity: 0.8; } #mapb .ping button { min-height: 44px; padding: 0 14px; }
