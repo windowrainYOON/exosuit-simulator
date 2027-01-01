@@ -96,7 +96,7 @@ export class Run {
   job: Job | SkyJob | null = null;
   get rail() { return this.job && 'foes' in this.job ? this.job : null; }
   get air() { return this.job && !('foes' in this.job) ? this.job : null; }
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'guard' || c.kind === 'cargo') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'escort' || c.kind === 'deliver' || c.kind === 'bridges' || c.kind === 'rocks') this.job = takeJob(c.kind, suit, c.m.course!); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'guard' || c.kind === 'cargo' || c.kind === 'flow' || c.kind === 'chase') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } this.track.begin(c.m); if (c.kind === 'escort' || c.kind === 'deliver' || c.kind === 'bridges' || c.kind === 'rocks') this.job = takeJob(c.kind, suit, c.m.course!); if (c.kind === 'train') { traffic.stage(STATION - 60, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
   /** m the train has left. */
   get left() { return Math.max(0, traffic.s - hole()[1]); }
   /** Which car the stage i is about: the last, the marked ones, the engine. */
@@ -120,7 +120,7 @@ export class Run {
   }
   private work(j: Job | SkyJob): JobEvent | SkyEvent {
     if (this.suit.crashed) this.crashes++; const e = j.step(this.gate); this.t += j.extra; j.extra = 0;
-    if (e === 'ring') { this.track.l.gate++; this.at.push(this.t); } else if (e === 'drop') { this.track.l.gate--; this.at.pop(); } else if (e === 'fail') this.failed = true;
+    if (e === 'ring') { this.track.l.gate++; this.at.push(this.t); } else if (e === 'miss') { this.track.l.gate++; this.track.l.missed++; this.t += PENALTY; this.at.push(this.t); } else if (e === 'drop') { this.track.l.gate--; this.at.pop(); } else if (e === 'fail') this.failed = true;
     return e;
   }
   get gate() { return this.track.l.gate; }

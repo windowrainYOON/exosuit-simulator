@@ -8,7 +8,7 @@ import { fall } from './fall';
 import { groundStep } from './ground';
 import { hover, steerPath } from './hover';
 import { flipStep, landForce, landWatch, startFlip, stopForce } from './landing';
-import { clingStep, grab, keepFlying } from './carried';
+import { clingStep, ease, grab, keepFlying } from './carried';
 import { change, gestures, settled } from './modes';
 import { type Frame, State } from './state';
 import { agility, armThrottle, clamp, DEG, type Input, Y, ZERO_INPUT } from './sticks';
@@ -25,7 +25,7 @@ export class Suit extends State {
     this.t += dt;
     if (this.stun > 0) { this.stun -= dt; inp = ZERO_INPUT; }
     if (this.slam) inp = ZERO_INPUT;
-    if (this.wind) { if (this.cling) { clingStep(this, inp, dt); return; } keepFlying(this); }
+    if (this.wind) { if (this.cling) { clingStep(this, inp, dt); return; } keepFlying(this); ease(this, inp, dt); }
     if (!this.wind) landWatch(this, inp, dt);
     if (this.autoLand && !this.onGround) inp = ZERO_INPUT;
     // Steep dive ground avoidance cannot save: superhero landing (tumble, then feet-first slam).

@@ -183,7 +183,7 @@ export function cruise(suit: State, f: Frame) {
   if (suit.gcas) lift.copy(Y).addScaledVector(vd, -vd.y).normalize().multiplyScalar(Math.min(pullOut(), cfg.liftMaxG) * g);
   force.addScaledVector(lift, m);
   // Arms spread out = accelerate, released = idle (slows to ~25 m/s), pulled in = airbrake.
-  suit.throttle = suit.rollArmed ? 0 : armThrottle(xL, xR); // the barrel-roll inward pull is no airbrake
+  suit.throttle = suit.rollArmed || suit.armLatch ? 0 : armThrottle(xL, xR); // the barrel-roll inward pull is no airbrake
   suit.thrust = m * (cfg.cruiseIdleAccel + cfg.cruiseMaxAccel * Math.max(suit.throttle, 0));
   // Vertical climb (and the second before it): the feet carry the weight and the drag, so the speed holds hands-off;
   // arms in brake it slowly (airbrake), arms out still accelerate.

@@ -15,7 +15,7 @@ export type RaceHooks = {
   tone: (f: number, long?: boolean) => void; buzz: () => void; store: { get(k: string): string | null; set(k: string, v: string): void };
 };
 /** Missions that are flown with the weapons. */
-export const armed = (c: Course) => c.kind === 'alarm' || c.kind === 'guard' || c.kind === 'escort' || c.kind === 'rocks';
+export const armed = (c: Course) => c.kind === 'alarm' || c.kind === 'guard' || c.kind === 'chase' || c.kind === 'escort' || c.kind === 'rocks';
 const HOLD = 3.2; // s of counting
 const UNIT: Record<string, string> = { skycheck: '점검', skydrop: '짐', skyace: '무리', skyguard: '무리', skydeck: '지점' };
 const PLACES: [Course['map'], string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도']];

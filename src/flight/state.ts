@@ -38,7 +38,7 @@ export class State {
   land: Land | null = null; // set by the host: hills and cliffs instead of flat ground at 0
   wind: Vector3 | null = null; // set by the host: he flies beside an airliner, in air that comes from ahead (carried.ts); then only cruise
   skin: ((x: number, z: number) => number | null) | null = null; // its top side: height there
-  cling = false; gripped = false; letGo = false; gripLatch = false; gripT = 0; freeAt = 0; // he holds on to it; true for the step he takes hold / lets go; hands not yet back in the middle; s of holding; when he may again
+  cling = false; gripped = false; letGo = false; gripLatch = false; armLatch = false; station = false; gripT = 0; freeAt = 0; calmT = 0; // he holds on to it; true for the step he takes hold / lets go; hands not yet back in the middle; s of holding; when he may again
   water = false; // set by the host: over water the feet stay WATER_FLOOR up and never touch down
   braked = false; // true for the step an emergency stop happens
   throttle = 0; // cruise arm throttle, -1..1
@@ -109,7 +109,7 @@ export class State {
     this.w.set(0, 0, 0);
     this.heading = this.look = this.lastLook = 0; this.follow = this.faceLook = false;
     this.mode = 'hover'; this.stopV0 = this.stopA = this.rolling = this.slowT = 0; this.autoLand = this.fromFast = false;
-    this.stun = 0; this.cling = this.gripLatch = false; this.freeAt = 0;
+    this.stun = 0; this.cling = this.gripLatch = this.armLatch = false; this.freeAt = this.calmT = 0;
     this.throttle = 0;
     this.pitchLatch = false;
     this.vsCmd = 0;
