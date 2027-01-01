@@ -460,7 +460,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     U.uTime.value += dt; const now = performance.now(), real = Math.min((now - last) / 1000, 0.5); last = now;
     if (L.cars > 0) drive(dt, camera.position.x, camera.position.z, suit.pos.y < 3.5 ? suit.pos : null);
     if (night?.points.visible) night.high(renderer.domElement.height); lampsBy(real, suit.pos.x, suit.pos.z); lead2 = model ?? null; closeup(dt, real, camera, suit.vel.length(), suit.pos.y);
-    square?.update(dt, camera.position, suit.pos);
+    square?.update(dt, camera.position);
     disc.position.copy(camera.position).addScaledVector(sunDir, 5400); disc.quaternion.copy(camera.quaternion);
     const cx = camera.position.x, cz = camera.position.z, cy = Math.max(0, camera.position.y - 150);
     for (const t of far) {
@@ -541,10 +541,10 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
   function lite() {
     Object.assign(L, { near: 190, park: 260, far: 2600, trees: 260, cars: 60, lod: [0, 250, 600, 1200] });
     nearMat.fragmentShader = S.facadeFrag(1); nearMat.needsUpdate = true; // no rooms behind the windows
-    U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; square?.lite(); carX = 1e9; share = Math.min(share, 0.25);
+    U.uTreeFar.value.set(L.trees * 0.8, L.trees); U.uCarFar.value = L.cars; carX = 1e9; share = Math.min(share, 0.25);
   }
   let square: Square | null = null, gone = false; undo.push(() => { gone = true; square?.dispose(); });
-  createSquare(base, quality === 'low', mat, Math.min(quality === 'high' ? 8 : 4, renderer.capabilities.getMaxAnisotropy())).then((s) => { if (gone) { s.dispose(); return; } square = s; root.add(s.root); if (share < 0.3 && L.cars <= 60) s.lite(); }).catch((e) => console.error('square:', e));
+  createSquare(base, quality === 'low', mat, Math.min(quality === 'high' ? 8 : 4, renderer.capabilities.getMaxAnisotropy())).then((s) => { if (gone) { s.dispose(); return; } square = s; root.add(s.root); }).catch((e) => console.error('square:', e));
   nightOn();
   return {
     /** Times Square: the ball of the mission. */

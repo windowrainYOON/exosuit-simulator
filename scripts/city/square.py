@@ -1,7 +1,7 @@
-"""Times Square (user, 2027-01-01): where the screens hang, the pictures on them, the crowd.
-python3 scripts/city/square.py <ts.json> <ads.png>   -> public/city/square.json, ads.webp, ads-low.webp, crowd.bin.gz
+"""Times Square (user, 2027-01-01): where the screens hang, the pictures on them.
+python3 scripts/city/square.py <ts.json> <ads.png>   -> public/city/square.json, ads.webp, ads-low.webp
 ts.json: outlines of the 256 m tiles -2..1 x 4..8, read with readTile (scripts/city/square_dump.ts.txt, copy it to src/x.test.ts and run it with vitest).
-ads.png: scripts/city/square_ads.py (html in a browser; every name on it is made up). Needs shapely, pillow, bpy (the crowd: public/sky/people.bin.gz made small)."""
+ads.png: scripts/city/square_ads.py (html in a browser; every name on it is made up). Needs shapely, pillow."""
 import json,math,random,sys,gzip,struct
 import numpy as np
 from shapely.geometry import Polygon,Point,LineString; from shapely.strtree import STRtree
@@ -80,25 +80,3 @@ for cx,cz,r,a0,a1,y0,y1,i in((5,1922,8.9,95,285,7,20,0),(5,1922,8.9,95,285,20.6,
 json.dump({'flat':flat,'signs':S},open(OUT+'square.json','w'),separators=(',',':')); print('signs',flat,len(S))
 from PIL import Image
 im=Image.open(sys.argv[2]).convert('RGB'); im.resize((3072,3072),Image.LANCZOS).save(OUT+'ads.webp',quality=82,method=6); im.resize((2048,2048),Image.LANCZOS).save(OUT+'ads-low.webp',quality=82,method=6)
-# ---- the crowd: the six passengers, arms down (and one arm up), few triangles
-import bpy
-from mathutils import Vector
-b=gzip.open('public/sky/people.bin.gz').read(); n=struct.unpack('<I',b[:4])[0]; h=json.loads(b[4:4+n]); D=4+n; M=[]
-def arm(v,j,w,ax,deg):
-    a=np.radians(deg)[...,None] if np.ndim(deg) else np.radians(deg)*np.ones((len(v),1)); a=a*w[:,None]; p=v-j; ax=np.array(ax,float); c,s=np.cos(a),np.sin(a); return p*c+np.cross(ax,p)*s+ax*(p@ax)[:,None]*(1-c)+j
-for pose in(0,1):
-    for P in h['who']:
-        g=lambda i,t,k,c:np.frombuffer(b,t,c*k,D+P['at'][i]).reshape(c,k); v=g(0,'<i2',3,P['v'])/1e4; f=g(1,'<u2',3,P['t']).astype(int); col=g(3,np.uint8,3,P['v'])/255.; si,sw=g(4,np.uint8,4,P['v']),g(5,np.uint8,4,P['v'])/255.; J=np.array(P['joints'])
-        for b0,sg in((5,-1),(11,1)):
-            w=(sw*((si>=b0)&(si<b0+3))).sum(1); v=arm(v,J[b0],w,(0,0,1),sg*36)
-            fore=(sw*((si>b0)&(si<b0+3))).sum(1); el=arm(J[b0+1][None],J[b0],np.ones(1),(0,0,1),sg*36)[0]
-            if pose and b0==5: v=arm(v,el,fore,(1,0,0),-118) # looks at something in his hand
-            else: v=arm(v,el,fore,(1,0,0),-14)
-        me=bpy.data.meshes.new('p'); me.from_pydata(v.tolist(),[],f.tolist()); at=me.color_attributes.new('c','FLOAT_COLOR','POINT'); at.data.foreach_set('color',np.c_[col,np.ones(len(col))].astype('f4').ravel())
-        o=bpy.data.objects.new('p',me); bpy.context.scene.collection.objects.link(o); w=o.modifiers.new('w','WELD'); w.merge_threshold=.004; m=o.modifiers.new('d','DECIMATE'); m.ratio=min(1,620/len(f)); e=o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); e.calc_loop_triangles()
-        V=np.array([q.co for q in e.vertices]); F=np.array([t.vertices[:] for t in e.loop_triangles]); Nn=np.array([q.normal for q in e.vertices]); A=e.color_attributes['c']; c=np.array([x.color[:3] for x in A.data]); M.append((V,Nn,c,F)); print(pose,len(V),len(F))
-blob=bytearray(struct.pack('<I',len(M)))
-for V,Nn,c,F in M:
-    blob+=struct.pack('<II',len(V),len(F)*3)
-    for a in((V*8000).round().astype('<i2'),(Nn*127).round().astype(np.int8),(np.clip(c,0,1)*255).round().astype(np.uint8),F.astype('<u2')): q=a.tobytes(); blob+=q+b'\0'*((4-len(q)%4)%4)
-gzip.GzipFile(OUT+'crowd.bin.gz','wb',9,mtime=0).write(bytes(blob)); import os; print({k:os.path.getsize(OUT+k) for k in('square.json','ads.webp','ads-low.webp','crowd.bin.gz')})

@@ -1,17 +1,17 @@
 // The night of the countdown (user, 2027-01-01: a mission of simply staying at Times Square for a long time, not about its screens). He keeps watch over the square until the ball is down; now and then
-// somebody needs him. Time runs out by itself as long as he is there. No page code (stay.test.ts); stayview.ts draws the balloon and the lost drone, square.ts the ball.
+// something needs him. Nobody is there (user, 2027-01-01: figures that stand still are eerie, so no people in New York). Time runs out by itself as long as he is there. No page code (stay.test.ts); stayview.ts draws the balloon and the lost drone, square.ts the ball.
 import { DT } from './flight/config';
 import type { Suit } from './flight';
 import type { Gate } from './missions';
 import { inSquare, SQUARE } from './city/squareplan';
 
-/** long: s to stay; n: how often somebody needs him; give: s he has for it; cost: s for one that he lets go; look, guide: s to stand or hover beside; near: m to a drone; grab: m to a balloon; rise: m/s of it. */
+/** long: s to stay; n: how often something needs him; give: s he has for it; cost: s for one that he lets go; look, guide: s to stand or hover beside; near: m to a drone; grab: m to a balloon; rise: m/s of it. */
 export const STAY = { long: 160, n: 6, give: 24, cost: 5, look: 3, guide: 2.5, near: 15, grab: 6, rise: 1.5 };
 /** Open ground where he can land. */
 const SPOTS: [number, number][] = [[-70, 1652], [-58, 1650], [-63, 1722], [-61, 1792], [-29, 1862], [-28, 1888], [-16, 1924], [-84, 1640]];
 type Kind = 'look' | 'balloon' | 'drone';
-const ASK: Record<Kind, string[]> = { look: ['길 잃은 아이가 있어요. 빛기둥 안에 내려 곁에 있어 주세요', '넘어진 사람이 있어요. 빛기둥 안에 내려 살펴봐 주세요', '사람들이 몰립니다. 빛기둥 안에 내려 길을 터 주세요'], balloon: ['아이가 풍선을 놓쳤어요. 날아가기 전에 잡아 주세요'], drone: ['길 잃은 촬영 드론입니다. 옆에서 잠시 이끌어 주세요'] };
-const THANKS: Record<Kind, string> = { look: '고맙다고 하네요', balloon: '풍선을 돌려줬습니다', drone: '주인에게 돌려보냈습니다' };
+const ASK: Record<Kind, string[]> = { look: ['배전함에 경고등이 켜졌어요. 빛기둥 안에 내려 점검해 주세요', '조명 전원이 꺼지려 합니다. 빛기둥 안에 내려 살펴봐 주세요', '중계 장비가 멈췄어요. 빛기둥 안에 내려 다시 켜 주세요'], balloon: ['장식 풍선이 풀려 떠오릅니다. 날아가기 전에 잡아 주세요'], drone: ['길 잃은 촬영 드론입니다. 옆에서 잠시 이끌어 주세요'] };
+const THANKS: Record<Kind, string> = { look: '다시 켜졌습니다', balloon: '풍선을 잡았습니다', drone: '제자리로 돌아갔습니다' };
 export const stayGates = (): Gate[] => [...Array.from({ length: STAY.n }, (): Gate => ({ kind: 'spot', x: SQUARE.x, y: 0, z: SQUARE.z, r: 5, yaw: 0, live: true, face: true })), { kind: 'spot', x: SQUARE.x, y: 0, z: SQUARE.z, r: 5, yaw: 0, live: true, face: true }];
 
 export class Stay {
@@ -41,8 +41,8 @@ export class Stay {
   }
   get hint() {
     if (!this.here) return '광장을 벗어났습니다. 돌아오면 시간이 다시 갑니다'; if (this.left <= 10 && this.left > 0) return `${Math.ceil(this.left)}!`; const q = this.now; if (!q) return this.left < STAY.give ? '곧 새해입니다. 남쪽 탑 꼭대기의 공을 보세요' : '광장에 머무르며 지켜보세요';
-    return q.hold > 0.1 && q.kind !== 'balloon' ? `${q.kind === 'look' ? '곁에 있는 중' : '이끄는 중'} ${Math.round(Math.min(1, q.hold / (q.kind === 'look' ? STAY.look : STAY.guide)) * 100)}%` : this.way[this.k].text!;
+    return q.hold > 0.1 && q.kind !== 'balloon' ? `${q.kind === 'look' ? '점검하는 중' : '이끄는 중'} ${Math.round(Math.min(1, q.hold / (q.kind === 'look' ? STAY.look : STAY.guide)) * 100)}%` : this.way[this.k].text!;
   }
-  get status() { const l = Math.ceil(this.left); return `자정까지 ${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}${this.helped ? ` · 도움 ${this.helped}번` : ''}`; }
-  get result() { return `도움 ${this.helped}번`; }
+  get status() { const l = Math.ceil(this.left); return `자정까지 ${Math.floor(l / 60)}:${String(l % 60).padStart(2, '0')}${this.helped ? ` · 해결 ${this.helped}번` : ''}`; }
+  get result() { return `해결 ${this.helped}번`; }
 }
