@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { levelled, setLevel } from '../level';
 import { cfg, DT } from '../flight/config';
 import { BEHIND, HOLD } from '../flight/carried';
 import { HEAD, over, Suit, ZERO_INPUT } from '../flight';
@@ -37,7 +38,7 @@ describe('the airliner', () => {
 });
 /** Somebody new to it with two thumbs: looks every `slow` s, then one of five things: both hands up or down, one hand for aside, arms out when the place is ahead and does not come, else nothing. */
 function novice(id: string, seed: number, slow = 0.35) {
-  const c = courseOf(id)!, at = c.m.start.at!, s = new Suit(), th = thumbs(seed, 0.7); s.thumbs = true; s.wind = new Vector3(0, 0, -HEAD); s.skin = skin; s.obstacles = craft; stage(s, c.m.start, at[0], at[1], at[2]); const log: string[] = [], r = new Run(c, s); let want = {}, n = 0, lock = 0, most = 0, zMin = 0;
+  const c = levelled(courseOf(id)!), at = c.m.start.at!, s = new Suit(), th = thumbs(seed, 0.7); s.thumbs = true; s.wind = new Vector3(0, 0, -HEAD); s.skin = skin; s.obstacles = craft; stage(s, c.m.start, at[0], at[1], at[2]); const log: string[] = [], r = new Run(c, s); let want = {}, n = 0, lock = 0, most = 0, zMin = 0;
   for (; !r.done && !r.failed && r.t < 300; n++) {
     const g = c.m.course![r.gate];
     if (n % Math.round(slow / DT) === 0) {
@@ -54,6 +55,12 @@ function novice(id: string, seed: number, slow = 0.35) {
   }
   return { r, c, log, most, zMin };
 }
+describe('the levels', () => { afterEach(() => setLevel('normal'));
+  for (const id of ['skyring', 'skycheck', 'skydrop', 'skyace', 'skyguard', 'skydeck']) it(`${id}: easy is a medal for everybody new, hard still can be done`, () => {
+    const play = (l: 'easy' | 'hard') => { setLevel(l); return [1, 2, 3, 4, 5, 6].map((k) => { const { r, c, log } = novice(id, k, l === 'easy' ? 0.5 : 0.3); return { done: r.done, medal: medal(c, r.t), t: Math.round(r.t), miss: r.missed, log: `${log}` }; }); }, e = play('easy'), h = play('hard');
+    expect([e.every((q) => q.done && q.medal !== null), h.filter((q) => q.done).length >= 4, JSON.stringify(e), JSON.stringify(h)]).toEqual([true, true, expect.anything(), expect.anything()]);
+  }, 60000);
+});
 describe('its missions', () => {
   for (const id of ['skyring', 'skycheck', 'skydrop', 'skyace', 'skyguard', 'skydeck']) it(`${id}: somebody new with two thumbs finishes it, head to the front`, () => {
     const o = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const { r, c, log, most, zMin } = novice(id, k); return { done: r.done, medal: medal(c, r.t), t: Math.round(r.t), miss: r.missed, crash: r.crashes, turned: +most.toFixed(1), z: Math.round(zMin), log: `${log}` }; });

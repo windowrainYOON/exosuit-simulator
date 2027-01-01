@@ -1,3 +1,5 @@
+import { RULE } from './rules';
+import { levelled } from './level';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readCity } from './city/data';
@@ -5,7 +7,7 @@ import { DT } from './flight/config';
 import { Vector3 } from 'three';
 import { HEAD, Suit, ZERO_INPUT } from './flight';
 import { stage, type Pose } from './missions';
-import { clock, courseOf, COURSES, type Course, delta, medal, PENALTY, readBest, Run, SEEN } from './race';
+import { clock, courseOf, COURSES, type Course, delta, medal, readBest, Run } from './race';
 import { boxes } from './ruins/layout';
 import { survey } from './ruins/sites';
 import { pilot } from './pilot';
@@ -81,7 +83,7 @@ describe('time attack', () => {
   });
   it('the low run: under the lid to the landing; above it he is seen and goes on from the last ring', () => {
     const c = courseOf('low')!; for (const v of [70, 45]) { const { r, log } = fly(c, v); expect([r.done, r.missed, r.crashes, r.caught, medal(c, r.t) !== null, `${log}`]).toEqual([true, 0, 0, 0, true, expect.anything()]); }
-    const s = new Suit(); s.land = land; stage(s, c.m.start, c.m.start.at![0], c.m.start.at![1], c.m.start.at![2]); const r = new Run(c, s); expect(r.lid).toBeCloseTo(78, 0); s.pos.y = 90; let e = null, n = 0; while (!(e = r.tick()) && n++ < 9999); expect([e, r.caught]).toEqual(['seen', 1]); expect(r.t).toBeCloseTo(SEEN, 1);
+    const s = new Suit(); s.land = land; stage(s, c.m.start, c.m.start.at![0], c.m.start.at![1], c.m.start.at![2]); const r = new Run(c, s); expect(r.lid).toBeCloseTo(78, 0); s.pos.y = 90; let e = null, n = 0; while (!(e = r.tick()) && n++ < 9999); expect([e, r.caught]).toEqual(['seen', 1]); expect(r.t).toBeCloseTo(RULE.seen, 1);
   });
   it('the runaway train: caught, braked at four cars, pushed to a stop before the hole; a steady player gets gold, a slow one a medal, one who does nothing loses', () => {
     let k = 7; traffic.rnd = () => (k = (k * 16807) % 2147483647) / 2147483647; const c = courseOf('train')!, o = [85, 70, 55].map((v) => { const { r, log } = fly(c, v); return { done: r.done, fail: r.failed, t: Math.round(r.t), at: r.at.map(Math.round), left: Math.round(r.left), crashes: r.crashes, log }; });
@@ -98,7 +100,7 @@ describe('time attack', () => {
   });
   it('a ring flown past costs time, a crash goes on at the last ring', () => {
     const c = COURSES[0], s = new Suit(), g = c.m.course!; stage(s, c.m.start, g[0].x, g[0].z - 5, 0); s.pos.y = g[0].y; const r = new Run(c, s);
-    s.pos.z += 10; expect(r.tick()).toBe('ring'); s.pos.set(g[1].x + 20, g[1].y, g[1].z - 2); expect(r.tick()).toBe(null); s.pos.z += 4; const t = r.t; expect(r.tick()).toBe('miss'); expect(r.t).toBeCloseTo(t + DT + PENALTY); expect(r.missed).toBe(1);
+    s.pos.z += 10; expect(r.tick()).toBe('ring'); s.pos.set(g[1].x + 20, g[1].y, g[1].z - 2); expect(r.tick()).toBe(null); s.pos.z += 4; const t = r.t; expect(r.tick()).toBe('miss'); expect(r.t).toBeCloseTo(t + DT + RULE.penalty); expect(r.missed).toBe(1);
     s.crashed = true; r.tick(); s.crashed = false; for (let k = 0; k < 300; k++) expect(r.tick()).not.toBe('back'); expect(r.crashes).toBe(1); // goes on where he hit
     const p = r.place(); expect(p).toMatchObject({ mode: 'cruise', at: [g[1].x, g[1].z, expect.any(Number)] }); stage(s, p, p.at![0], p.at![1], p.at![2]); r.placed(); r.tick(); expect([r.gate, r.missed]).toEqual([2, 1]);
   });
@@ -106,4 +108,9 @@ describe('time attack', () => {
     expect([clock(83.456), clock(5), clock(59.999), delta(-0.314), delta(1)]).toEqual(['1:23.46', '0:05.00', '1:00.00', '−0.31', '+1.00']);
     const c = COURSES[0], at = c.m.course!.map((_, i) => i + 1); expect(readBest(JSON.stringify({ t: 90, at }), c)).toEqual({ t: 90, at }); for (const x of [null, '{', '{"t":90,"at":[1]}', '{"t":-1}']) expect(readBest(x, c)).toBe(null);
   });
+});
+describe('the levels', () => {
+  it('the ways through rings: a slow flight is a medal on easy, a fast one gold on hard is possible or near', () => {
+    for (const c of COURSES.filter((q) => !q.kind)) { const e = fly(levelled(c, 'easy'), 45).r, h = fly(levelled(c, 'hard'), 75).r; expect([c.id, e.done, e.t <= levelled(c, 'easy').medals[2], h.done, h.t <= levelled(c, 'hard').medals[1]]).toEqual([c.id, true, true, true, true]); }
+  }, 120000);
 });

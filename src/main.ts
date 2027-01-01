@@ -13,6 +13,8 @@ import { Story } from './storyui';
 import type { Sky } from './sky/sky';
 import { airspeed, BASE, blow, boxesOf, CONE, FLOOR, FLOW, HOME, jets, SEA, send, skinOf, step as jetStep } from './sky/craft';
 import { MapUI } from './mapui';
+import { RULE } from './rules';
+import { isLevel, LEVEL_NAMES, LEVELS, level, setLevel } from './level';
 import { FIRST_MOOD, MOOD, skiesOf, skyName } from './moods';
 import { at as railAt, STATION } from './canyon/line';
 import { traffic as trainNow } from './canyon/train';
@@ -652,7 +654,7 @@ const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assi
 const enemyDots = points(enemyGeo, new THREE.PointsMaterial({ vertexColors: true, size: 7, sizeAttenuation: false, fog: false }));
 scene.add(enemyDots); // until the models are there
 const alive = (i: number) => respawnAt[i] === 0;
-const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = 1;
+const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = () => (race.on ? RULE.lock : 1);
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
 const CONTACT = 4000, LOCK_RANGE = 3000; // m: radar contacts (green boxes, radar disc); lock-on, in every mode
 const lockMax = () => (drill === 'rocket' ? 300 : Math.min(LOCK_RANGE, race.run?.rail?.reach ?? LOCK_RANGE)); // the sniper lesson needs a target that does not lock
@@ -1351,7 +1353,7 @@ function drawTargets() {
   // Detection: kept while in range near the aim; new ones start only when the aim is on a hostile.
   for (const [i, t] of detected) {
     if (!scr[i].ok || scr[i].aim > H * 0.3 || !alive(i)) detected.delete(i);
-    else if (t + dt >= LOCK_TIME) {
+    else if (t + dt >= LOCK_TIME()) {
       detected.delete(i);
       if (locked.size >= LOCK_N) { const k = [...locked].sort((a, b) => scr[b].aim - scr[a].aim)[0]; if (scr[k].aim > scr[i].aim) { locked.delete(k); hidden.delete(k); } } // the one aimed at goes first
       if (locked.size < LOCK_N) { locked.add(i); audio?.play('lock', { g: 0.35 }); shotCam.lock(); } // no rumble: locks come by themselves in level flight
@@ -1463,7 +1465,7 @@ const training: Training = new Training({
   suit, input: () => simInput, store: wild ? { get: () => '{"v":3,"ok":[],"done":true}', set() {} } : store, calm: calmMotion, off: wild, // the lessons are flown over the park
   acts: () => desk().on, device: dev, // a phone before its first touch
   floor: () => suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y - cfg.comHeight + 0.5 ? Math.max(f, b.h) : f), (suit.water ? WATER_FLOOR : 0) + landY(suit.pos.x, suit.pos.z)),
-  lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME); return Math.min(m, 1); },
+  lock: () => { let m = 0; for (const t of detected.values()) m = Math.max(m, t / LOCK_TIME()); return Math.min(m, 1); },
   locks: () => locked.size, sniped: () => snipeLock !== null && snipe?.kind === 'rocket',
   leaks: () => wave.leaks, say: (t) => say(t),
   near: () => {
@@ -1500,10 +1502,12 @@ const training: Training = new Training({
   pause: (v) => (paused = v),
 });
 
+/** How hard: remembered; on a touch screen it begins with easy. */
+const changeLevel = (v: string) => { if (isLevel(v)) { setLevel(v); store.set('level', v); } }; { const v = store.get('level'); setLevel(isLevel(v) ? v : mobile ? 'easy' : 'normal'); }
 // Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons (but for `armed` ones), no slow motion.
 const story = new Story({ store, map: mapName });
 const race: RaceUI = new RaceUI({
-  story, suit, store, say, map: mapName, go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
+  story, suit, store, say, map: mapName, level: changeLevel, settings: () => settings.show(true), lessons: () => { if (wild) reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('lessons', '1'); }); else { resetAll(); training.show(true); } }, free: () => { training.end(); paused = false; firstKeys(); say('자유 비행'); }, fly: (m) => reopen((u) => toMap(u, m)), go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
   call: placeCall, begin: (c) => { training.end(); if (MOOD[c.id]) { lent ??= [hour, weather]; relight(...MOOD[c.id]); } callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
@@ -1520,24 +1524,26 @@ function backUp() {
 function startOver() { if (race.on) { race.start(); return; } if (wild) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
 const course = new CourseView(scene), jobView = land ? new JobView(scene) : null;
 // The settings panel (the gear at the top left). Letter keys do the same.
-const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); f(u); location.href = u.href; };
+/** The page again with something else in its address; into the flight, not to the first window. */
+const reopen = (f: (u: URL) => void) => { const u = new URL(location.href); u.searchParams.set('free', '1'); f(u); location.href = u.href; };
 { const v = store.get('padFeel'); if (isPadLevel(v)) padFeel.level = v; }
 // The suit's colours, remembered; the wheels are opened from the settings.
 const paint: Record<Which, string> = { ...FIRST }, polished: Record<Which, boolean> = { main: false, accent: false }; try { const p = JSON.parse(store.get('suitPaint') ?? '{}'); for (const w of ['main', 'accent'] as const) { if (isColour(p[w])) paint[w] = p[w]; polished[w] = p.polished?.[w] === true; } } catch { /* the first colours */ }
 for (const w of ['main', 'accent'] as const) { setPaint(w, paint[w]); setPolish(w, polished[w]); }
-const paintUI = new PaintUI({ get: (w) => paint[w], set: (w, c) => { paint[w] = c; setPaint(w, c); }, polished: (w) => polished[w], plate: (w, on) => { polished[w] = on; setPolish(w, on); }, paused: () => paused, pause: (v) => (paused = v), closed: () => { store.set('suitPaint', JSON.stringify({ ...paint, polished })); muteTakeoff(); } });
+const paintUI = new PaintUI({ get: (w) => paint[w], set: (w, c) => { paint[w] = c; setPaint(w, c); }, polished: (w) => polished[w], plate: (w, on) => { polished[w] = on; setPolish(w, on); }, paused: () => paused, pause: (v) => (paused = v), closed: () => { paused = paused || race.atHome; store.set('suitPaint', JSON.stringify({ ...paint, polished })); muteTakeoff(); } });
 /** Its camera: around the suit, which stands in the part of the screen the panel leaves free. */
-function paintView() {
-  const { x, y } = paintUI.room, w = innerWidth - x, h = innerHeight - y, up = tmp2.set(0, 1, 0).applyQuaternion(suitObj.quaternion), at = suitObj.position.clone().addScaledVector(up, -0.52); rig.fade(1); suitObj.visible = true;
-  const fov = 34, tall = Math.min(h / innerHeight, (w / innerHeight) * 1.5), d = (2.05 / 2 / Math.tan(THREE.MathUtils.degToRad(fov / 2)) / tall) * paintUI.zoom, a = suit.heading + paintUI.yaw, c = Math.cos(paintUI.pitch);
-  camera.position.set(at.x + Math.sin(a) * c * d, Math.max(at.y + Math.sin(paintUI.pitch) * d, 0.3 + landY(at.x + Math.sin(a) * c * d, at.z + Math.cos(a) * c * d)), at.z + Math.cos(a) * c * d); camera.up.set(0, 1, 0); camera.lookAt(at); camera.fov = fov;
-  camera.near = clearLine(at, camera.position) ? 0.1 : Math.max(0.1, d - 1.3); /* a wall in between: seen through */ camera.setViewOffset(innerWidth, innerHeight, x / 2, y / 2, innerWidth, innerHeight); camera.updateProjectionMatrix();
+function paintView(x = paintUI.room.x, y = paintUI.room.y, turn = paintUI.yaw, tip = paintUI.pitch, side = 1) {
+  const w = innerWidth - x, h = innerHeight - y, up = tmp2.set(0, 1, 0).applyQuaternion(suitObj.quaternion), at = suitObj.position.clone().addScaledVector(up, -0.52); rig.fade(1); suitObj.visible = true;
+  const fov = 34, tall = Math.min(h / innerHeight, (w / innerHeight) * 1.5), d = (2.05 / 2 / Math.tan(THREE.MathUtils.degToRad(fov / 2)) / tall) * paintUI.zoom, a = suit.heading + turn, c = Math.cos(tip);
+  camera.position.set(at.x + Math.sin(a) * c * d, Math.max(at.y + Math.sin(tip) * d, 0.3 + landY(at.x + Math.sin(a) * c * d, at.z + Math.cos(a) * c * d)), at.z + Math.cos(a) * c * d); camera.up.set(0, 1, 0); camera.lookAt(at); camera.fov = fov;
+  camera.near = clearLine(at, camera.position) ? 0.1 : Math.max(0.1, d - 1.3); /* a wall in between: seen through */ camera.setViewOffset(innerWidth, innerHeight, (side * x) / 2, y / 2, innerWidth, innerHeight); camera.updateProjectionMatrix();
 }
 const settings = new Settings(() => [
   { name: '비행', rows: [
-    { kind: 'do' as const, name: '미션 고르기', stay: true, act: () => { settings.show(false, true); race.list(); } },
-    ...(mapName === 'blocks' ? [] : [{ kind: 'do' as const, name: '지도 보기', key: 'M', stay: true, act: () => { settings.show(false, true); mapUI.show(true); } }]),
-    ...(wild ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), { kind: 'do', name: wild ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'Backspace', act: () => startOver() },
+    { kind: 'pick' as const, name: '난이도', get: () => level() as string, set: (v: string) => { changeLevel(v); if (race.on) say('다음 도전부터 바뀝니다'); }, of: LEVELS.map((l) => [l, LEVEL_NAMES[l]] as [string, string]) },
+    ...(race.atHome ? [] : [{ kind: 'do' as const, name: '첫 화면으로', stay: true, act: () => { settings.show(false, true); race.home(); } }, { kind: 'do' as const, name: '캠페인', stay: true, act: () => { settings.show(false, true); race.list(); } }]),
+    ...(mapName === 'blocks' || race.atHome ? [] : [{ kind: 'do' as const, name: '지도 보기', key: 'M', stay: true, act: () => { settings.show(false, true); mapUI.show(true); } }]),
+    ...(wild || race.atHome ? [] : [{ kind: 'do' as const, name: '튜토리얼 목록', act: () => { race.stop(); training.show(true); } }]), ...(race.atHome ? [] : [{ kind: 'do' as const, name: wild ? '처음 자리로' : '처음부터 (튜토리얼도 초기화)', key: 'Backspace', act: () => startOver() }]),
     { kind: 'pick', name: '맵', get: () => mapName, set: (v) => { if (v !== mapName) reopen((u) => toMap(u, v)); }, of: MAPS },
     { kind: 'pick', name: '시점', key: 'B', get: () => (fpv ? '1' : '3'), set: (v) => (fpv = v === '1'), of: [['3', '3인칭'], ['1', '1인칭']] },
     ...(mobile ? [] : [{ kind: 'pick' as const, name: '마우스 감도', get: () => String(pcSense), set: (v: string) => { pcSense = Number(v); store.set('mouse', v); }, of: [['0.6', '느리게'], ['1', '보통'], ['1.6', '빠르게']] as [string, string][] }, { kind: 'flag' as const, name: '마우스 위아래 반대로', get: () => pcFlip, set: (v: boolean) => { pcFlip = v; store.set('mouseFlip', v ? '1' : ''); } }, { kind: 'do' as const, name: 'PC 조작키 보기', act: () => pcUI.show() }]),
@@ -1555,9 +1561,10 @@ const settings = new Settings(() => [
   { name: '실험', rows: [
     { kind: 'flag', name: '힘 화살표', key: 'J', get: () => dbgGroup.visible, set: (v) => (dbgGroup.visible = v) }, { kind: 'do', name: '세부 값 조정 (튜닝)', key: 'G', act: () => { if (!gui) toggleGui(); } },
   ] },
-], { paused: () => paused, pause: (v) => (paused = v), keys: () => source === 'key' && !mobile });
+], { paused: () => paused, pause: (v) => (paused = v || race.atHome), keys: () => source === 'key' && !mobile, home: () => race.atHome });
 const pcUI: PcUI = new PcUI({ on: () => pcOn() && !mobile, paused: () => paused, pause: (v) => (paused = v), panel: () => settings.open || training.open || race.open || mapUI.open || paintUI.open || padUI.menu || !!gui, settings: () => settings.show(true), missions: () => race.list(), lessons: wild ? null : () => { race.stop(); training.show(true); }, say }, renderer.domElement);
-if (pcOn() && !mobile && !params.has('nocard')) pcUI.show();
+/** The keys, on a first visit with a keyboard: when the flight begins. */
+const firstKeys = () => { if (pcOn() && !mobile && !params.has('nocard')) pcUI.show(); };
 document.getElementById('gear')!.addEventListener('click', () => settings.show(true));
 document.getElementById('mis')!.addEventListener('click', () => race.list());
 { const b = document.getElementById('mapbtn')!; b.hidden = mapName === 'blocks'; b.addEventListener('click', () => mapUI.show(true)); }
@@ -2387,7 +2394,7 @@ function frame(now: number) {
   const kickOn = !calmMotion && !settling, ph = mobile ? SHOTCAM.phoneRumble : 1;
   if (!paused) {
     const a = aims.find((x) => x.t < AIM_T), load = chestT > 0 && !chestFired ? chestT / CHEST_T : a ? a.t / AIM_T : 0;
-    shotCam.step(real, Math.min(load, 1), chestT > 0 ? 'chest' : 'palm', snipe || atkS > 0.5 || !detected.size ? 0 : Math.min(1, Math.max(...detected.values()) / LOCK_TIME));
+    shotCam.step(real, Math.min(load, 1), chestT > 0 ? 'chest' : 'palm', snipe || atkS > 0.5 || !detected.size ? 0 : Math.min(1, Math.max(...detected.values()) / LOCK_TIME()));
   }
   if (kickOn && !fpv) {
     const e = shotCam.offset(tmp, ph).applyQuaternion(camera.quaternion);
@@ -2425,7 +2432,7 @@ function frame(now: number) {
   if (!paused) sideS += ((suit.mode === 'hover' && !fpv && snipeS < 0.01 && atkS < 0.01 ? 1 - moveCam.center : 0) - sideS) * Math.min(1, real * 3);
   if (sideS > 0.001) camera.setViewOffset(innerWidth, innerHeight, (innerWidth / 6) * sideS, 0, innerWidth, innerHeight); else camera.clearViewOffset();
   camera.near = 0.1; camera.updateProjectionMatrix();
-  if (paintUI.open) paintView();
+  if (paintUI.open) paintView(); else if (race.atHome && race.open) paintView(innerWidth * (innerWidth > innerHeight ? 0.42 : 0), innerWidth > innerHeight ? 0 : innerHeight * 0.45, 0.42, 0.02, -1); /* the menu is on the left: he stands on the right */
 
   if (dbgGroup.visible) {
     const s = 2 / mg, hands = [0.3, -0.3].map((x) => new THREE.Vector3(x, -0.65, 0).applyQuaternion(suit.q).add(suit.pos));
@@ -2498,5 +2505,7 @@ function frame(now: number) {
     hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' AIM' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps | ${STEPS[gfxStep].look} x${pixels().toFixed(2)}${city ? ` near ${Math.round(city.stats().share * 100)}%` : ''}`;
   }
 }
-{ const id = params.get('mission'); if (id) { const u = new URL(location.href); u.searchParams.delete('mission'); history.replaceState(null, '', u); race.openId(id); } else if (!training.now) story.greet(); } // a mission picked on another map
+// Where it begins: a mission picked on another map, the lessons, free flight on another map, else the first window.
+{ const u = new URL(location.href), id = params.get('mission'), known = ['mission', 'free', 'lessons'].filter((k) => params.has(k)); known.forEach((k) => u.searchParams.delete(k)); if (known.length) history.replaceState(null, '', u);
+  if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(params.has('nocard') || params.has('onboarding'))) race.home(); }
 requestAnimationFrame(frame);

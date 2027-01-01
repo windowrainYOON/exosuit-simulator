@@ -7,6 +7,7 @@ import { type Pose, stage } from './missions';
 import { courseOf, medal, readBest, Run } from './race';
 import { pilot } from './pilot';
 import { thumbs } from './thumbs';
+import { levelled, setLevel } from './level';
 import { CanyonLand, readHeights } from './canyon/land';
 import { at, kindAt, layRail, opening } from './canyon/line';
 import { SIZE, solids, traffic } from './canyon/train';
@@ -14,7 +15,7 @@ import { DELIVER, ESCORT, passes, PASSES, ROCKS, sideAt, through } from './railj
 
 const zip = gunzipSync(new Uint8Array(readFileSync('public/canyon/height.bin.gz'))), land = new CanyonLand(readHeights(zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer)); layRail(land);
 let k = 7; beforeEach(() => { k = 7; traffic.rnd = () => (k = (k * 16807) % 2147483647) / 2147483647; });
-const begin = (id: string) => { const c = courseOf(id)!, s = new Suit(), a = c.m.start.at!; s.land = land; stage(s, c.m.start, a[0], a[1], a[2]); return { c, s, r: new Run(c, s) }; };
+const begin = (id: string) => { const c = levelled(courseOf(id)!), s = new Suit(), a = c.m.start.at!; s.land = land; stage(s, c.m.start, a[0], a[1], a[2]); return { c, s, r: new Run(c, s) }; };
 /** Flown by the pilot. every: s between two hits on what is within 450 m (0: he does not shoot). */
 function play(id: string, fast: number, every = 0, hand: (p: Pose) => Pose = (p) => p) {
   const { c, s, r } = begin(id); let wait = 0, n = 0; const log: string[] = [];
@@ -56,5 +57,8 @@ describe('missions with the train', () => {
     const o = [1.5, 3, 5].map((v) => play('rocks', 75, v)); expect([o.every((q) => q.r.done && !q.r.crashes), o[0].medal, o[2].medal !== null, o.map((q) => q.log)]).toEqual([true, 0, true, expect.anything()]);
     const f = play('rocks', 75, 0); expect([f.r.failed, f.r.rail!.why.includes('0/12')]).toEqual([true, true]);
   }, 60000);
+  it('on every level they can be won: easy by a slow one, hard by a good one', () => {
+    try { const o: unknown[] = []; for (const [id, slow, fast, a, b] of [['escort', 55, 75, 6, 2], ['rocks', 60, 80, 6, 2], ['bridges', 50, 80, 0, 0], ['deliver', 55, 75, 0, 0]] as const) for (const l of ['easy', 'hard'] as const) { setLevel(l); const q = play(id, l === 'easy' ? slow : fast, l === 'easy' ? a : b); o.push([id, l, q.r.done, q.medal !== null]); ; } expect(o, JSON.stringify(o)).toEqual(['escort', 'rocks', 'bridges', 'deliver'].flatMap((id) => ['easy', 'hard'].map((l) => [id, l, true, true]))); } finally { setLevel('normal'); }
+  }, 120000);
   it('their best times are kept like the others', () => { for (const id of ['escort', 'deliver', 'bridges', 'rocks']) { const c = courseOf(id)!, at = c.m.course!.map((_, i) => i); expect(readBest(JSON.stringify({ t: 100, at }), c)).toEqual({ t: 100, at }); } });
 });

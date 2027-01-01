@@ -253,3 +253,17 @@ body.pc #ob .b button, body.pc #rc button { display: inline-flex; flex-direction
 .pad #mapb button:focus { outline: 3px solid #ffd24a; outline-offset: 2px; }
 @media (pointer: fine) { #com { max-width: min(620px, 60vw); } .tessa p { font-size: 17px; } }
 @media (max-width: 480px) { #mapb { flex-direction: column; } #mapb .side { width: 100%; max-height: 45%; } #com { max-width: 80vw; } }
+/* the first window: three buttons, the suit beside them */
+body.home #ui, body.home #hudc, body.home #speedfx, body.home #ob, body.home #obc, body.home #com, body.home #rc, body.home #show { display: none; }
+#rcb.home { background: linear-gradient(90deg, rgba(3, 12, 14, 0.86) 0, rgba(3, 12, 14, 0.62) 34%, rgba(3, 12, 14, 0) 62%); padding-left: max(6vw, env(safe-area-inset-left)); }
+#rcb.home .card { margin: auto 0; width: min(330px, 40vw); padding: 0; border: 0; background: none; display: grid; gap: 12px; }
+#rcb h1 { margin: 0 0 10px; font-size: clamp(34px, 5.4vw, 60px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; } #rcb h1 small { display: block; margin-top: 6px; font-size: 16px; font-weight: 500; letter-spacing: 0; opacity: 0.8; }
+#rcb.home button { min-height: 58px; padding: 0 20px; font-family: inherit; font-size: 19px; text-align: left; touch-action: manipulation; }
+#rcb.campaign .card, #rcb.free .card { width: min(860px, 100%); } #rcb .head { display: flex; align-items: center; gap: 12px; } #rcb .head h2 { flex: 1; }
+#rcb .back { width: 46px; min-height: 46px; padding: 0; display: grid; place-items: center; } #rcb .lv { font-size: 14px; opacity: 0.8; white-space: nowrap; }
+#rcb .seg { display: flex; } #rcb .seg button { min-height: 46px; padding: 0 14px; font-family: inherit; font-size: 15px; border-radius: 0; } #rcb .seg button:first-child { border-radius: 10px 0 0 10px; } #rcb .seg button:last-child { border-radius: 0 10px 10px 0; } #rcb .seg button[aria-pressed=true] { background: #1f6f45; border-color: #7fff9f; }
+#rcb .wide { width: 100%; min-height: 52px; margin-top: 12px; font-family: inherit; font-size: 17px; } #rcb.campaign .set { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); } #rcb.campaign .set + .set { margin-top: 16px; }
+#rcb .pick.next { border-color: #7fff9f; } #rcb .pick.shut { opacity: 0.42; } #rcb .place { display: grid; gap: 3px; text-align: left; padding: 14px 16px; min-height: 76px; font-family: inherit; } #rcb .place b { font-size: 18px; } #rcb .place span { font-size: 14px; opacity: 0.8; }
+#rcb.free .set { grid-template-columns: 1fr 1fr; }
+@media (orientation: portrait) { #rcb.home { background: linear-gradient(0deg, rgba(3, 12, 14, 0.9) 0, rgba(3, 12, 14, 0.5) 50%, rgba(3, 12, 14, 0) 70%); } #rcb.home .card { margin: auto auto 6vh; width: min(360px, 84vw); } }
+@media (max-height: 430px) { #rcb h1 { margin-bottom: 2px; } #rcb.home .card { gap: 9px; } #rcb.home button { min-height: 52px; } }

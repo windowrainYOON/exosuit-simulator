@@ -7,7 +7,7 @@ export type Group = { name: string; rows: Row[] };
 
 export class Settings {
   open = false; private el = document.createElement('div'); private was = false;
-  constructor(private groups: () => Group[], private h: { paused: () => boolean; pause: (v: boolean) => void; keys: () => boolean }) {
+  constructor(private groups: () => Group[], private h: { paused: () => boolean; pause: (v: boolean) => void; keys: () => boolean; home: () => boolean }) {
     this.el.id = 'set'; this.el.hidden = true; this.el.setAttribute('role', 'dialog'); this.el.setAttribute('aria-label', '설정'); document.body.append(this.el);
     this.el.addEventListener('click', (e) => { if (e.target === this.el) this.show(false); });
     addEventListener('keydown', (e) => { if (this.open && e.code === 'Escape') this.show(false); });
@@ -21,7 +21,7 @@ export class Settings {
   private fill() {
     const at = this.el.scrollTop, add = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, cls: string, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; to.append(e); return e; };
     const btn = (to: HTMLElement, cls: string, text: string, f: () => void) => { const b = add(to, 'button', cls, text); b.type = 'button'; b.addEventListener('click', f); return b; };
-    this.el.textContent = ''; const card = add(this.el, 'div', 'card'), top = add(card, 'div', 'top'); add(top, 'b', '', '설정'); btn(top, 'go', '계속하기', () => this.show(false, true));
+    this.el.textContent = ''; const card = add(this.el, 'div', 'card'), top = add(card, 'div', 'top'); add(top, 'b', '', '설정'); btn(top, 'go', this.h.home() ? '닫기' : '계속하기', () => this.show(false, true));
     const grid = add(card, 'div', 'grid');
     for (const g of this.groups()) {
       const box = add(grid, 'section', ''); add(box, 'h2', '', g.name);
