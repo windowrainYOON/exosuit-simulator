@@ -1,4 +1,4 @@
-# The plates that open for the jets under the chest and in the calves (src/backjet.ts): finds them in public/models/suit.glb (loose pieces of the mesh, drawn in
+# The plates that open for the jets in the calves (src/backjet.ts): finds them in public/models/suit.glb (loose pieces of the mesh, drawn in
 # modeling/detail/design.py) and writes their vertices, hinge and the dark bed under each to src/jetplates.json. Run again after a new suit.glb: python3 scripts/jetplates.py
 import json,struct,numpy as np
 from scipy.sparse import coo_matrix
@@ -26,8 +26,7 @@ for pi,pr in enumerate(j['meshes'][0]['primitives']):
 
     from matplotlib.path import Path
     N=acc(pr['attributes']['NORMAL'])[0][:,:3].astype(float); N/=np.linalg.norm(N,axis=1)[:,None]+1e-9; out=[]
-    PL=(('chest','chest','f',[(.082,1.284),(.140,1.306),(.166,1.295),(.158,1.258),(.128,1.244)],((.082,1.284),(.140,1.306))),
-        ('calfin','shin','b',[(.094,.415),(.146,.425),(.147,.345),(.120,.322),(.094,.345)],((.094,.415),(.146,.425))),
+    PL=(('calfin','shin','b',[(.094,.415),(.146,.425),(.147,.345),(.120,.322),(.094,.345)],((.094,.415),(.146,.425))),
         ('calfout','shin','b',[(.162,.425),(.206,.415),(.214,.35),(.190,.322),(.162,.345)],((.162,.425),(.206,.415))))
     for nme,bn,side,poly,edge in PL:
       for sg in (1,-1):
