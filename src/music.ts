@@ -1,18 +1,22 @@
-// The background music: recordings from a library (FreePD, CC0; list in public/music/CREDITS.md), cut into loops by scripts/music.py. Which one plays follows from where he is and what goes on (`scoreFor`, pure).
+// The background music: film music from a library (Scott Buckley, CC BY 4.0; list in public/music/CREDITS.md), cut into loops by scripts/music.py. Which one plays follows from where he is and what goes on (`scoreFor`, pure).
+// Serious and like an action film (user, 2027-01-02): free flight is dark and wide, every mission has a tune of its own kind that presses on from the first second.
 // It streams (an <audio> element each), so a phone does not hold minutes of sound in memory; two elements, so one fades into the other.
-export const SCORES = ['home', 'city', 'canyon', 'ruins', 'sky', 'sneak', 'fight', 'climax', 'end'] as const;
+export const SCORES = ['home', 'city', 'canyon', 'ruins', 'sky', 'race', 'fight', 'chase', 'sneak', 'search', 'climax', 'end'] as const;
+/** The ones for missions. */
+export const URGENT: readonly string[] = ['race', 'fight', 'chase', 'sneak', 'search', 'climax'];
 export type Score = (typeof SCORES)[number];
 /** What decides it. kind: of the mission (race.ts); hot: the moment it all comes to (the train's nose, the last stage). */
 export type Moment = { home: boolean; map: string; run: { id: string; kind?: string; hot: boolean } | null; ending: boolean; lesson: boolean };
 const PLACE: Record<string, Score> = { canyon: 'canyon', ruins: 'ruins', sky: 'sky' };
 export function scoreFor(m: Moment): Score {
   if (m.ending) return 'end'; if (m.home) return 'home'; const own = PLACE[m.map] ?? 'city', r = m.run; if (!r) return own;
-  if (r.hot || r.id === 'skyguard') return 'climax'; if (r.kind === 'low') return 'sneak'; if (r.kind === 'alarm' || r.kind === 'chase' || r.kind === 'escort' || r.kind === 'rocks' || r.kind === 'rescue') return 'fight';
-  if (r.kind === 'comb' || r.kind === 'search') return m.map === 'manhattan' ? 'sneak' : 'ruins'; return own;
+  if (r.hot || r.id === 'skyguard') return 'climax'; if (r.kind === 'first') return own; // (the first flight is a lesson)
+  if (r.kind === 'low') return 'sneak'; if (r.kind === 'comb' || r.kind === 'search' || r.kind === 'stay') return 'search'; if (r.kind === 'train' || r.kind === 'chase' || r.kind === 'rocks' || r.id === 'skydeck') return 'chase';
+  if (r.kind === 'alarm' || r.kind === 'escort' || r.kind === 'rescue') return 'fight'; return 'race';
 }
 /** How loud: as chosen, softer in free flight than in a mission, softer under her voice line, in a pause and under the engines' full noise it is not raised. */
-export const LOUD: Record<string, number> = { off: 0, low: 0.16, mid: 0.3, high: 0.5 };
-export const loudness = (set: string, m: Moment, o: { paused: boolean; talks: boolean }) => (LOUD[set] ?? LOUD.mid) * (m.run || m.home || m.ending ? 1 : 0.7) * (o.paused && !m.home ? 0.5 : 1) * (o.talks ? 0.55 : 1);
+export const LOUD: Record<string, number> = { off: 0, low: 0.18, mid: 0.36, high: 0.6 };
+export const loudness = (set: string, m: Moment, o: { paused: boolean; talks: boolean }) => (LOUD[set] ?? LOUD.mid) * (m.run || m.home || m.ending ? 1 : 0.75) * (o.paused && !m.home ? 0.5 : 1) * (o.talks ? 0.55 : 1);
 const FADE = 2.4; // s
 type Deck = { el: HTMLAudioElement; gain: GainNode; of: Score | null };
 export class Music {

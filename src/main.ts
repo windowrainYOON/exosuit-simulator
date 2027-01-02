@@ -535,7 +535,7 @@ function noDrones() { enemies.forEach((e, i) => { e.set(0, -1000, 0); respawnAt[
 noDrones();
 const drawn = () => { // credit for the two library models
   let c = document.querySelector<HTMLElement>('.credit'); if (!c) { c = document.createElement('div'); c.className = 'credit'; c.style.cssText = 'position:fixed;left:6px;bottom:4px;font:10px sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;white-space:nowrap;color:#fff;opacity:.7;text-shadow:0 0 3px #000;z-index:5'; document.body.append(c); } else c.append(' · ');
-  c.insertAdjacentHTML('beforeend', 'drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a> · cars: <a href="https://skfb.ly/6sUFy" target="_blank" rel="noopener">Comrade1280</a> (both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified)');
+  c.insertAdjacentHTML('beforeend', 'music: <a href="https://www.scottbuckley.com.au" target="_blank" rel="noopener">Scott Buckley</a> (CC BY 4.0) · drones: <a href="https://github.com/amvlab/aircraft-models" target="_blank" rel="noopener">amvlab</a> · cars: <a href="https://skfb.ly/6sUFy" target="_blank" rel="noopener">Comrade1280</a> (both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified)');
 };
 drones.load(`${import.meta.env.BASE_URL}models/drones.bin.gz`, mobile || ['low', 'lite'].includes(STEPS[gfxStep].look) ? 'low' : 'high').then(drawn).catch((e) => console.error('drones:', e));
 /** Respawn hostile i near the suit. */
