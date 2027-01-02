@@ -1619,7 +1619,7 @@ const training: Training = new Training({
     pcAnew = true; camOff.applyAxisAngle(Y, hd); camYaw = lastHeading = hd; acc = dragYaw = lookPitch = 0; shot = null; shotCam.reset(); killT = 99; killYaw = killPitch = snipeHold = atkHold = atkS = atkV = 0; hardPose = softDip = landShake = 0; lastMode = suit.mode;
     aims.length = 0; chestT = 0; chestFired = false; reload.rocket = reload.chest = 0; recenterTouch();
   }),
-  drill: setDrill, pad: () => padKind() ?? 'ps',
+  drill: setDrill, pad: () => padKind() ?? 'ps', check: (then) => { if (checked()) then(); else seeCheck(then); },
   pause: (v) => (paused = v),
 });
 
@@ -1633,7 +1633,7 @@ const film: Film = new Film({
   me: () => ({ p: [suit.pos.x, suit.pos.y, suit.pos.z], h: suit.heading }), calm: calmMotion,
   train: () => { const c = trainNow.cars[0]; if (!c) return { p: [0, 0, 0], h: 0 }; const q = trainNow.place(c), k = (c.turned ? -1 : 1); return { p: q.p, h: Math.atan2(q.d[0] * k, q.d[2] * k) }; },
   floor: (x, z) => (air ? isSky() && down !== null && groundY !== null ? groundY : -1e9 : suit.obstacles.reduce((f, b) => (Math.abs(x - b.x) < b.hx + 0.3 && Math.abs(z - b.z) < b.hz + 0.3 && b.h < suit.pos.y + 30 && !(b as { y0?: number }).y0 ? Math.max(f, b.h) : f), landY(x, z))),
-  show: (s) => { if (s?.check) void checkView.make(); if (s?.map === 'canyon' && s.id === '1open') { trainNow.stage(STATION - 2400, 14, false); trainNow.held = false; } if (s?.landing) { down = 0; morning = false; } mapUI.show(false); },
+  show: (s) => { if (s?.check) { checked(); void checkView.make(); } if (s?.map === 'canyon' && s.id === '1open') { trainNow.stage(STATION - 2400, 14, false); trainNow.held = false; } if (s?.landing) { down = 0; morning = false; } mapUI.show(false); },
   shift: (s, t) => (s.landing && groundY !== null ? [0, groundY, (HOMEWARD.touch - 0.4 - t) * HOMEWARD.v] : null),
 });
 let groundY: number | null = null; const checkView = new CheckView(suitObj, (w, g, r, pan) => audio?.play(w, { g, r, pan }), rig), checking = () => checkView.now;
@@ -1645,7 +1645,9 @@ function tendFilm(dt: number) {
 }
 /** The last mission: each hold changes the airliner. The cabin flickers, goes dark, and is lit again once it is over. */
 /** The check alone, from the settings. */
-function seeCheck() { training.end(); paused = false; stageAt(FIRST_FLIGHT.m, FIRST_FLIGHT.m.start); film.play(sceneOf(0, false)!, () => {}); }
+function seeCheck(then = () => {}) { training.end(); paused = false; stageAt(FIRST_FLIGHT.m, FIRST_FLIGHT.m.start); film.play(sceneOf(0, false)!, then); }
+/** Shown by itself once a visit, before the tutorial or the first mission, whichever comes first: not again at each new try. */
+let checkedOnce = false; function checked() { let was = checkedOnce; checkedOnce = true; try { was ||= !!sessionStorage.getItem('check'); sessionStorage.setItem('check', '1'); } catch { /* this page only */ } return was; }
 /** The same on a page that has just been opened for it: a phone keeps the sound shut until the first touch there, so a button starts it, unless sound may run already. */
 function askCheck() {
   startAudio(); const c = audio!.ctx as AudioContext; if (!sound.on || c.state === 'running') { seeCheck(); return; }
@@ -1654,7 +1656,7 @@ function askCheck() {
 let cabinS = 1; function tendDeck(dt: number, t: number) { const g = isSky(), r = race.run; if (!g) return; const on = r?.c.id === 'skydeck' ? r.gate : 0, want = on === 1 ? (Math.sin(t * 23) + Math.sin(t * 7.3) > 0.4 ? 0.15 : 1) : on === 2 ? (Math.sin(t * 31) > 0.9 ? 0.5 : 0.12) : on === 3 ? 0 : 1; cabinS += (want - cabinS) * Math.min(1, dt * (on === 1 || on === 2 ? 20 : 1.5)); g.cabin(cabinS); if (on && on < 4 && suit.cling && !calmMotion) landShake = Math.max(landShake, 0.05 * on); }
 const race: RaceUI = new RaceUI({
   film: (s, then) => { if (s) film.play(s, then ?? (() => {})); else film.abort(); }, filming: () => film.on,
-  practice: (ids, back) => { const then = () => { race.show(true, null, back); }; if (back.map === 'manhattan' && mapName === 'manhattan') { race.stop(); paused = false; training.practice(ids, then); } else reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('practice', ids.join()); u.searchParams.set('back', back.id); }); },
+  checked, practice: (ids, back) => { const then = () => { race.show(true, null, back); }; if (back.map === 'manhattan' && mapName === 'manhattan') { race.stop(); paused = false; training.practice(ids, then); } else reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('practice', ids.join()); u.searchParams.set('back', back.id); }); },
   keys: () => pcOn() && !mobile, dress: () => dress(),
   story, suit, store, say, map: mapName, level: changeLevel, settings: () => settings.show(true), lessons: () => { if (wild) reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('lessons', '1'); }); else { resetAll(); training.show(true); } }, free: () => { training.end(); paused = false; firstKeys(); say('자유 비행'); }, fly: (m) => reopen((u) => toMap(u, m)), go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
   call: placeCall, begin: (c) => { mag.n = RULE.salvo; mag.t = 0; jam = null; training.end(); if (MOOD[c.id]) { lent ??= [hour, weather]; relight(...MOOD[c.id]); } callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },

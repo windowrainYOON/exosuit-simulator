@@ -20,6 +20,7 @@ export type RaceHooks = {
   suit: Suit; stage: (m: Mission, st: Start) => void; paused: () => boolean; pause: (v: boolean) => void; say: (t: string) => void;
   begin: (c: Course) => void; end: () => void; // the targets and the tutorial go / come back
   call: (g: Gate) => void; // an alarm: its drones appear
+  checked: () => boolean; // the suit check has been shown in this visit (asked once before each showing: the answer no counts as shown)
   story: Story; map: string; level: (l: Level) => void; settings: () => void; lessons: () => void; free: () => void; fly: (map: string) => void; go: (c: Course) => void; // the map being flown; a mission of another one: there
   /** plays a film, then goes on; null: breaks it off */ film: (s: Scene | null, then?: () => void) => void; filming: () => boolean; practice: (ids: string[], back: Course) => void;
   keys: () => boolean; dress: () => void; // flown with mouse and keys; what he wears has changed
@@ -154,9 +155,9 @@ export class RaceUI {
     this.bar.hidden = false; document.body.classList.add('racing'); document.body.classList.toggle('quiet', !armed(this.c)); this.big.hidden = true; this.next(); this.put(this.g, ''); this.draw(); (document.activeElement as HTMLElement | null)?.blur?.(); this.h.story.hush(); this.h.story.goal = null; this.shown = false; const s = this.h.story.now(this.c) ? this.h.story.step! : null, say = () => { if (s) this.h.story.say(s.go); }; this.opening(s, say);
   }
   private shown = false;
-  /** Before the first mission of a chapter, once: its film. He stands at the start meanwhile, and is put there again after it. */
+  /** Before the first mission of a chapter, once: its film. Before the very first one the suit check, whenever it is begun, but once a visit. He stands at the start meanwhile, and is put there again after it. */
   private opening(s: { i: number; chapter: number } | null, then: () => void) {
-    const k = s && s.i === 0 ? sceneOf(s.chapter, false) : null; if (!k || this.h.store.get(`scene.${k.id}`)) { then(); return; } this.h.store.set(`scene.${k.id}`, '1'); this.h.film(k, () => { this.h.stage(this.c.m, this.c.m.start); this.run?.placed(); then(); });
+    const first = this.c.id === STORY[0].steps[0].mission, k = first ? sceneOf(0, false) : s && s.i === 0 ? sceneOf(s.chapter, false) : null; if (!k || (first ? this.h.checked() : this.h.store.get(`scene.${k.id}`))) { then(); return; } if (!first) this.h.store.set(`scene.${k.id}`, '1'); this.h.film(k, () => { this.h.stage(this.c.m, this.c.m.start); this.run?.placed(); then(); });
   }
   /** After the last one: its film, then the result. */
   private closing(): boolean {

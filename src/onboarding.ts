@@ -17,6 +17,7 @@ export type Hooks = {
   acts: () => Set<string>; // keyboard: what is pressed (Act of pckeys.ts)
   pause: (v: boolean) => void;
   store: { get(k: string): string | null; set(k: string, v: string): void }; calm: boolean; off?: boolean; // off: a map without lessons
+  check?: (then: () => void) => void; // the suit check before the very first lesson, then on
 };
 
 const GREEN = '#7fff9f', DIM = 'rgba(200,255,215,.45)', WHITE = '#eafff0', AMBER = '#ffd24a';
@@ -104,13 +105,15 @@ export class Training {
     for (const c of CHAPTERS) {
       const box = add(grid, 'section', 'ch'), n = this.ids(c).filter((k) => ok.has(k)).length, h = add(box, 'div', 'hd'); box.classList.toggle('all', n === this.ids(c).length);
       add(h, 'b', '', `${c.extra ? '' : `${CORE.indexOf(c) + 1}. `}${c.name}`); add(h, 'span', 'c', `${n}/${this.ids(c).length}`); add(h, 'span', 'a', c.about);
-      btn(h, 'go', n === 0 ? '시작' : n < this.ids(c).length ? '이어서' : '다시', leave(() => this.start(c, n < this.ids(c).length ? this.ids(c).find((k) => !ok.has(k)) : undefined, n > 0 && n < this.ids(c).length)));
+      btn(h, 'go', n === 0 ? '시작' : n < this.ids(c).length ? '이어서' : '다시', leave(() => this.open1(c, n < this.ids(c).length ? this.ids(c).find((k) => !ok.has(k)) : undefined, n > 0 && n < this.ids(c).length)));
       const row = add(box, 'div', 'row');
-      for (const k of this.ids(c)) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${titleFor(mission(k), this.h.device())}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.start(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
+      for (const k of this.ids(c)) { const b = btn(row, `q${ok.has(k) ? ' ok' : ''}${mission(k).task ? ' task' : ''}`, `${ok.has(k) ? '✓ ' : ''}${mission(k).task ? '미션: ' : ''}${titleFor(mission(k), this.h.device())}${this.saved.best[k] ? ` ${fmtTime(this.saved.best[k])}` : ''}`, leave(() => this.open1(c, k))); if (this.now?.id === k && this.ch === c) b.classList.add('at'); }
     }
     L.scrollTop = 0; L.querySelector<HTMLElement>('.go')?.focus({ preventScroll: true });
   }
 
+  /** The same by the player's hand: the tutorial's first lesson has the suit check before it. */
+  private open1(c: Chapter, id?: string, resume = false) { const go = () => this.start(c, id, resume); if (this.h.check && c === CORE[0] && (id ?? c.ids[0]) === c.ids[0]) this.h.check(go); else go(); }
   /** Begins a chapter, at a mission. resume: skip what is checked already. */
   start(c: Chapter, id = this.ids(c)[0], resume = false) { this.ch = c; this.again = !resume && this.ids(c).every((k) => this.saved.ok.includes(k)); this.go(id); }
 
@@ -128,7 +131,7 @@ export class Training {
   }
   private time = 0; // s this mission has been flown
   /** Forgets all progress and starts at the first mission, as on a first visit. */
-  restart() { if (this.open) { this.wasPaused = false; this.show(false); } this.now = null; this.saved = load(null, false).saved; this.start(CORE[0]); }
+  restart() { if (this.open) { this.wasPaused = false; this.show(false); } this.now = null; this.saved = load(null, false).saved; this.open1(CORE[0]); }
   redo() { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); }
   private blink() { this.veil.classList.remove('on'); void this.veil.offsetWidth; this.veil.classList.add('on'); }
   private extra: { ids: string[]; then: () => void } | null = null;
