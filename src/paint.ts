@@ -18,8 +18,6 @@ export type Which = 'main' | 'accent';
 export const FIRST: Record<Which, string> = { main: '#a3141c', accent: '#a9afb4' };
 export const isColour = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
-/** The helmet is one piece: its front ends here, seen from the side [height, depth, m, rest pose], along the vent and the ear down to the jaw. */
-const EDGE = [[1.83, 0.03], [1.795, 0.05], [1.762, 0.09], [1.705, 0.112], [1.686, 0.085], [1.655, 0.078], [1.62, 0.066], [1.5, 0.06]];
 const f = (v: number) => v.toFixed(4), U = { uMain: { value: new THREE.Color(FIRST.main) }, uAccent: { value: new THREE.Color(FIRST.accent) }, uPolish: { value: new THREE.Vector2(0, 0) } };
 export function setPaint(w: Which, c: string) { U[w === 'main' ? 'uMain' : 'uAccent'].value.set(c); }
 /** The surface: matt paint, or polished: a soft mirror of the city (scene.environment), not a chrome one (the user's wish). */
@@ -45,15 +43,11 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
     const put = (at: string, code: string, src: 'vertexShader' | 'fragmentShader') => { s[src] = s[src].replace(`#include <${at}>`, `#include <${at}>\n${code}`); };
     put('common', 'attribute vec4 aLift; uniform vec4 uLift[24]; attribute vec4 aPlate, aSlot, aSlot2; varying vec4 vPlate, vSlot, vSlot2; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate; vSlot = aSlot; vSlot2 = aSlot2; vRest = position; if (aLift.w > -0.5 && dot(aLift.xyz, aLift.xyz) > 0.0) { int i = int(aLift.w + 0.5); transformed += aLift.xyz * uLift[i / 4][i % 4]; }', 'vertexShader');
     put('common', `varying vec4 vPlate, vSlot, vSlot2; bool open(vec4 s) { return abs(s.z) < ${f(REACH)} && max(abs(s.y) - ${f(W)}, abs(s.x) + abs(s.y) - s.w) < 0.0; }
-      varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; uniform vec3 uReactor; uniform float uPower; float gPaint = 0.0, gPolish = 0.0;
-      float helmEdge(float y) { ${EDGE.slice(1).map(([y, z], i) => `if (y >= ${f(y)}) return mix(${f(z)}, ${f(EDGE[i][1])}, min(1.0, (y - ${f(y)}) / ${f(EDGE[i][0] - y)}));`).join(' ')} return 0.06; }`, 'fragmentShader');
+      varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; uniform vec3 uReactor; uniform float uPower; float gPaint = 0.0, gPolish = 0.0;`, 'fragmentShader');
     // the plates are open along their joints over a reactor (reactors.ts): gone within the slot
     put('map_fragment', `if (open(vSlot) || open(vSlot2)) discard;
     {
       float which = vPlate.x, usual = vPlate.y / 255.0; usual *= usual;
-      if (vPlate.z > 0.5) { // the helmet: front, the discs over the ears, the rest
-        if (abs(vRest.x) > 0.086 && distance(vRest.zy, vec2(0.03, 1.67)) < 0.043) { which = ${PLACE.ear}.0; usual = 0.0123; } else if (vRest.z < helmEdge(vRest.y)) which = ${PLACE.helmback}.0;
-      }
       if (which > 0.5) {
         float k = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(usual, 0.004), chip = smoothstep(2.6, 4.2, k); // chipped down to the metal: stays metal
         gPaint = 1.0 - chip; gPolish = gPaint * (which > 1.5 ? uPolish.y : uPolish.x); vec3 paint = which > 1.5 ? uAccent : uMain;

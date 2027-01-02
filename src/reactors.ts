@@ -8,17 +8,19 @@ type From = 'x' | 'z' | '-z';
 /** a, b: the ends of the slot as seen from `from` ([x or z, y], m, rest pose, left side; `once`: in the middle, not mirrored). */
 type Slot = { from: From; a: [number, number]; b: [number, number]; lie?: boolean; once?: boolean; w?: number };
 export const SLOTS: Record<string, Slot> = {
-  temple: { from: 'x', a: [0.0755, 1.65], b: [0.0665, 1.622] }, collar: { from: 'z', a: [0.066, 1.4335], b: [0.13, 1.4345] }, breast: { from: 'z', a: [0.0135, 1.384], b: [0.0125, 1.345] },
-  belly1: { from: 'z', a: [0.067, 1.17], b: [0.041, 1.147] }, belly2: { from: 'z', a: [0.0625, 1.092], b: [0.041, 1.069] }, belt: { from: 'z', a: [0.0885, 1.002], b: [0.088, 0.97] },
-  capfore: { from: 'x', a: [0.0215, 1.38], b: [0.0155, 1.347] }, capback: { from: 'x', a: [-0.0675, 1.39], b: [-0.0645, 1.355] }, arm1: { from: 'x', a: [0.004, 1.125], b: [0.0175, 1.096] }, arm2: { from: 'x', a: [-0.037, 1.119], b: [-0.01, 1.095] },
-  chevron: { from: '-z', a: [0.036, 1.2805], b: [0.009, 1.29] }, hip: { from: '-z', a: [0.12, 0.999], b: [0.086, 0.992] },
-  spine1: { from: '-z', a: [-0.0155, 1.206], b: [0.0155, 1.206], lie: true, once: true }, spine2: { from: '-z', a: [-0.0155, 1.157], b: [0.0155, 1.157], lie: true, once: true }, spine3: { from: '-z', a: [-0.0155, 1.109], b: [0.0155, 1.109], lie: true, once: true }, spine4: { from: '-z', a: [-0.0155, 1.061], b: [0.0155, 1.061], lie: true, once: true },
-  thigh: { from: 'x', a: [0.1275, 0.845], b: [0.1265, 0.795] }, thighb: { from: 'x', a: [-0.0405, 0.738], b: [-0.0405, 0.695] }, knee: { from: 'z', a: [0.127, 0.5125], b: [0.163, 0.5125] },
-  shin: { from: 'z', a: [0.1775, 0.335], b: [0.1765, 0.293] }, shinin: { from: 'z', a: [0.134, 0.335], b: [0.1355, 0.293] }, calf: { from: 'x', a: [-0.0015, 0.4], b: [-0.0025, 0.345] }, calfb: { from: '-z', a: [0.1575, 0.311], b: [0.1565, 0.275], lie: true },
-  foot: { from: 'x', a: [0.069, 0.0595], b: [0.045, 0.075] }, heel: { from: '-z', a: [0.193, 0.0468], b: [0.16, 0.0462] },
+  temple: { from: 'x', a: [0.1016, 1.6548], b: [0.1229, 1.6469] }, collar: { from: 'z', a: [0.1304, 1.403], b: [0.1045, 1.3876] },
+  breast: { from: 'z', a: [0.0713, 1.3581], b: [0.0587, 1.3268] }, belly1: { from: 'z', a: [0.0559, 1.2218], b: [0.0353, 1.1982] },
+  belly2: { from: 'z', a: [0.0474, 1.0072], b: [0.0244, 0.9903] }, belt: { from: 'z', a: [0.0533, 0.9441], b: [0.037, 0.9681] },
+  capfore: { from: 'x', a: [0.051, 1.4147], b: [0.0768, 1.4156] }, arm1: { from: 'x', a: [0.0052, 1.0824], b: [-0.0171, 1.1016] },
+  arm2: { from: 'x', a: [-0.0273, 1.1068], b: [-0.051, 1.1287] }, chevron: { from: '-z', a: [0.0328, 1.3051], b: [0.0278, 1.2801] },
+  hip: { from: '-z', a: [0.1148, 1.0264], b: [0.1005, 1.0001] }, spine1: { from: '-z', a: [-0.011, 1.1603], b: [0.011, 1.1603], once: true, w: 0.0036 },
+  spine3: { from: '-z', a: [-0.011, 1.0257], b: [0.011, 1.0257], once: true, w: 0.0036 }, knee: { from: 'z', a: [0.1297, 0.453], b: [0.1251, 0.4816] },
+  shin: { from: 'z', a: [0.1839, 0.3325], b: [0.1804, 0.2943] }, shinin: { from: 'z', a: [0.1549, 0.373], b: [0.1528, 0.3354] },
+  calf: { from: 'x', a: [0.0301, 0.2916], b: [0.0339, 0.2521] }, calfb: { from: '-z', a: [0.157, 0.2701], b: [0.1559, 0.3023] },
+  foot: { from: 'x', a: [0.0402, 0.1382], b: [0.0335, 0.1636] }, heel: { from: '-z', a: [0.1927, 0.0233], b: [0.1625, 0.0237] },
 };
 /** Rings in the hollows of the joints' discs: x of the hub's face, z, y, radius. */
-export const RINGS = { hip: [0.2212, -0.003, 0.93, 0.0145], knee: [0.225, 0.0275, 0.5115, 0.0125], elbow: [0.3745, -0.0378, 1.1975, 0.0085], ankle: [0.2382, -0.0098, 0.1008, 0.009] };
+export const RINGS: Record<string, number[]> = { knee: [0.2046, 0.0281, 0.5122, 0.0125], ankle: [0.2224, -0.0094, 0.1007, 0.009] };
 /** Half the width of a slot, how far down its floor is, how far the cut reaches to both sides of the surface, m. */
 export const W = 0.0052, DEEP = 0.0068, REACH = 0.011;
 export interface Placed { name: string; c: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3; n: THREE.Vector3; half: number; w: number; kind: 'cut' | 'lie' | 'ring'; /** height of the surface at each corner of the outline */ top: number[] }
