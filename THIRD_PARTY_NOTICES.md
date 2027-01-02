@@ -75,6 +75,7 @@ SOFTWARE.
 ## Sounds
 
 - `public/sounds/`: made from recordings by Kenney, rubberduck, felix.blume, gluckose, chainsaw_dinner_party and The Motion Monkey and from OpenGameArt packs (all CC0 1.0) and gezortenplotz (`city.mp3`), alex36917 (`rain.mp3`) and Teh_Bucket (`charge.mp3`, with the authors named in `public/sounds/CREDITS.md`), all Creative Commons Attribution. List with links: `public/sounds/CREDITS.md`.
+- `public/music/`: FreePD.com recordings by Bryan Teoh, Kevin MacLeod, Brian Boyko, Severed Personality and Alexander Nakarada, CC0 1.0. List: `public/music/CREDITS.md`.
 
 ## Airliner of the sky map
 

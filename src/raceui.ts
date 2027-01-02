@@ -54,7 +54,7 @@ export class RaceUI {
   get way() { return this.run && !this.run.done && (this.run.c.kind !== 'search' || this.nearby) && (this.run.job?.shown ?? true) && !this.run.pushing && !this.run.failed ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
 
   /** The first window: three buttons, the suit beside them. Nothing flies until one of them leads into a flight. */
-  atHome = false; private view: 'home' | 'campaign' | 'free' | 'board' | 'rewards' = 'board';
+  atHome = false; /** The last flight home is being flown (ending.ts). */ ending = false; private view: 'home' | 'campaign' | 'free' | 'board' | 'rewards' = 'board';
   home() {
     if (this.run) this.stop(); this.atHome = true; this.h.story.hush(); const card = this.sheet('', 'home'); card.querySelector('h2')!.remove(); const h = E(card, 'h1', '', '엑소슈트'); const w = wear(this.h.store); E(h, 'small', '', w.title === 'test' ? '비행 시뮬레이터' : TITLES.find((q) => q.id === w.title)!.name);
     const go = this.button(card, 'go', '캠페인', () => this.campaign()); this.button(card, '', '자유 비행', () => this.free()); this.button(card, '', '설정', () => this.h.settings()); go.focus({ preventScroll: true });

@@ -15,6 +15,7 @@ export class Story {
   constructor(private h: { store: Store; map: string }) {
     this.n = readStory(h.store.get('story')); this.box.id = 'com'; this.box.hidden = true; this.box.setAttribute('role', 'status'); this.p = tessaBox(this.box, '').querySelector('p')!; document.body.append(this.box);
   }
+  /** A line stands on the screen. */ get talks() { return !this.box.hidden; }
   get step(): At | null { return stepAt(this.n); }
   get over() { return this.n !== null && this.n >= STEPS.length; }
   /** Is this mission the next step? */

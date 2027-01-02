@@ -8,6 +8,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { power, setReactors } from './reactors';
+import { LOUD, loudness, type Moment, Music, scoreFor } from './music';
 import { FLAME } from '../effect/thrust';
 import { FLAMES, REACTORS, wear } from './rewards';
 import { GhostView } from './ghostview';
@@ -394,7 +395,7 @@ const body = new BodyMotion(), feetOn = new FootLock(), weight = new Weight(); /
 const pivot0 = rig.pivots.map((p) => p.position.clone());
 let turnGo = 0, turnW = 0, lastHead = 0, gLean = 0, gBank = 0, lastV = 0; // ground: how far the way to go is off the heading, turning speed, lean into a start and a curve
 let move: { name: string; t: number; rate: number; pivot?: boolean } | null = null, moveW = 0, wasRun = false, runFor = 0; // a start, stop or turn on the ground (motion capture)
-let audio: Sound | null = null; let slowNow = 1; // sound.ts
+let audio: Sound | null = null, music: Music | null = null, tune = 'mid'; let slowNow = 1; // sound.ts
 const sound = { on: store.get('sound') !== 'off' };
 const queue: { t: number; f: () => void }[] = []; // things due a moment later: the camera, the pad and the sound hit with the burst, not with its wind-up
 const later = (s: number, f: () => void) => queue.push({ t: s, f });
@@ -1131,12 +1132,14 @@ function fit() {
 function audioRole() { const a = (navigator as Navigator & { audioSession?: { type: string } }).audioSession; if (a) try { a.type = sound.on ? 'playback' : 'ambient'; } catch { /* older iOS */ } }
 function startAudio() {
   if (audio) return; audioRole();
-  audio = new Sound(new AudioContext({ latencyHint: 'interactive' }), mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky' ? mapName : 'city'); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`);
+  audio = new Sound(new AudioContext({ latencyHint: 'interactive' }), mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky' ? mapName : 'city'); audio.mute(!sound.on); void audio.load(`${import.meta.env.BASE_URL}sounds/`); music = new Music(audio.ctx as AudioContext, `${import.meta.env.BASE_URL}music/`);
 }
+/** What the music goes by (music.ts). */
+const moment = (): Moment => { const r = race.run; return { home: race.atHome, map: mapName, lesson: !!training.now, ending: race.ending, run: r ? { id: r.c.id, kind: r.c.kind, hot: !!r.pushing || (r.c.id === 'skydeck' && r.gate >= 2) || (r.c.id === 'nest' && r.gate >= 6) } : null }; };
 // Phones stop the sound on a call or a locked screen: any touch wakes it.
 // iOS takes only the end of a touch for a press that may start sound, so every kind is listened to.
-for (const t of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(t, () => { const c = audio?.ctx as AudioContext | undefined; if (c && c.state !== 'running') c.resume().catch(() => {}); }, { capture: true, passive: true });
-document.addEventListener('visibilitychange', () => { const c = audio?.ctx as AudioContext | undefined; if (c) void (document.hidden ? c.suspend() : c.resume()); });
+for (const t of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(t, () => { const c = audio?.ctx as AudioContext | undefined; if (c && c.state !== 'running') c.resume().catch(() => {}); if (sound.on && tune !== 'off') music?.unlock(scoreFor(moment())); }, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { const c = audio?.ctx as AudioContext | undefined; if (c) void (document.hidden ? c.suspend() : c.resume()); music?.sleep(document.hidden); });
 /** Where a sound comes from: distance (m) and side (-1 left .. 1 right) as the camera hears it. */
 const heard = (p: THREE.Vector3) => { const v = p.clone().sub(camera.position), d = v.length(); return { d: Math.max(0, d - 6), pan: d > 1 ? (v.applyQuaternion(tmpQ.copy(camera.quaternion).invert()).x / d) * 0.8 : 0 }; };
 let stepsWas = 0, built = 0;
@@ -1161,6 +1164,7 @@ function thrustOnset(k: number) {
 }
 let barredAt = -1e9, walkedWas = false, riverT = 0, riverTurn = 0, riverWant = 1200, riverNear = 1200, hornT = 6; // how near the canyon's river is, as heard
 function feel(now: number, ratio: number, speed: number) {
+  if (music) { const m = moment(); music.update(scoreFor(m), sound.on ? loudness(tune, m, { paused, talks: story.talks }) : 0, 1 / 60); }
   if (audio) {
     const floor = suit.obstacles.reduce((f, b) => (Math.abs(suit.pos.x - b.x) < b.hx && Math.abs(suit.pos.z - b.z) < b.hz && b.h <= suit.pos.y ? Math.max(f, b.h) : f), 0), h = suit.pos.y - cfg.comHeight - landY(suit.pos.x, suit.pos.z);
     built += ((land ? 0.02 : suit.water ? 0.1 : Math.min(1, 0.25 + suit.obstacles.length / 24)) - built) * 0.03;
@@ -1603,6 +1607,7 @@ const race: RaceUI = new RaceUI({
   call: placeCall, begin: (c) => { mag.n = RULE.salvo; mag.t = 0; jam = null; training.end(); if (MOOD[c.id]) { lent ??= [hour, weather]; relight(...MOOD[c.id]); } callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
   tone: (f, long) => { const c = audio?.ctx as AudioContext | undefined; if (!c || !sound.on || c.state !== 'running') return; const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, e = long ? 0.6 : 0.2; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + e); o.connect(g).connect(c.destination); o.start(t); o.stop(t + e); },
 });
+{ const v = store.get('music'); if (v && v in LOUD) tune = v; }
 const ping = new Pings(mapName === 'sky' ? 12 : 25);
 const mapUI = new MapUI({
   ping, floor: (x, z) => (mapName === 'sky' ? HOME[1] : landY(x, z)),
@@ -1646,6 +1651,7 @@ const settings = new Settings(() => [
     ...(mobile ? [] : [{ kind: 'pick' as const, name: '마우스 감도', get: () => String(pcSense), set: (v: string) => { pcSense = Number(v); store.set('mouse', v); }, of: [['0.6', '느리게'], ['1', '보통'], ['1.6', '빠르게']] as [string, string][] }, { kind: 'flag' as const, name: '마우스 위아래 반대로', get: () => pcFlip, set: (v: boolean) => { pcFlip = v; store.set('mouseFlip', v ? '1' : ''); } }, { kind: 'do' as const, name: 'PC 조작키 보기', act: () => pcUI.show() }]),
     { kind: 'pick', name: '패드 감도', get: () => padFeel.level, set: (v) => { if (isPadLevel(v)) { padFeel.level = v; store.set('padFeel', v); } }, of: [['calm', '둔하게'], ['mid', '보통'], ['quick', '예민하게']] },
     { kind: 'flag', name: '슬로모션', key: 'T', get: () => slow, set: (v) => (slow = v) }, { kind: 'flag', name: '소리', get: () => sound.on, set: (v) => { sound.on = v; store.set('sound', v ? 'on' : 'off'); audioRole(); audio?.mute(!v); } },
+    { kind: 'pick', name: '음악', get: () => tune, set: (v) => { if (v in LOUD) { tune = v; store.set('music', v); if (sound.on && v !== 'off') music?.unlock(scoreFor(moment())); } }, of: [['off', '끔'], ['low', '작게'], ['mid', '보통'], ['high', '크게']] },
   ] },
   { name: '화면', rows: [
     { kind: 'do', name: '보상 (불꽃, 리액터 빛, 칭호, 기록)', stay: true, act: () => { settings.show(false, true); race.rewards(); } },
