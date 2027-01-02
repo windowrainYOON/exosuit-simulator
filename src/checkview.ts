@@ -1,6 +1,6 @@
 // Moves the model through the check of check.ts: the pose, the plates in the vertex shader (paint.ts), and under each plate the hydraulics that push it open. For that time he wears a finer model (rig.detail).
 import * as THREE from 'three';
-import { CHECK, CLACKS, MOTORS, OPEN_GLSL, packed, type Panel, panels, type Pose, poseAt } from './check';
+import { CHECK, type Cue, CUES, OPEN_GLSL, packed, type Panel, panels, type Pose, poseAt } from './check';
 import { LIGHT } from './reactors';
 import { loadPlates } from './paint';
 import { fullFaces } from './plainshape';
@@ -64,7 +64,7 @@ function jackMesh(list: Jack[], g: THREE.BufferGeometry) {
 }
 export class CheckView {
   now: Pose | null = null; private list: Panel[] = []; private made = false; private was = 0;
-  constructor(private suit: THREE.Object3D, private play: (what: 'servo' | 'flaps', g: number, r: number) => void, private rig?: Rig) {}
+  constructor(private suit: THREE.Object3D, private play: (what: Cue[1], g: number, r: number, pan: number) => void, private rig?: Rig) {}
   /** Loads the finer model and finds its plates, when a check begins. */
   async make() {
     if (this.made) return; this.made = true; let mesh: THREE.SkinnedMesh | null = null, b: Uint8Array | null = null; const fine = await this.rig?.detail?.().catch((e) => { console.error('check:', e); return null; });
@@ -79,7 +79,7 @@ export class CheckView {
   joints(rig: Rig, t: number | null) {
     const p = (this.now = t === null ? null : poseAt(t)); if (!p) { if (this.was) { LIGHT.uCheck.value = 0; rig.root.position.set(0, 0, 0); rig.swap(false); this.made = false; this.was = 0; } return; }
     if (!this.was) rig.swap(true); if (!this.made) void this.make(); LIGHT.uCheck.value = t!; strike(rig, p); // (not the head: it looks ahead by itself)
-    const from = this.was, hear = (a: number) => a > from && a <= t! && t! - from < 0.5; for (const [a, r] of MOTORS) if (hear(a)) this.play('servo', 0.5, r); for (const a of CLACKS) if (hear(a)) this.play('flaps', 0.5, 1.15); this.was = Math.max(t!, 1e-3); LIGHT.uPower.value = 0.1 + 1.5 * p.light;
+    const from = this.was, hear = (a: number) => a > from && a <= t! && t! - from < 0.5; for (const [a, n, g, r, pan] of CUES) if (hear(a)) this.play(n, g, r, pan); this.was = Math.max(t!, 1e-3); LIGHT.uPower.value = 0.1 + 1.5 * p.light;
   }
 }
 export { CHECK };

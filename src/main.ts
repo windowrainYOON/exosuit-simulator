@@ -1191,7 +1191,7 @@ function feel(now: number, ratio: number, speed: number) {
     const palm = (side: 1 | -1) => { const a = aims.find((x) => !x.rk && x.side === side && x.t < AIM_T); return snipe?.kind === 'palm' && snipe.side === side ? Math.min(1, snipe.t / AIM_T) : a ? a.t / AIM_T : 0; };
     const rk = snipe?.kind === 'rocket' ? Math.min(1, snipe.t / AIM_T) : Math.max(0, ...aims.filter((x) => x.rk && x.t < AIM_T).map((x) => x.t / AIM_T));
     audio.update({ ratio, speed, paused, mode: suit.mode, onGround: suit.onGround, height: floor > 0 && !land ? Math.max(0, h * 0.75) : Math.max(0, h), built, flaps: Math.min(1, Math.max(airbrake.s, 0.62 * backJet.back.s, 0.5 * backJet.calf.s)),  back: backJet.k, charge: [palm(1), palm(-1)],
-      water: riverNear, inside: city?.deep ?? 0, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0 });
+      water: riverNear, inside: city?.deep ?? 0, train: land ? [trainAway, traffic.v] : undefined, chest: chestT > 0 && !chestFired ? Math.min(1, chestT / CHEST_T) : 0, rocket: rk, beam: chestBeam.state === 'fire' ? 1 : 0, slow: paused ? 1 : slowNow, rain: city && !old ? WEATHER[weather].rain : 0, bay: film.scene?.check ? 1 : 0 });
     if (weight.steps !== stepsWas) { stepsWas = weight.steps; if (suit.onGround) audio.stride(Math.min(1, speed / cfg.runSpeed), undefined, city && !old ? WEATHER[weather].rain : 0); }
     const goes = suit.mode === 'ground' && speed > 0.35; if (goes && !walkedWas) audio.motor(0.56, 0.2); walkedWas = goes; // setting off: the first leg lifts before any foot has landed
   }
@@ -1636,7 +1636,7 @@ const film: Film = new Film({
   show: (s) => { if (s?.check) void checkView.make(); if (s?.map === 'canyon' && s.id === '1open') { trainNow.stage(STATION - 2400, 14, false); trainNow.held = false; } if (s?.landing) { down = 0; morning = false; } mapUI.show(false); },
   shift: (s, t) => (s.landing && groundY !== null ? [0, groundY, (HOMEWARD.touch - 0.4 - t) * HOMEWARD.v] : null),
 });
-let groundY: number | null = null; const checkView = new CheckView(suitObj, (w, g, r) => audio?.play(w, { g, r }), rig), checking = () => checkView.now;
+let groundY: number | null = null; const checkView = new CheckView(suitObj, (w, g, r, pan) => audio?.play(w, { g, r, pan }), rig), checking = () => checkView.now;
 /** Once a frame: films go on; on the last one the clouds come up, then the land. */
 function tendFilm(dt: number) {
   film.update(dt, paused); const g = isSky(); if (!g) return;
@@ -1646,6 +1646,11 @@ function tendFilm(dt: number) {
 /** The last mission: each hold changes the airliner. The cabin flickers, goes dark, and is lit again once it is over. */
 /** The check alone, from the settings. */
 function seeCheck() { training.end(); paused = false; stageAt(FIRST_FLIGHT.m, FIRST_FLIGHT.m.start); film.play(sceneOf(0, false)!, () => {}); }
+/** The same on a page that has just been opened for it: a phone keeps the sound shut until the first touch there, so a button starts it, unless sound may run already. */
+function askCheck() {
+  startAudio(); const c = audio!.ctx as AudioContext; if (!sound.on || c.state === 'running') { seeCheck(); return; }
+  const b = document.createElement('button'); b.type = 'button'; b.id = 'begin'; b.textContent = '점검 시작'; b.addEventListener('click', () => { b.remove(); void c.resume().catch(() => {}); seeCheck(); }, { once: true }); document.body.append(b); b.focus({ preventScroll: true });
+}
 let cabinS = 1; function tendDeck(dt: number, t: number) { const g = isSky(), r = race.run; if (!g) return; const on = r?.c.id === 'skydeck' ? r.gate : 0, want = on === 1 ? (Math.sin(t * 23) + Math.sin(t * 7.3) > 0.4 ? 0.15 : 1) : on === 2 ? (Math.sin(t * 31) > 0.9 ? 0.5 : 0.12) : on === 3 ? 0 : 1; cabinS += (want - cabinS) * Math.min(1, dt * (on === 1 || on === 2 ? 20 : 1.5)); g.cabin(cabinS); if (on && on < 4 && suit.cling && !calmMotion) landShake = Math.max(landShake, 0.05 * on); }
 const race: RaceUI = new RaceUI({
   film: (s, then) => { if (s) film.play(s, then ?? (() => {})); else film.abort(); }, filming: () => film.on,
@@ -2689,5 +2694,5 @@ const bench = !old && (params.has('bench') || params.has('spot')) ? new Bench({
 // Where it begins: a mission picked on another map, the lessons, free flight on another map, else the first window.
 { const u = new URL(location.href), id = params.get('mission'), known = ['mission', 'free', 'lessons', 'practice', 'back', 'check'].filter((k) => params.has(k)); known.forEach((k) => u.searchParams.delete(k)); if (known.length) history.replaceState(null, '', u);
   const drill = params.get('practice'), back = params.get('back');
-  if (drill && back && !wild) { paused = false; training.practice(drill.split(',').filter((k) => mission(k)), () => { const c = courseOf(back); if (c) { if (c.map === mapName) race.show(true, null, c); else reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }); } }); } else if (params.has('check') && !wild) { training.end(); void suitReady.then(seeCheck, () => {}); } else if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(bench || params.has('nocard') || params.has('onboarding'))) race.home(); }
+  if (drill && back && !wild) { paused = false; training.practice(drill.split(',').filter((k) => mission(k)), () => { const c = courseOf(back); if (c) { if (c.map === mapName) race.show(true, null, c); else reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }); } }); } else if (params.has('check') && !wild) { training.end(); void suitReady.then(askCheck, () => {}); } else if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(bench || params.has('nocard') || params.has('onboarding'))) race.home(); }
 requestAnimationFrame(frame);

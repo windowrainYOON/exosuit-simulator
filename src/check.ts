@@ -88,6 +88,14 @@ export function poseAt(t: number): Pose {
     light: t < h + 1.6 ? 0.18 + 0.5 * Math.max(0, Math.sin(t * 9)) ** 8 * (t < f ? 1 : 0.35) : sm((t - h - 1.6) / 0.25), palm: 0, sole: bump(t, h + 2.3, C.end, 0.3), sway: sm(t / 0.7) * (1 - sm((t - C.end + 0.35) / 0.35)),
   };
 }
-/** When a motor is heard: [s, how high]. */
-export const MOTORS: [number, number][] = [[C.feet + 0.3, 1.1], [C.feet + 1.1, 1.35], [C.feet + 1.6, 1.1], [C.legs + 0.3, 0.85], [C.legs + 1, 1.2], [C.legs + 2.3, 0.9], [C.arms, 1], [C.arms + 0.5, 1.5], [C.arms + 1.3, 1.25], [C.arms + 2.9, 1.5], [C.back + 0.4, 1.3], [C.chest + 0.2, 0.95], [C.chest + 1.5, 1.2], [C.chest + 2, 1.35], [C.all + 0.35, 1.1], [C.all + 1, 1.35], [C.all + 1.7, 1.55]];
-export const CLACKS: number[] = [C.feet + 2.3, C.legs + 1.9, C.arms + 2.7, C.back + 1.3, C.back + 2.6, C.chest + 2.9, C.all + 1.3, C.all + 2.2, C.all + 2.9];
+/** What is heard: [s, sound, loudness, pitch, side]. Each group of plates: a cylinder as it opens, a lock as it shuts; under it all the hum (`bay` in sound.ts). Baked by scripts/check_sounds.py. */
+export type Cue = [number, 'press' | 'latch' | 'servo' | 'flaps' | 'sweep' | 'surge', number, number, number];
+const both = (t: number, hold: number, g: number, r: number, pan = 0): Cue[] => [[t, 'press', g * 1.45, r, pan], [t + 0.02 + hold, 'latch', g * 1.6, r * 1.02, -pan]], ticks = (t: number, n: number, every: number, g: number, r: number): Cue[] => Array.from({ length: n }, (_, i) => [t + i * every, 'latch', g * 1.5, r + i * 0.03, (i % 2 ? 1 : -1) * 0.2] as Cue);
+export const CUES: Cue[] = ([
+  [C.feet + 0.3, 'servo', 0.4, 1.1, 0.2], ...both(C.feet + 0.45, 0.5, 0.42, 1.3, 0.2), ...both(C.feet + 1.3, 0.9, 0.5, 1.05, -0.2), ...both(C.feet + 1.7, 1.4, 0.62, 0.84, 0), [C.feet + 2.1, 'servo', 0.4, 0.95, -0.2], ...both(C.feet + 2.95, 1.05, 0.5, 1, 0.2),
+  ...both(C.legs + 0.5, 0.55, 0.52, 1.05, -0.2), ...both(C.legs + 1, 1.05, 0.55, 0.9, 0.2), ...both(C.legs + 1.4, 0.95, 0.55, 0.86, -0.2), ...both(C.legs + 2.05, 0.6, 0.46, 1.08, 0.2), [C.legs + 2.5, 'servo', 0.36, 0.85, 0],
+  [C.arms, 'servo', 0.42, 1, 0.3], ...both(C.arms + 0.5, 0.8, 0.36, 1.4, 0.3), ...both(C.arms + 1.1, 1, 0.5, 1.12, 0.25), ...both(C.arms + 1.55, 1.1, 0.5, 1.2, -0.25), ...both(C.arms + 2.1, 0.5, 0.44, 1.24, -0.2), [C.arms + 2.9, 'servo', 0.4, 1.45, 0], [C.arms + 3.4, 'servo', 0.34, 1.6, 0.2],
+  ...both(C.back + 0.15, 0.9, 0.46, 0.92, 0), ...ticks(C.back + 0.5, 8, 0.2, 0.24, 1.25), ...both(C.back + 0.9, 1.9, 0.6, 0.82, 0), [C.back + 1.3, 'flaps', 0.55, 1.05, 0], ...both(C.back + 1.55, 1.15, 0.62, 0.9, 0.2), [C.back + 2.85, 'flaps', 0.45, 1.2, 0],
+  ...ticks(C.chest + 0.2, 6, 0.14, 0.26, 1.15), ...both(C.chest + 0.72, 1, 0.5, 1, -0.3), ...both(C.chest + 1.35, 1.1, 0.64, 0.84, 0), ...both(C.chest + 1.9, 0.9, 0.55, 0.98, 0.3), ...both(C.chest + 2.2, 0.65, 0.48, 1.12, -0.3),
+  [C.all + 0.3, 'sweep', 0.72, 1, 0], [C.all + 2.55, 'surge', 0.85, 1, 0], [C.all + 2.68, 'servo', 0.4, 1.3, 0],
+] as Cue[]).sort((a, b) => a[0] - b[0]);

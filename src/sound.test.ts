@@ -27,6 +27,7 @@ describe('sound', () => {
   });
 });
 describe('places', () => {
+  it('the suit check has a hum of its own and the city steps back; nothing of it in flight', () => { const at = (bay: number) => layers(S({ mode: 'ground', height: 0, bay }), 0); expect(at(0).bay.g).toBe(0); expect(at(1).bay.g).toBeGreaterThan(0.3); expect(at(1).city.g).toBeLessThan(at(0).city.g * 0.5); for (const n of ['bay', 'press', 'latch', 'sweep', 'surge']) expect([loads(n, 'city'), loads(n, 'canyon')]).toEqual([true, false]); });
   const sum = (o: Partial<SoundState>) => layers(S(o), 1);
   it('canyon and ruins have their own background and none of the city; the city none of theirs', () => {
     for (const place of ['canyon', 'ruins'] as const) { const l = sum({ place, height: 2, built: 1, water: 0 }); expect(l.city.g + l.traffic.g).toBe(0); expect(l.gorge.g + l.hollow.g).toBeGreaterThan(0.2); expect([loads('city', place), loads('traffic', place), loads('thrust', place)]).toEqual([false, false, true]); }

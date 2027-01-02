@@ -1,7 +1,7 @@
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CHECK, CLACKS, LIFT, MOTORS, openAt, packed, panels, poseAt, WAVE, waveAt } from './check';
+import { CHECK, CUES, LIFT, openAt, packed, panels, poseAt, WAVE, waveAt } from './check';
 import { PLATES } from './paint';
 import { jacks, strike } from './checkview';
 import { buildRig, RIG } from './suitModel';
@@ -27,5 +27,6 @@ describe('the check of the suit', () => {
   it('cylinders under the plates of the finer model: roots in the body, tips on the plate, none longer than a hand', () => { const { P, I, k } = body(true), l = panels(P, I, k), j = jacks(l, P, Uint8Array.from(k)); expect(l.length).toBeGreaterThan(150); expect(j.length).toBeGreaterThan(150); expect(j.length).toBeLessThan(500); for (const q of j) { const d = q.tip.distanceTo(q.root); expect(d > 0.015 && d < 0.07).toBe(true); expect(q.tip.clone().add(q.move).distanceTo(q.root)).toBeLessThan(0.19); } });
   it('he stands on his feet: the soles he does not lift are on the ground, no leg is pulled long', () => { const rig = buildRig(), p = new THREE.Vector3(); new THREE.Group().add(rig.root); for (let t = 1; t < CHECK.end - 0.5; t += 0.1) { const q = poseAt(t); rig.root.position.set(0, 0, 0); strike(rig, q); rig.root.updateWorldMatrix(true, true); for (const i of [0, 1]) { rig.ankles[i].localToWorld(p.set(0, RIG.ankle - RIG.shin, 0)); expect(Math.abs(p.y + 1.44 - q.feet[i][1])).toBeLessThan(0.012); expect(rig.knees[i].quaternion.x).toBeGreaterThan(-0.001); } } });
   it('time, hold and height go through one number to the shader, and the wave shuts before the end', () => { for (const [t, h, y] of [[3.25, 0.45, 0.02], [20.41, 1.15, 1.46], [25.99, 0.9, 1.8]]) { const w = Math.fround(packed(t, h, y)), q = Math.floor(w / 4096); expect((w - q * 4096) / 100).toBeCloseTo(t, 6); expect((q % 32) / 20).toBeCloseTo(h, 6); expect(Math.abs(Math.floor(q / 32) / 30 - y)).toBeLessThan(0.02); } expect(waveAt(CHECK.end - 0.5, 1.8)).toBe(0); expect(waveAt(WAVE.from + 0.5, 0)).toBeGreaterThan(0.8); });
-  it('opens and shuts', () => { expect([openAt(1, 1), openAt(1.4, 1) > 0.9, openAt(3, 1)]).toEqual([0, true, 0]); for (const t of [...MOTORS.map((m) => m[0]), ...CLACKS]) expect(t).toBeLessThan(CHECK.end); });
+  it('opens and shuts', () => { expect([openAt(1, 1), openAt(1.4, 1) > 0.9, openAt(3, 1)]).toEqual([0, true, 0]); for (const t of CUES.map((c) => c[0])) expect(t).toBeLessThan(CHECK.end); });
+  it('is never without a sound of its own for long (the wave lasts 3 s), and never more at once than a phone can play', () => { let last: number = CHECK.feet; for (const [t, n] of CUES) { expect(t - last).toBeLessThan(1.5); last = n === 'sweep' ? t + 2 : t; } for (let t = 0; t < CHECK.end; t += 0.1) expect(CUES.filter((c) => c[0] > t - 0.8 && c[0] <= t).length).toBeLessThan(12); });
 });

@@ -298,3 +298,7 @@ body.film #hudc, body.film #speedfx, body.film #rc, body.film #rcn, body.film #c
 body.film:not(.free) #ui { display: none; }
 .tessa.one b { color: #ffb27a; } .tessa.one i { filter: hue-rotate(190deg) saturate(1.6); }
 @media (prefers-reduced-motion: reduce) { #film::before, #film > i { transition: none; } }
+
+/* the suit check on a fresh page: a touch starts it, so that it may have sound */
+#begin { position: fixed; inset: 0; z-index: 8; width: 100%; border: 0; margin: 0; padding: 0; background: rgba(0, 0, 0, .72); color: #fff; font: 600 clamp(20px, 3.4vw, 30px) system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; cursor: pointer; }
+#begin:focus-visible { outline: none; text-decoration: underline; text-underline-offset: .3em; }

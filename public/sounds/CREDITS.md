@@ -22,6 +22,8 @@ Made for this game by `scripts/sounds.py`: the recordings below cut, layered, fi
 | OpenGameArt "Bird, Cricket, Frog and Mosquito Sounds", "Forest Bird Sounds", "Bird Chirping Sounds", "Crow Caw", "Metal Clang Sounds", as packed in [game-sfx](https://github.com/ChrisWu132/game-sfx) (its `more-sounds.json` lists the files) | their authors on OpenGameArt | CC0 1.0 | `insects.mp3`, `bird1.mp3`, `bird2.mp3`, `crow.mp3`, `clang.mp3` |
 | [RPG Audio](https://kenney.nl/assets/rpg-audio) | Kenney | CC0 1.0 | `creak1.mp3`, `creak2.mp3` |
 
+`bay.mp3`, `press.mp3`, `latch.mp3`, `sweep.mp3` and `surge.mp3` (the suit check) are made by `scripts/check_sounds.py` from tones and noise, with `servo.mp3`, `land.mp3` and `reactor.mp3` of this list laid under them.
+
 `diesel.mp3` and `horn.mp3` are made from tones and noise, no recording. The background of the canyon and the ruined city is baked by `scripts/places.py`, the river and the train by `scripts/canyon/sounds.py`.
 
 The licences are the ones stated by the packs' pages and by [Blanket's list](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md).
