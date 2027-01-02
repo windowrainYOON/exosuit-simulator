@@ -121,7 +121,21 @@ vec3 hazed(vec3 c, vec3 p) {
 // Depth. The scene uses a logarithmic depth buffer, which three writes per pixel; that keeps the graphics card from skipping
 // what is hidden before it shades it. Things made of small enough triangles for their distance get the same depth per
 // vertex instead (far buildings, trees, cars, and the ground, which is a fan around the camera pushed back by a hair).
-const VDEPTH = (behind = '0.0') => /* glsl */ `gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w * (1.0 + ${behind}))) * logDepthBufFC - 1.0) * gl_Position.w;`;
+const VDEPTH = (behind = '0.0') => /* glsl */ `
+#ifdef USE_REVERSED_DEPTH_BUFFER
+  gl_Position.z /= 1.0 + ${behind}; // (the card's own depth is good enough)
+#else
+  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w * (1.0 + ${behind}))) * logDepthBufFC - 1.0) * gl_Position.w;
+#endif
+`;
+/** Depth as if the point were only `k` as far away. After three's own lines. */
+export const NEARER = (k: string) => /* glsl */ `
+#if defined( USE_REVERSED_DEPTH_BUFFER )
+  gl_Position.z /= ${k};
+#elif defined( USE_LOGARITHMIC_DEPTH_BUFFER )
+  vFragDepth = 1.0 + gl_Position.w * ${k};
+#endif
+`;
 const VDEPTH_PARS = 'uniform float logDepthBufFC;';
 const OUT = /* glsl */ `
 #include <tonemapping_fragment>
@@ -914,9 +928,7 @@ void main() {
   if (vKeep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
   #include <logdepthbuf_vertex>
-#ifdef USE_LOGDEPTHBUF
-  vFragDepth = 1.0 + gl_Position.w * clamp((cameraPosition.y - 0.23) / max(cameraPosition.y - 0.05, 0.01), 0.3, 1.0); // as high as the pavement (WALK_H), which would hide it
-#endif
+  ${NEARER('clamp((cameraPosition.y - 0.23) / max(cameraPosition.y - 0.05, 0.01), 0.3, 1.0)')} // as high as the pavement (WALK_H), which would hide it
 }`;
 export const CAST_FRAG = /* glsl */ `
 #include <common>
@@ -1002,8 +1014,8 @@ void main() {
   if (vKeep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.0);
   #include <logdepthbuf_vertex>
-#if defined(USE_LOGDEPTHBUF) && !defined(GLARE)
-  vFragDepth = 1.0 + gl_Position.w * clamp((cameraPosition.y - 0.23) / max(cameraPosition.y - 0.05, 0.01), 0.3, 1.0); // as high as the pavement (WALK_H), which would hide it
+#ifndef GLARE
+  ${NEARER('clamp((cameraPosition.y - 0.23) / max(cameraPosition.y - 0.05, 0.01), 0.3, 1.0)')} // as high as the pavement (WALK_H), which would hide it
 #endif
 }`;
 export const GLOW_FRAG = /* glsl */ `
@@ -1067,7 +1079,7 @@ export const SPILL_FRAG = /* glsl */ `
 varying vec2 vQ; varying vec3 vPos, vC; uniform float uHaze;
 void main() {
   #include <logdepthbuf_fragment>
-  float r = length(vQ); gl_FragColor = vec4(vC * pow(max(1.0 - r * r, 0.0), 2.0) * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), 1.0);
+  float r = length(vQ); gl_FragColor = vec4(vC * 0.3 * pow(max(1.0 - r * r, 0.0), 2.0) * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), 1.0);
 #include <colorspace_fragment>
 }`;
 /** aTone: colour, glow (times uLights). */

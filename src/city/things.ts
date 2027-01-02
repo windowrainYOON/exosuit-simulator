@@ -26,3 +26,9 @@ export class Copies {
   add(x: number, z: number, h: number, w: number, a = 0, b = 0, c = 0) { if (this.count >= this.room) return; this.at[0].setXYZW(this.count, x, z, h, w); this.at[1]?.setXYZW(this.count, a, b, c, 0); this.count++; }
   end() { this.g.instanceCount = this.count; this.mesh.visible = this.count > 0; for (const a of this.at) { a.clearUpdateRanges(); a.addUpdateRange(0, this.count * 4); a.needsUpdate = true; } }
 }
+/** What the camera sees, for things that are put into the picture one by one. */
+export class Seen {
+  private f = new THREE.Frustum(); private m = new THREE.Matrix4(); private s = new THREE.Sphere();
+  from(camera: THREE.Camera) { camera.updateMatrixWorld(); this.f.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGLCoordinateSystem, camera.reversedDepth); return this; }
+  ball(x: number, y: number, z: number, r: number) { this.s.center.set(x, y, z); this.s.radius = r; return this.f.intersectsSphere(this.s); }
+}

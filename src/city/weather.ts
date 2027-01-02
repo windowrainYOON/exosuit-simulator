@@ -67,9 +67,7 @@ void main() {
   if (vC.a < 0.01 || cameraPosition.y > 25.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   #include <logdepthbuf_vertex>
-#ifdef USE_LOGDEPTHBUF
-  vFragDepth = 1.0 + gl_Position.w * clamp((cameraPosition.y - 0.23) / max(cameraPosition.y - 0.05, 0.01), 0.3, 1.0);
-#endif
+  ${S.NEARER('clamp((cameraPosition.y - 0.23) / max(cameraPosition.y - 0.05, 0.01), 0.3, 1.0)')}
 }`;
 const SPLASH_FRAG = /* glsl */ `
 #include <common>
@@ -114,7 +112,7 @@ export class Rain {
 export class Mirror {
   rt: THREE.WebGLRenderTarget; mat = new THREE.Matrix4(); private cam = new THREE.PerspectiveCamera(); private m = new THREE.Matrix4(); private a = new THREE.Vector3(); private b = new THREE.Vector3();
   constructor() {
-    this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.UnsignedByteType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true });
+    this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.UnsignedByteType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthTexture: new THREE.DepthTexture(4, 4, THREE.FloatType) });
     (this.rt as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true; this.rt.texture.colorSpace = THREE.SRGBColorSpace; this.rt.texture.internalFormat = 'RGBA8';
   }
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, share: number) {
@@ -122,9 +120,10 @@ export class Mirror {
     const c = this.cam, y = 0.05; camera.updateMatrixWorld(); this.a.setFromMatrixPosition(camera.matrixWorld); this.b.set(0, 0, -1).transformDirection(camera.matrixWorld);
     c.position.set(this.a.x, 2 * y - this.a.y, this.a.z); // (as three's Reflector)
     c.up.set(0, 1, 0).transformDirection(camera.matrixWorld); c.up.y *= -1; c.lookAt(c.position.x + this.b.x, c.position.y - this.b.y, c.position.z + this.b.z);
+    (c as unknown as { _reversedDepth: boolean })._reversedDepth = camera.reversedDepth; // else three makes the matrix anew
     c.projectionMatrix.copy(camera.projectionMatrix); c.projectionMatrixInverse.copy(camera.projectionMatrixInverse); c.near = camera.near; c.far = camera.far; c.updateMatrixWorld();
     this.mat.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(this.m.copy(c.matrixWorldInverse));
     const auto = renderer.shadowMap.autoUpdate, was = renderer.getRenderTarget(); renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(this.rt); renderer.render(scene, c); renderer.setRenderTarget(was); renderer.shadowMap.autoUpdate = auto;
   }
-  dispose() { this.rt.dispose(); }
+  dispose() { this.rt.depthTexture?.dispose(); this.rt.dispose(); }
 }

@@ -58,7 +58,7 @@ export class Post {
   heat(at: THREE.Vector4[] | null, aft?: THREE.Vector3, camera?: THREE.PerspectiveCamera, clock = 0) { const u = this.last.uniforms; u.uHot.value = at?.some((h) => h.w > 0) ? 1 : 0; if (!at || !camera) return; at.forEach((h, i) => u.uHeat.value[i].copy(h)); u.uAft.value.copy(aft!); u.uClock.value = clock % 100; const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / camera.zoom; u.uLens.value.set(t * camera.aspect, t); }
   constructor(private renderer: THREE.WebGLRenderer, samples: number, private levels = 5) {
     this.quad.frustumCulled = false;
-    this.rt = new THREE.WebGLRenderTarget(4, 4, { samples, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, stencilBuffer: false });
+    this.rt = new THREE.WebGLRenderTarget(4, 4, { samples, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, stencilBuffer: false, resolveDepthBuffer: false, depthTexture: new THREE.DepthTexture(4, 4, THREE.FloatType) }); // float depth: reversed depth needs it; nobody reads it, so it never leaves the card
     // as if it were the screen: colours with tone mapping, in screen values
     (this.rt as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true; this.rt.texture.colorSpace = THREE.SRGBColorSpace; this.rt.texture.internalFormat = 'RGBA8';
     const ctx = renderer.getContext(), type = ctx.getExtension('EXT_color_buffer_float') || ctx.getExtension('EXT_color_buffer_half_float') ? THREE.HalfFloatType : THREE.UnsignedByteType;
