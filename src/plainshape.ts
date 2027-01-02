@@ -16,3 +16,5 @@ export function plainShadow(m: THREE.Mesh, cell: number) {
   const few = plain(pos, ix.array, cell), n = ix.count, all = p.count > 65535 ? new Uint32Array(n + few.length) : new Uint16Array(n + few.length); if (!few.length) return 0; all.set(ix.array); all.set(few, n);
   g.setIndex(new THREE.BufferAttribute(all, 1)); g.setDrawRange(0, n); m.onBeforeShadow = () => g.setDrawRange(n, few.length); m.onAfterShadow = () => g.setDrawRange(0, n); return few.length / 3;
 }
+/** The triangles of the full shape alone: behind them in the index lie the ones of the shadow, which join what is apart. */
+export const fullFaces = (g: THREE.BufferGeometry) => { const a = g.index!.array, n = g.drawRange.count; return Number.isFinite(n) ? a.subarray(g.drawRange.start, g.drawRange.start + n) : a; };

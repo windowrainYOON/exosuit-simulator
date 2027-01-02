@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CHECK, CLACKS, MOTORS, openAt, type Panel, panels, type Pose, poseAt } from './check';
 import { LIGHT } from './reactors';
 import { LIFTS, loadPlates } from './paint';
+import { fullFaces } from './plainshape';
 import type { buildRig } from './suitModel';
 
 type Rig = ReturnType<typeof buildRig>; const E = new THREE.Euler(), Q = new THREE.Quaternion(), add = (o: THREE.Object3D, x: number, y: number, z: number) => { if (x || y || z) o.quaternion.multiply(Q.setFromEuler(E.set(x, y, z))); };
@@ -12,9 +13,9 @@ export class CheckView {
   /** Finds the plates: once, when the first check begins. */
   async make() {
     if (this.made) return; this.made = true; let mesh: THREE.SkinnedMesh | null = null; this.suit.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.material as THREE.Material).name === 'Suit') mesh = m; }); if (!mesh) { this.made = false; return; } const m = mesh as THREE.SkinnedMesh, g = m.geometry, b = await loadPlates(), pos = g.getAttribute('position'), n = pos.count, P = new Float32Array(n * 3), k = new Uint8Array(n);
-    for (let i = 0; i < n; i++) { P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); if (i * 2 < b.length) k[i] = b[i * 2]; } this.list = panels(P, g.index!.array, k).slice(0, LIFTS);
+    for (let i = 0; i < n; i++) { P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); if (i * 2 < b.length) k[i] = b[i * 2]; } const all = fullFaces(g); this.list = panels(P, all, k).slice(0, LIFTS); if (this.list.length < 40) console.warn('check: only', this.list.length, 'plates');
     const a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a[i * 4 + 3] = -1; const mine = new Uint8Array(n); this.list.forEach((p, j) => p.verts.forEach((v, q) => { a[v * 4] = p.move[q * 3]; a[v * 4 + 1] = p.move[q * 3 + 1]; a[v * 4 + 2] = p.move[q * 3 + 2]; a[v * 4 + 3] = j; mine[v] = 1; })); g.setAttribute('aLift', new THREE.BufferAttribute(a, 4));
-    const ix: number[] = [], all = g.index!.array; for (let i = 0; i < all.length; i += 3) if (mine[all[i]]) ix.push(all[i], all[i + 1], all[i + 2]); const bg = new THREE.BufferGeometry(); for (const q of ['position', 'normal', 'skinIndex', 'skinWeight']) bg.setAttribute(q, g.getAttribute(q)); bg.setIndex(ix);
+    const ix: number[] = []; for (let i = 0; i < all.length; i += 3) if (mine[all[i]]) ix.push(all[i], all[i + 1], all[i + 2]); const bg = new THREE.BufferGeometry(); for (const q of ['position', 'normal', 'skinIndex', 'skinWeight']) bg.setAttribute(q, g.getAttribute(q)); bg.setIndex(ix);
     const mat = new THREE.MeshStandardMaterial({ color: 0x1b1f25, roughness: 0.5, metalness: 0.75, side: THREE.DoubleSide }); mat.onBeforeCompile = (s) => { Object.assign(s.uniforms, LIGHT); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; transformed -= normalize(normal) * 0.0035;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest; uniform vec3 uReactor;').replace('#include <color_fragment>', '#include <color_fragment>\nfloat rib = abs(fract(vRest.y * 62.0) - 0.5) * 2.0, box = step(0.5, fract(sin(floor(vRest.y * 31.0) * 12.9 + floor((vRest.x + vRest.z) * 40.0) * 78.2) * 43758.5)); diffuseColor.rgb *= 0.45 + 0.75 * smoothstep(0.25, 0.5, rib) + 0.5 * box;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uReactor * (1.9 * smoothstep(0.13, 0.03, abs(fract(vRest.y * 15.5) - 0.5)) + 0.05);'); };
     const bed = new THREE.SkinnedMesh(bg, mat); bed.bind(m.skeleton, m.bindMatrix); bed.frustumCulled = false; bed.visible = false; bed.position.copy(m.position); bed.quaternion.copy(m.quaternion); bed.scale.copy(m.scale); m.parent!.add(bed); this.bed = bed;
