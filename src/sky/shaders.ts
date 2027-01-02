@@ -28,7 +28,7 @@ float tow(ivec2 i) { return texelFetch(uHeaps, ivec2(i.x & 1023, i.y & 1023), 0)
 float heap(vec2 p) { p = p * 1024.0 - 0.5; vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); ivec2 q = ivec2(i); return mix(mix(one(q), one(q + ivec2(1, 0)), f.x), mix(one(q + ivec2(0, 1)), one(q + ivec2(1, 1)), f.x), f.y); }
 float tower(vec2 p) { p = p * 1024.0; float s = 0.0, w = 0.0; ivec2 q = ivec2(floor(p)); for (int j = -3; j <= 3; j++) for (int i = -3; i <= 3; i++) { vec2 d = (vec2(q + ivec2(i, j) * 3) + 0.5 - p) / 3.0; float k = exp(-dot(d, d) * 0.35); s += k * tow(q + ivec2(i, j) * 3); w += k; } return s / w; }
 // km over the lowest; p: 0..1 over the tile
-float high(vec2 p) { return heap(p) * 1.25 + heap(p * 5.0 + 0.4) * 0.33 + heap(p * 20.0 + 0.7) * 0.10; }
+float high(vec2 p) { return heap(p) * 1.25 + heap(p * 5.0 + 0.4) * 0.24 + heap(p * 20.0 + 0.7) * 0.035; }
 `;
 export const BAKE_FRAG = /* glsl */ `${HEAPS}
 void main() { gl_FragColor = vec4(high(vUv * 0.5 + 0.5), 0.0, 0.0, 1.0); }`;

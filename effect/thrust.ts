@@ -20,7 +20,7 @@ const vert = /* glsl */ `
 const frag = /* glsl */ `
   ${fragHead}
   uniform vec3 uHalf, uCam, uFloorN; // camera and floor plane in plume space
-  uniform float uFloorD, uLen, uR, uPow, uTime, uSeed, uFlash, uFlare;
+  uniform vec3 uCool, uBright, uCore; uniform float uFloorD, uLen, uR, uPow, uTime, uSeed, uFlash, uFlare;
   uniform vec2 uBend;
   varying vec3 vP;
   void main() {
@@ -65,8 +65,8 @@ const frag = /* glsl */ `
       float ph = s / cell, d = pow(0.5 + 0.5 * cos(6.2832 * (ph - 0.55)), 5.0) * exp(-ph * 0.33) * step(0.12, ph);
       core *= 1.0 + dia * (5.5 * d * exp(-pow(r / (R * 0.34), 2.0)) - 0.3);
       float hot = exp(-s / (uR * 1.6)) * smoothstep(1.0, 0.2, x); // white at the throat
-      vec3 e = vec3(0.10, 0.34, 1.0) * sheath * 2.4 + vec3(0.20, 0.68, 1.0) * sheath * sheath * 2.2
-             + vec3(0.85, 0.96, 1.0) * (core * mix(9.5, 6.0, dia) + hot * (2.5 + 5.0 * uFlash));
+      vec3 e = uCool * sheath * 2.4 + uBright * sheath * sheath * 2.2
+             + uCore * (core * mix(9.5, 6.0, dia) + hot * (2.5 + 5.0 * uFlash));
       float den = (sheath * 1.5 + core * 5.0 + hot * 3.0) / uR;
       float a1 = 1.0 - exp(-den * dt * 0.55);
       col += tr * e * dt / uR * 0.62;
@@ -78,9 +78,11 @@ const frag = /* glsl */ `
     gl_FragColor = vec4(col, al); // premultiplied: glows, and still reads against a bright sky
   }`;
 
+/** The colours of every flame: cool outside, bright inside, hot middle. One set for all, so a change shows at once. */
+export const FLAME = { uCool: { value: new THREE.Vector3(0.1, 0.34, 1) }, uBright: { value: new THREE.Vector3(0.2, 0.68, 1) }, uCore: { value: new THREE.Vector3(0.85, 0.96, 1) } };
 const splashFrag = /* glsl */ `
   ${fragHead}
-  uniform float uTime, uPow, uSeed;
+  uniform vec3 uCool, uCore; uniform float uTime, uPow, uSeed;
   varying vec2 vUv;
   void main() {
     ${fragTop}
@@ -92,7 +94,7 @@ const splashFrag = /* glsl */ `
     vec2 sw = w * (1.2 + r * 1.6) + 0.35 * vec2(n3(vec3(q * 3.0, uTime * 2.0 + uSeed)), n3(vec3(q * 3.0 + 9.0, uTime * 2.0)));
     float n = n3(vec3(sw * 1.3, r * 2.2 - uTime * 5.0 + uSeed)) * 0.65 + n3(vec3(sw * 2.6, r * 4.5 - uTime * 8.0)) * 0.35;
     float tongue = smoothstep(0.85, 0.0, r + (n - 0.45) * 0.6) * smoothstep(1.0, 0.7, r), pool = pow(1.0 - r, 2.5);
-    vec3 c = vec3(0.12, 0.38, 1.0) * (tongue * 1.2 + pool * 0.6) + vec3(0.8, 0.95, 1.0) * (pow(tongue, 3.0) * 0.6 + pow(pool, 2.5) * 0.9);
+    vec3 c = uCool * 1.12 * (tongue * 1.2 + pool * 0.6) + uCore * 0.97 * (pow(tongue, 3.0) * 0.6 + pow(pool, 2.5) * 0.9);
     c = 1.0 - exp(-c * 1.5);
     gl_FragColor = vec4(c * uPow * 0.6, tongue * 0.42 * uPow);
   }`;
@@ -133,13 +135,13 @@ export class Nozzle implements Fx {
     const seed = rng(o.seed ?? 5)() * 10, noise = acquireTextures().noise;
     this.r = o.radius ?? 0.075; this.rise = o.rise ?? 0.08; this.fall = o.fall ?? 0.16;
     this.u = {
-      uHalf: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() }, uFloorN: { value: new THREE.Vector3(0, 1, 0) }, uFloorD: { value: 1e3 },
+      ...FLAME, uHalf: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() }, uFloorN: { value: new THREE.Vector3(0, 1, 0) }, uFloorD: { value: 1e3 },
       uLen: { value: 1 }, uR: { value: this.r }, uPow: { value: 0 }, uTime: { value: 0 }, uSeed: { value: seed }, uFlash: { value: 0 }, uFlare: { value: o.flare ?? 0 }, uBend: { value: this.bend }, uNoise: { value: noise },
     };
     this.flame = new THREE.Mesh(flameHull(), new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: this.u, defines: { STEPS: o.quality === 'low' ? 11 : 20 }, ...premultiplied }));
     this.flame.frustumCulled = false; this.flame.visible = false; this.flame.renderOrder = 8;
     this.group.add(this.flame); parent.add(this.group);
-    this.splash = new THREE.Mesh(floorQuad(), new THREE.ShaderMaterial({ vertexShader: splashVert, fragmentShader: splashFrag, uniforms: { uTime: { value: 0 }, uPow: { value: 0 }, uSeed: { value: seed }, uNoise: { value: noise } }, ...premultiplied }));
+    this.splash = new THREE.Mesh(floorQuad(), new THREE.ShaderMaterial({ vertexShader: splashVert, fragmentShader: splashFrag, uniforms: { ...FLAME, uTime: { value: 0 }, uPow: { value: 0 }, uSeed: { value: seed }, uNoise: { value: noise } }, ...premultiplied }));
     this.splash.visible = false; this.splash.renderOrder = 7;
     scene.add(this.splash);
   }

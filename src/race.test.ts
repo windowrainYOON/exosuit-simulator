@@ -87,7 +87,7 @@ describe('time attack', () => {
   });
   it('the runaway train: caught, braked at four cars, pushed to a stop before the hole; a steady player gets gold, a slow one a medal, one who does nothing loses', () => {
     let k = 7; traffic.rnd = () => (k = (k * 16807) % 2147483647) / 2147483647; const c = courseOf('train')!, o = [85, 70, 55].map((v) => { const { r, log } = fly(c, v); return { done: r.done, fail: r.failed, t: Math.round(r.t), at: r.at.map(Math.round), left: Math.round(r.left), crashes: r.crashes, log }; });
-    expect([o.every((q) => q.done && !q.fail && !q.crashes && q.left > 3000), o.map((q) => medal(c, q.t) !== null), JSON.stringify(o)]).toEqual([true, [true, true, true], expect.anything()]); expect([medal(c, o[0].t), JSON.stringify(o)]).toEqual([0, expect.anything()]);
+    expect([o.every((q) => q.done && !q.fail && !q.crashes && q.left > 1500), o.map((q) => medal(c, q.t) !== null), JSON.stringify(o)]).toEqual([true, [true, true, true], expect.anything()]); expect([medal(c, o[0].t), JSON.stringify(o)]).toEqual([0, expect.anything()]);
     const h = [1, 2, 3, 4, 5, 6].map((i) => { const f = thumbs(i, 0.7), { r } = fly(c, 70, (p) => f(p)); return { done: r.done, t: Math.round(r.t), crashes: r.crashes }; }); expect([h.filter((q) => q.done).length >= 5, JSON.stringify(h)]).toEqual([true, expect.anything()]);
     const s = new Suit(); s.land = land; stage(s, c.m.start, c.m.start.at![0], c.m.start.at![1], c.m.start.at![2]); const r = new Run(c, s); let e = null, n = 0; while ((e = r.tick()) !== 'fail' && n++ < 60 * 600); expect([e, r.failed, r.done, Math.round(r.t)]).toEqual(['fail', true, false, expect.any(Number)]); traffic.free();
   }, 60000);

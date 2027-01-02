@@ -37,20 +37,21 @@ export class CourseView {
     const near = Math.max(0, 1 - Math.max(0, y - at.y) / 40); this.grid.visible = near > 0.02; this.grid.position.set(Math.round(at.x / 14) * 14, y, Math.round(at.z / 14) * 14); (this.grid.material as THREE.LineBasicMaterial).opacity = 0.15 + 0.85 * near;
   }
   /** Once per frame. */
-  update(dt: number, way: { gates: Gate[]; at: number } | null, base: { x: number; z: number } | null, calm: boolean) {
+  update(dt: number, way: { gates: Gate[]; at: number } | null, base: { x: number; z: number } | null, calm: boolean, me: THREE.Vector3 | null = null) {
     this.t += dt; this.gone = Math.max(0, this.gone - dt / 0.6);
     if ((way?.gates ?? null) !== this.of) {
       this.of = way?.gates ?? null; for (const i of this.items) { this.root.remove(i.root); i.mats.forEach((m) => m.dispose()); } this.gone = 0; this.was = way?.at ?? 0;
       this.items = (way?.gates ?? []).map((g) => { const i = g.live ? this.ring({ ...g, flat: !g.face }) : g.kind === 'spot' ? this.column(g.r * (g.foes ? 0.35 : 1), g.foes ? g.y + 40 : 60) : this.ring(g); if (g.kind === 'spot' && !g.live) i.root.position.set(g.x, g.foes ? 0 : g.y, g.z); i.gate = g; this.root.add(i.root); return i; });
     }
     if (way && way.at !== this.was) { this.gone = way.at > this.was ? 1 : 0; this.was = way.at; }
+    const near = (g: Gate) => { const d = me ? Math.hypot(g.x - me.x, g.y - me.y, g.z - me.z) : 1e9; return g.live ? 0.16 + 0.84 * Math.min(1, Math.max(0, (d - g.r) / (g.r * 2.2))) : 1; }; // a mark that hangs on something: thin it out close by, so that the thing itself is seen
     const beat = calm ? 0.5 : 0.5 + 0.5 * Math.sin(this.t * 5), next = way ? way.gates.findIndex((g, i) => i >= way.at && g.kind !== 'do') : -1;
     this.items.forEach((it, i) => {
       const g = it.gate!, done = i === way!.at - 1 && this.gone > 0, now = i === next; it.root.visible = g.kind !== 'do' && (done || (i >= way!.at && i <= next + 2));
       if (!it.root.visible) return;
       const c = now || done ? NEXT : LATER, [a, b] = it.mats; a.color.copy(c); b.color.copy(c);
       if (g.live || g.flow) it.root.position.set(g.x, g.y, g.z);
-      if (g.kind === 'ring' || g.live) { a.opacity = done ? this.gone : now ? 0.95 : 0.4; b.opacity = done ? 0.05 * this.gone : now ? 0.07 + 0.07 * beat : 0.015; it.root.scale.setScalar(g.r * (done ? 1 + 0.5 * (1 - this.gone) : 1)); }
+      if (g.kind === 'ring' || g.live) { a.opacity = done ? this.gone : (now ? 0.95 : 0.4) * near(g); b.opacity = done ? 0.05 * this.gone : (now ? 0.07 + 0.07 * beat : 0.015) * near(g); it.root.scale.setScalar(g.r * (done ? 1 + 0.5 * (1 - this.gone) : 1)); }
       else { if (now || done) a.color.copy(PALE); a.opacity = done ? 0.6 * this.gone : now ? 0.42 + 0.2 * beat : 0.14; b.opacity = done ? this.gone : now ? 1 : 0.35; }
     });
     this.base.root.visible = !!base; if (base) { this.base.root.position.set(base.x, 0, base.z); this.base.mats[0].color.copy(SHORE); this.base.mats[1].color.copy(BASE); this.base.mats[0].opacity = 0.4 + 0.15 * beat; }

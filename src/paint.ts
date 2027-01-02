@@ -3,6 +3,7 @@
 // lies between the plates: stays dark grey) and how bright that plate usually is in the baked picture (square root).
 // The baked picture keeps its grooves, dirt and scratches: only its tone is replaced.
 import * as THREE from 'three';
+import { LIGHT, REACH, W } from './reactors';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 
 export const PLATES = ['helm', 'helmback', 'ear', 'crest', 'neck', 'collar', 'chest', 'pec', 'pecin', 'chestside', 'rib', 'belly', 'backup', 'backlow', 'spine', 'shoulder', 'shoulderpl', 'upper', 'upperfront', 'upperside', 'elbow',
@@ -38,12 +39,15 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
   mesh.geometry.setAttribute('aPlate', new THREE.BufferAttribute(plateData(b), 4));
   const m = mesh.material as THREE.MeshStandardMaterial, was = m.onBeforeCompile;
   m.onBeforeCompile = (s, r2) => {
-    was.call(m, s, r2); Object.assign(s.uniforms, U);
+    was.call(m, s, r2); Object.assign(s.uniforms, U, LIGHT);
     const put = (at: string, code: string, src: 'vertexShader' | 'fragmentShader') => { s[src] = s[src].replace(`#include <${at}>`, `#include <${at}>\n${code}`); };
-    put('common', 'attribute vec4 aPlate; varying vec3 vPlate; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate.xyz; vRest = position;', 'vertexShader');
-    put('common', `varying vec3 vPlate; varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; float gPaint = 0.0, gPolish = 0.0;
+    put('common', 'attribute vec4 aPlate, aSlot, aSlot2; varying vec4 vPlate, vSlot, vSlot2; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate; vSlot = aSlot; vSlot2 = aSlot2; vRest = position;', 'vertexShader');
+    put('common', `varying vec4 vPlate, vSlot, vSlot2; bool open(vec4 s) { return abs(s.z) < ${f(REACH)} && max(abs(s.y) - ${f(W)}, abs(s.x) + abs(s.y) - s.w) < 0.0; }
+      varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; uniform vec3 uReactor; uniform float uPower; float gPaint = 0.0, gPolish = 0.0;
       float helmEdge(float y) { ${EDGE.slice(1).map(([y, z], i) => `if (y >= ${f(y)}) return mix(${f(z)}, ${f(EDGE[i][1])}, min(1.0, (y - ${f(y)}) / ${f(EDGE[i][0] - y)}));`).join(' ')} return 0.06; }`, 'fragmentShader');
-    put('map_fragment', `{
+    // the plates are open along their joints over a reactor (reactors.ts): gone within the slot
+    put('map_fragment', `if (open(vSlot) || open(vSlot2)) discard;
+    {
       float which = vPlate.x, usual = vPlate.y / 255.0; usual *= usual;
       if (vPlate.z > 0.5) { // the helmet: front, the discs over the ears, the rest
         if (abs(vRest.x) > 0.086 && distance(vRest.zy, vec2(0.03, 1.67)) < 0.043) { which = ${PLACE.ear}.0; usual = 0.0123; } else if (vRest.z < helmEdge(vRest.y)) which = ${PLACE.helmback}.0;
@@ -54,6 +58,8 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
         // polished: part of the colour goes into the mirror image, so lighter; less of the dirt
         diffuseColor.rgb = mix(mix(paint * clamp(0.22 + 0.78 * k, 0.12, 1.25), min(paint * 1.5 + 0.02, 1.0) * clamp(0.4 + 0.6 * k, 0.2, 1.1), gPolish), diffuseColor.rgb, chip);
       } }`, 'fragmentShader');
+    // the shine of the small reactors on the plate around them (reactors.ts writes it)
+    put('emissivemap_fragment', 'totalEmissiveRadiance += uReactor * uPower * (vPlate.w / 255.0) * (0.16 + 1.8 * diffuseColor.rgb);', 'fragmentShader');
     put('roughnessmap_fragment', 'roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * 0.62, 0.2, 0.7), gPaint); roughnessFactor = mix(roughnessFactor, 0.09 + 0.12 * roughnessFactor, gPolish);', 'fragmentShader');
     put('metalnessmap_fragment', 'metalnessFactor = mix(metalnessFactor, mix(0.35, 0.97, gPolish), gPaint);', 'fragmentShader');
     put('normal_fragment_maps', 'normal = normalize(mix(normal, nonPerturbedNormal, 0.7 * gPolish));', 'fragmentShader'); // calmer dents: else the mirror image breaks up into sparkle

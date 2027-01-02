@@ -2,7 +2,7 @@
 // the objects themselves) and the course that is flown (`levelled`: rings, drones, times). Pure (level.test.ts). Records and medals are kept for each level (`bestKey`).
 import { RULE } from './rules';
 import { BRIDGES, DELIVER, ESCORT, ROCKS } from './railjobs';
-import { CHASE, type Course } from './race';
+import { CHASE, chaseStart, type Course } from './race';
 import { crew } from './sky/missions';
 import { STAY } from './stay';
 import { COMB } from './canyon/comb';
@@ -18,7 +18,7 @@ const t = <T extends object, K extends keyof T>(o: T, k: K, easy: T[K], hard: T[
 const TUNE = [
   t(RULE, 'penalty', 2, 5), t(RULE, 'seen', 3, 1.3), t(RULE, 'lock', 0.6, 1.4), t(RULE, 'near', 1.5, 0.85), t(RULE, 'stay', 0.6, 1.5),
   // the runaway train
-  t(CHASE, 'v', 35, 45), t(CHASE, 'near', 40, 24), t(CHASE, 'match', 30, 18), t(CHASE, 'hold', 2, 4), t(CHASE, 'slip', 0.05, 0.3), t(CHASE, 'push', 2.6, 1.6),
+  t(CHASE, 'v', 35, 45), t(CHASE, 'near', 40, 24), t(CHASE, 'match', 30, 18), t(CHASE, 'hold', 2, 4), t(CHASE, 'slip', 0.05, 0.3), t(CHASE, 'push', 2.6, 1.6), t(CHASE, 'from', 0, 6700), t(CHASE, 'idle', 1, 0.5), t(RULE, 'salvo', 0, 3), t(RULE, 'refill', 0, 7), t(RULE, 'jam', 99, 2),
   // the other trains
   t(ESCORT, 'waves', [1, 2, 2, 3, 3], [3, 3, 4, 5, 5]), t(ESCORT, 'hold', 14, 7), t(ESCORT, 'max', 6, 3),
   t(DELIVER, 'v', 6, 10), t(DELIVER, 'set', 0.6, 1.2), t(DELIVER, 'side', 4, 2.6), t(DELIVER, 'high', 6, 4.3), t(DELIVER, 'rel', 10, 7),
@@ -30,7 +30,7 @@ const TUNE = [
   // above the clouds
   t(GUARD, 'waves', [1, 2, 2, 2], [3, 3, 4, 5]), t(GUARD, 'v', 14, 21), t(GUARD, 'most', 7, 3),
   t(RESCUE, 'n', 3, 7), t(RESCUE, 'come', 9, 5.5), t(RESCUE, 'back', 10, 6.5), t(RESCUE, 'take', 17, 10), t(RESCUE, 'set', 19, 12), t(RESCUE, 'side', 1.6, 3.4),
-  t(FLOW_RINGS, 'v', 15.5, 21.5), t(PREY, 'waves', [1, 2, 2], [3, 3, 4]), t(PREY, 'wide', 18, 36), t(PREY, 'w', 0.34, 0.6),
+  t(FLOW_RINGS, 'v', 15.5, 19.5), t(PREY, 'waves', [1, 2, 2], [3, 3, 4]), t(PREY, 'wide', 18, 36), t(PREY, 'w', 0.34, 0.6),
 ];
 let now: Level = 'normal';
 export const level = () => now;
@@ -43,5 +43,5 @@ export function levelled(c: Course, l: Level = now): Course {
   if (l === 'normal') return c; const key = `${l} ${c.id}`, had = made.get(key); if (had) return had; const q = COURSE[l];
   const all = c.kind === 'rescue' ? crowd(l) : null, time = q.time * (all ? all.length / c.m.course!.length : 1); // more passengers, more time
   const course = (all ?? c.m.course!).map((g) => ({ ...g, r: g.foes ? g.r : g.r * (g.kind === 'ring' ? q.rings : g.scan ? q.where : q.where), ...(g.foes ? { foes: Math.max(1, Math.min(5, g.foes + q.foes)) } : {}), ...(g.scan ? { scan: g.scan * q.scan } : {}) }));
-  const o: Course = { ...c, m: { ...c.m, course }, medals: c.kind === 'stay' ? ([5, 15, 60].map((m) => ({ easy: 110, normal: 160, hard: 220 })[l] + m) as Course['medals']) : c.medals.map((m) => Math.round((m * time) / 5) * 5) as Course['medals'], ...(c.lid ? { lid: c.lid * q.lid } : {}) }; made.set(key, o); return o;
+  const o: Course = { ...c, m: { ...c.m, course, ...(c.kind === 'train' ? { start: chaseStart() } : {}) }, medals: c.kind === 'stay' ? ([5, 15, 60].map((m) => ({ easy: 110, normal: 160, hard: 220 })[l] + m) as Course['medals']) : c.medals.map((m) => Math.round((m * time) / 5) * 5) as Course['medals'], ...(c.lid ? { lid: c.lid * q.lid } : {}) }; made.set(key, o); return o;
 }

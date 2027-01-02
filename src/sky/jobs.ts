@@ -15,7 +15,7 @@ export const GUARD = { waves: [2, 2, 3, 3], v: 17, far: 430, near: 9, wait: 17, 
  * s added for one he misses (the parachute opens: nobody is lost); weight: share of his speed to the side that each of them takes away, per s. */
 export const RESCUE = { n: 5, fall: 2.2, side: 2.2, slow: 9, come: 6.5, take: 13, gap: 0.9, high: 6, ahead: 70, back: 8, set: 15, cost: 8, weight: 0.07 };
 /** flow: m/s of the rings against the airliner, m to the first and between them. Hands off he meets one every gap / (v - BEHIND) s. */
-export const FLOW_RINGS = { v: 17.5, first: 90, gap: 54 };
+export const FLOW_RINGS = { v: 17.5, first: 90, gap: 54, /** He never gets further ahead of the airliner than this (m); the further ahead he holds, the faster the rings come. */ lead: 80, more: 14 };
 /** chase: jets per group, m ahead of him, m they weave to each side and up and down, rad/s. */
 export const PREY = { waves: [2, 2, 3], ahead: 115, wide: 26, tall: 9, w: 0.42 };
 export const DOOR: [number, number, number] = [0, -4.5, -19];
@@ -81,7 +81,8 @@ class Rescue extends SkyJob {
 class Flow extends SkyJob {
   constructor(s: Suit, w: Gate[]) { super(s, w); w.forEach((g, i) => { g.z = s.pos.z + FLOW_RINGS.first + i * FLOW_RINGS.gap; }); }
   step(gate: number): SkyEvent {
-    for (const g of this.way) g.z -= FLOW_RINGS.v * DT; const g = this.way[gate], s = this.suit; if (!g || g.z > s.pos.z) return null;
+    const g = this.way[gate], s = this.suit, R = FLOW_RINGS; if (s.pos.z > R.lead) { s.pos.z = R.lead; if (s.wind) s.vel.z = Math.min(s.vel.z, -s.wind.z); } // so that he goes round the airliner and does not leave it behind
+    const v = R.v + R.more * Math.max(0, Math.min(1, s.pos.z / R.lead)); for (const q of this.way) q.z -= v * DT; if (!g || g.z > s.pos.z) return null;
     return Math.hypot(s.pos.x - g.x, s.pos.y - g.y) <= g.r ? 'ring' : 'miss';
   }
   get hint() { return ''; } get status() { return ''; }

@@ -11,6 +11,7 @@ const PLATES = PLATE_LIST as JetPlate[];
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FLAPS, poseFlap } from './airbrake';
 import { loadPlates, paintSuit } from './paint';
+import { addReactors } from './reactors';
 
 /** Rest-pose rig sizes (m), measured on suit.glb (ground at y 0) moved down by SHIFT. */
 export const RIG = {
@@ -227,7 +228,8 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
       toe.quaternion.setFromAxisAngle(v3(1, 0, 0), -cl(up, 0, 0.733) * near);
     }
   };
-  let body: THREE.Mesh | null = null; model.traverse((o) => { if (((o as THREE.Mesh).material as THREE.Material | undefined)?.name === 'Suit') body = o as THREE.Mesh; });
+  let body: THREE.SkinnedMesh | undefined, joints: THREE.SkinnedMesh | undefined; model.traverse((o) => { const n = ((o as THREE.Mesh).material as THREE.Material | undefined)?.name; if (n === 'Suit') body = o as THREE.SkinnedMesh; else if (n === 'Mechanism') joints = o as THREE.SkinnedMesh; });
   if (body && plates) paintSuit(body, plates);
+  if (body && plates) try { mats.push(addReactors(body, joints)); } catch (e) { console.error('reactors:', e); } // (without them: the plates stay closed)
   rig.root.parent!.add(model);
 }
