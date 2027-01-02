@@ -16,7 +16,7 @@ import { finishOf, jitter, type Source } from './source';
 import type { RoadMesh } from './streets';
 import { GLOWING } from './post';
 import { Mirror, Rain, under as skies, WEATHER, type Weather } from './weather';
-import { Hidden } from './hidden';
+import { cardName, Hidden } from './hidden';
 import { nightLights } from './nightlights';
 import { CLOSEUP, Guard, nearTrees, radii, wanted } from './closeup';
 import { Copies, loadModels, Seen } from './things';
@@ -167,7 +167,7 @@ async function build(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: TH
     uTree: { value: treeTex }, uTreeN: { value: treeNTex }, uTreeFar: { value: new THREE.Vector2(L.trees * 0.8, L.trees) }, uCarFar: { value: L.cars }, uCarNear: { value: 0 }, uThings: { value: 0 }, uCarTex: { value: null as THREE.Texture | null }, uThingA: { value: null as THREE.Texture | null }, uThingB: { value: null as THREE.Texture | null }, uTreeNear: { value: new THREE.Vector2() }, uClose: { value: 0 }, uGA: { value: groundA }, uGB: { value: groundB }, uPA: { value: paveA }, uPB: { value: paveB }, uTreeTex: { value: treeNearTex },
     uPaint: { value: PAINT.map((c) => new THREE.Color(c)) },
   };
-  const hid = new Hidden(S.FAR_VERT, { uTiles: U.uTiles }); Object.assign(U, hid.uniforms); undo.push(() => hid.dispose());
+  const hid = new Hidden(S.FAR_VERT, { uTiles: U.uTiles }, renderer.capabilities.reversedDepthBuffer && /apple/i.test(cardName(renderer))); Object.assign(U, hid.uniforms); undo.push(() => hid.dispose());
   const mat = (name: string, vertexShader: string, fragmentShader: string, extra: THREE.ShaderMaterialParameters = {}) =>
     new THREE.ShaderMaterial({ name, uniforms: { ...U, uFade: { value: 1 } }, vertexShader, fragmentShader, ...extra });
   const farMat = mat('city-far', S.FAR_VERT, S.facadeFrag(0), { side: THREE.DoubleSide }), nearMat = mat('city-near', S.NEAR_VERT, S.facadeFrag(L.detail));

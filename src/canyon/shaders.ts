@@ -36,7 +36,14 @@ vec3 beam(vec3 P, vec3 N) { if (uBeamP.w < 0.01) return vec3(0.0); vec3 v = P - 
 uniform sampler2D uCast; uniform mat4 uCastM; uniform vec2 uCastS;
 float hid(vec3 P, vec3 N) {
   vec3 q = (uCastM * vec4(P + N * uCastS.y, 1.0)).xyz; if (any(lessThan(q, vec3(0.01))) || any(greaterThan(q, vec3(0.99)))) return 1.0; float k = 0.0;
-  for (int i = 0; i < 9; i++) k += step(q.z - 0.0004, texture2D(uCast, q.xy + (vec2(float(i % 3), float(i / 3)) - 1.0) * uCastS.x).r); return k / 9.0;
+  for (int i = 0; i < 9; i++) {
+    float t = texture2D(uCast, q.xy + (vec2(float(i % 3), float(i / 3)) - 1.0) * uCastS.x).r;
+#ifdef USE_REVERSED_DEPTH_BUFFER
+    k += step(t, q.z + 0.0004); // (nearer to the sun = more)
+#else
+    k += step(q.z - 0.0004, t);
+#endif
+  } return k / 9.0;
 }`;
 export const LAND_VERT = /* glsl */ `
 #include <common>

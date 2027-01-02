@@ -62,6 +62,7 @@ import { Drones, FILMS, HillWorld, LandWorld, World } from './drones';
 import { PadUI } from './padui';
 import { type ArmWay, armWay, lay, type Look, lookW, mirrored, pick, toward } from './variety';
 import { MoveCam, place } from './movecam';
+import { plainShadow } from './plainshape';
 import { Bench, mapOfSpot } from './bench';
 import { BodyMotion, FootLock, shoulderGive, Weight, WEIGHT } from './body';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
@@ -96,7 +97,10 @@ const pixels = () => Math.min(devicePixelRatio, fixedPx ? 2 : tuner.px);
 // --- Scene ---
 // Log depth: with a 0.1 m near plane the plain depth buffer could not separate the map from the base ground 0.3 m below
 // (or overlapping building boxes) past ~700 m, so they flickered.
-const renderer = new THREE.WebGLRenderer({ antialias: old, logarithmicDepthBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: old, logarithmicDepthBuffer: true, reversedDepthBuffer: !old && params.get('depth') !== 'log' });
+// Reversed depth (2027-01-02) wherever the browser has it: as exact as log depth, but no shader has to write its depth, so the graphics card skips what is
+// hidden and smooths edges from one depth a point. Needs float depth (post.ts). Else log depth as before; `?depth=log` forces that.
+(THREE.Camera.prototype as unknown as { updateProjectionMatrix(): void }).updateProjectionMatrix = () => {}; // three asks for it on the plain cameras of full-screen passes too; the real ones have their own
 renderer.setPixelRatio(pixels());
 if (!old) { softToneMapping(renderer); glowInAlpha(); } // rolls off the sun and its glints, leaves other colors as they are
 renderer.setSize(innerWidth, innerHeight);
@@ -119,7 +123,7 @@ const lampLights = old ? [] : [0, 1].map(() => { const l = new THREE.PointLight(
 function selfShadow() {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.002; sun.shadow.normalBias = 0.012; sun.shadow.radius = 2;
   const c = sun.shadow.camera; c.left = c.bottom = -1.5; c.right = c.top = 1.5; c.near = 1; c.far = 20; c.updateProjectionMatrix();
-  suitObj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.castShadow = o.receiveShadow = true; });
+  suitObj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) { o.castShadow = o.receiveShadow = true; if (!params.has('fullshade')) plainShadow(o as THREE.Mesh, 0.02); } }); // (the shadow from a plainer shape: nobody sees the difference, and it is half of what the suit costs)
 }
 // Studio reflections for the suit's metal (Lambert world materials ignore it).
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
@@ -1418,7 +1422,7 @@ function drawTargets() {
   camera.updateMatrixWorld();
   const scr = enemies.map((e) => {
     const p = e.clone().project(camera), d = e.distanceTo(suit.pos);
-    const on = p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
+    const on = (camera.reversedDepth ? p.z > 0 : p.z < 1) && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
     const x = ((p.x + 1) / 2) * W, y = ((1 - p.y) / 2) * H;
     const seen = on && clearLine(camera.position, e); // behind a building (or the ground) = not seen
     return { x, y, d, view: on, on: seen, aim: Math.hypot(x - ax, y - ay), ok: seen && d >= LOCK_MIN && d <= (jammed() ? Math.min(JAM, lockMax()) : lockMax()) };
@@ -2628,7 +2632,7 @@ const bench = !old && (params.has('bench') || params.has('spot')) ? new Bench({
   map: mapName, gl: renderer.getContext() as WebGL2RenderingContext, info: renderer.info.render, hour: (h) => relight(h, params.has('weather') ? weather : 'clear'),
   settled: () => { const s = city?.stats() as { queued?: number; asked?: number } | undefined; return !!city && !s?.queued && !s?.asked; },
   put: (s) => { if (!Number.isNaN(s.y)) suit.pos.set(s.x, landY(s.x, s.z) + s.y, s.z); suit.vel.set(0, 0, 0); if (!air) suit.heading = suit.look = suit.lastLook = s.h; },
-  about: () => `${STEPS[gfxStep].look} · ${renderer.domElement.width}×${renderer.domElement.height} · ${new Date().toISOString().slice(0, 10)}`,
+  about: () => `${STEPS[gfxStep].look} · ${renderer.capabilities.reversedDepthBuffer ? 'rev' : 'log'} · ${renderer.domElement.width}×${renderer.domElement.height} · ${new Date().toISOString().slice(0, 10)}`,
 }, params) : null; if (bench) renderer.info.autoReset = false;
 // Where it begins: a mission picked on another map, the lessons, free flight on another map, else the first window.
 { const u = new URL(location.href), id = params.get('mission'), known = ['mission', 'free', 'lessons'].filter((k) => params.has(k)); known.forEach((k) => u.searchParams.delete(k)); if (known.length) history.replaceState(null, '', u);

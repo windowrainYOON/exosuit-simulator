@@ -98,7 +98,7 @@ export async function createRuins(renderer: THREE.WebGLRenderer, scene: THREE.Sc
   /** Only what can be seen is drawn. */
   const fr = new THREE.Frustum(), pv = new THREE.Matrix4(), ball = new THREE.Sphere();
   function show(cam: THREE.PerspectiveCamera) {
-    cam.updateMatrixWorld(); fr.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    cam.updateMatrixWorld(); fr.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), THREE.WebGLCoordinateSystem, cam.reversedDepth);
     if (marked !== survey.changed) { marked = survey.changed; for (const { n, k } of marks) k.list = survey.now.filter((i) => SITES[i].mark === n).map((i) => { const q = SITES[i]; return [0, q.x, q.z, q.turn, (i * 37) % 256, BIG[q.mark], q.y]; }); }
     for (const k of kinds) {
       let n = 0, f = 0; const A = k.at.array as Float32Array, B = k.turn.array as Float32Array, q = k.plain, F = q?.at.array as Float32Array, G = q?.turn.array as Float32Array, reach = k.p.r < 12 && !k.far ? Q.small : k.p.r < 45 && !k.far ? Q.big : FAR;

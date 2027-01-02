@@ -29,6 +29,6 @@ export class Copies {
 /** What the camera sees, for things that are put into the picture one by one. */
 export class Seen {
   private f = new THREE.Frustum(); private m = new THREE.Matrix4(); private s = new THREE.Sphere();
-  from(camera: THREE.Camera) { camera.updateMatrixWorld(); this.f.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); return this; }
+  from(camera: THREE.Camera) { camera.updateMatrixWorld(); this.f.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGLCoordinateSystem, camera.reversedDepth); return this; }
   ball(x: number, y: number, z: number, r: number) { this.s.center.set(x, y, z); this.s.radius = r; return this.f.intersectsSphere(this.s); }
 }

@@ -67,7 +67,11 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   float size = (car > 0.5 ? 4.6 : 5.0) * projectionMatrix[1][1] * uHigh * 0.5 / gl_Position.w, least = max(2.0, uHigh * 0.0046); gl_PointSize = clamp(size, least, 22.0);
   vC = vec4(c, keep * mix(0.5, 1.15, clamp(size / least, 0.0, 1.0)) * (0.55 + 0.9 * own * own) * (car > 0.5 ? 0.85 : 1.1));
+#ifdef USE_REVERSED_DEPTH_BUFFER
+  gl_Position.z /= 0.995;
+#else
   gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w * 0.995)) * logDepthBufFC - 1.0) * gl_Position.w;
+#endif
 }`;
 const FRAG = /* glsl */ `
 varying vec4 vC;
