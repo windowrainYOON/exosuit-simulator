@@ -3,6 +3,7 @@
 import { Quaternion, Vector3 } from 'three';
 import { DT } from './flight/config';
 import { RULE } from './rules';
+import { clearAt, GUST, type Lamp, Tower, TOWER, untilClear, Watch } from './twists';
 import { Stay, STAY, stayGates } from './stay';
 import { Comb, COMB, combGates } from './canyon/comb';
 import { den, MOUTH, outward } from './canyon/cave';
@@ -12,6 +13,7 @@ import { SIZE, traffic } from './canyon/train';
 import { pick, put, SITES, survey } from './ruins/sites';
 import { type SkyEvent, type SkyJob, type SkyKind, takeSkyJob } from './sky/jobs';
 import { SKY } from './sky/missions';
+import { FIRST } from './firstflight';
 import { draw, MORE, type Pool, sought } from './moremissions';
 import { BRIDGES, DELIVER, ESCORT, type Job, type JobEvent, type JobKind, ROCKS, stages, takeJob } from './railjobs';
 import { EVERY, type Gate, type Mission, resume, run, type Start, Track, way } from './missions';
@@ -25,7 +27,7 @@ export type RaceMap = 'manhattan' | 'canyon' | 'ruins' | 'sky';
 /** Words that hold a number of the level are made when they are shown. */
 export type Words = string | (() => string);
 export const words = (w: Words) => (typeof w === 'string' ? w : w());
-export type Course = { pool?: Pool; kind?: 'alarm' | 'low' | 'search' | 'train' | 'check' | 'stay' | 'comb' | SkyKind | JobKind; /** for its board */ rule?: Words; tip?: Words; lid?: number; id: string; map: RaceMap; name: string; about: Words; m: Mission; medals: [gold: number, silver: number, bronze: number] };
+export type Course = { /** What sets it apart from others of its kind (twists.ts): lights that find him; stages i and i + 1 open together; a relay tower; sand that clears now and then; photos of the places. */ lamps?: Lamp[]; fork?: number[]; tower?: [number, number, number]; gust?: boolean; photos?: boolean; pool?: Pool; kind?: 'first' | 'alarm' | 'low' | 'search' | 'train' | 'check' | 'stay' | 'comb' | SkyKind | JobKind; /** for its board */ rule?: Words; tip?: Words; lid?: number; id: string; map: RaceMap; name: string; about: Words; m: Mission; medals: [gold: number, silver: number, bronze: number] };
 /** Best run: the time and the clock at every ring. */
 export type Best = { t: number; at: number[] };
 
@@ -53,7 +55,7 @@ const ALARM: Gate[] = [call(-250, 90, 520, 2), land(-46, 1640, 20), call(330, 75
 // Down the river from the east, then up the side canyon to flat ground.
 const LOW: [number, number, number][] = [[3672, 39, 1084], [3270, 39, 884], [2910, 38, 632], [2544, 38, 373], [2178, 37, 115], [1860, 37, -60], [1507, 38, -214], [1092, 38, -320], [648, 38, -347], [300, 42, -98], [190, 62, -72], [122, 95, -128], [84, 92, -215], [36, 80, -400], [38, 78, -600]];
 /** The survey: any five of the places in ruins/sites.ts, drawn when a run begins. */
-const signs = (now: number[]): Gate[] => now.map((i) => ({ kind: 'spot', x: SITES[i].x, y: SITES[i].y + 3, z: SITES[i].z, r: 15, yaw: 0, scan: 1.5, text: SITES[i].text }));
+const signs = (now: number[]): Gate[] => now.map((i) => ({ kind: 'spot', x: SITES[i].x, y: SITES[i].y + 3, z: SITES[i].z, r: 15, yaw: 0, scan: 1.5, text: SITES[i].text, pic: i }));
 const UP = new Vector3(0, 1, 0), LEAN = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.5); // against the nose, leaning into it
 /** The runaway train: its speed (m/s) and what each braked car takes from it; how near to a car (m, m/s) for how long (s); the push at its nose (m/s²); s given back for a flight under a bridge. */
 export const CHASE = { v: 42, slow: 2.6, near: 28, match: 22, hold: 3, slip: 0.15, push: 1.8, under: 5, /** m west of the station where the chase begins: the further, the less way is left */ from: 5900, /** share of the push without his help */ idle: 0.6 };
@@ -74,7 +76,7 @@ export const COURSES: Course[] = [
   { ...course('canyon', 'low', '저공 침투', '강을 따라 낮게 숨어 들어가 옆 골짜기의 빛기둥에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 5.0 km.', [115, 140, 180], [3888, 40, 1147], LOW, 20), kind: 'low', lid: 38 },
   { id: 'cave', kind: 'comb', map: 'canyon', name: '빈 기지 수색', about: () => `협곡 절벽 속에 버려진 기지가 있습니다. 전기가 끊겨 어둡습니다. 방마다 흩어진 기록 ${COMB.n}개를 찾고, 관제실에서 파일을 내려받은 뒤 빠져나오세요. 기록이 있는 방은 할 때마다 바뀝니다.`, rule: '동굴 안에서는 걷거나 뛰기만 할 수 있고, 무기도 쓸 수 없습니다.', tip: '화면 위에 가장 가까운 기록이 있는 방이 나옵니다. 소리가 빨라질수록 가깝습니다. 기록 옆에 잠깐 멈춰 서면 집어 듭니다. 지도를 열면 기지의 평면도가 보입니다.', medals: [140, 190, 290],
     m: run({ id: 'cave', title: '빈 기지 수색', start: { mode: 'ground', y: MOUTH.y + 0.1, at: [...outward(-12, 0), MOUTH.a] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: combGates() }, '단계') },
-  { id: 'signs', kind: 'search', map: 'ruins', name: '조사', about: '도시와 연구소, 산 위에 흩어진 조사 지점 다섯 곳을 찾으세요. 장소는 할 때마다 바뀌고, 추락한 캡슐, 관측 풍선, 야영지, 구조 헬기가 표시입니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [240, 330, 480],
+  { id: 'signs', kind: 'search', photos: true, map: 'ruins', name: '조사', about: '누군가 남긴 사진 다섯 장이 있습니다. 사진 속 장소를 찾아가 기록하세요. 도시와 연구소, 산 위에 흩어져 있고 할 때마다 바뀝니다.', rule: '', tip: '왼쪽 위의 사진과 아래 글이 단서입니다. 캡슐, 관측 풍선, 야영지, 구조 헬기처럼 눈에 띄는 물건을 찾으세요. 가까워지면 신호음이 들립니다. 도착하면 천천히 머물러 기록합니다.', medals: [240, 330, 480],
     m: run({ id: 'signs', title: '조사', start: { mode: 'hover', y: 68, at: [0, -20, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: signs([0, 2, 10, 3, 18]) }, '신호') },
   { id: 'train', kind: 'train', map: 'canyon', name: '폭주 열차', about: '제동이 풀린 무인 화물 열차가 끊어진 서쪽 다리로 달려갑니다. 따라잡아 표시된 화물칸 네 곳에 차례로 붙어 제동을 걸고, 맨 앞에서 밀어 세우세요.', medals: [80, 105, 150],
     m: run({ id: 'train', title: '폭주 열차', start: { mode: 'hover', y: 0, at: [0, 0, 0] }, modes: EVERY, lands: true, miss: Infinity, text: '', tip: '', course: [live(4, '열차를 따라잡으세요'), ...[1, 2, 3, 4].map(() => live(4, '표시된 칸 옆에 붙으세요')), live(4, '기관차 앞으로 가서 밀어 세우세요')] }, '제동') },
@@ -87,7 +89,7 @@ export const COURSES: Course[] = [
 export const chaseStart = (): Start => { const q = onLine(STATION + 190 - CHASE.from), d = sideOf(q); return { mode: 'hover', y: q.p[1] + 24, at: [q.p[0] + d[0] * 26, q.p[2] + d[2] * 26, Math.atan2(-q.d[0], -q.d[2])] }; };
 { const c = COURSES.find((q) => q.id === 'train')!; Object.assign(c.m.start, chaseStart()); }
 { const c = COURSES.find((q) => q.id === 'low')!; c.m.course!.push({ ...land(108, -792, 20), y: 37 }); }
-COURSES.push(...MORE, ...SKY);
+COURSES.push(FIRST, ...MORE, ...SKY);
 export const courseOf = (id: string | null) => COURSES.find((c) => c.id === id) ?? null;
 
 export type Medal = 0 | 1 | 2 | null;
@@ -99,10 +101,12 @@ export function readBest(raw: string | null, c: Course): Best | null {
   try { const b = JSON.parse(raw ?? 'null'); return b && b.t > 0 && Array.isArray(b.at) && b.at.length === c.m.course!.length && b.at.every((v: unknown) => typeof v === 'number') ? { t: b.t, at: b.at } : null; } catch { return null; }
 }
 
+const ORDER = new WeakMap<Course, Gate[]>();
 /** One run, watched step by step. */
 export class Run {
   t = 0; at: number[] = []; crashes = 0; back = 0; seen = 0; caught = 0; // seen: 0..1, how far he is found out; caught: how often
   readonly track: Track;
+  /** twists.ts */ readonly watch: Watch | null; readonly tower: Tower | null; /** The stages as they are to be shown: another list once two have changed places. */ list: Gate[] = []; private forkT = 0; private late = false;
   /** The chase: the marked cars from the back to the front; how long he has been beside this one; he has hold of the nose; it got to the hole; flights under a bridge. */
   /** What he holds then: the engine's middle on the rails, the way it goes, what engine. */ grip: { at: [number, number, number]; way: [number, number, number]; kind: string } | null = null;
   /** 0..1: how hard he pushes himself (main.ts: arms apart, or forward on the keys). */ effort = 0; marks: number[] = []; hold = 0; pushing = false; failed = false; under = 0; private ways = new Set<number>(); private sideWas = 0;
@@ -112,7 +116,7 @@ export class Run {
   /** The search of the empty base. */ get comb() { return this.job instanceof Comb ? this.job : null; }
   get rail() { return this.job && 'foes' in this.job ? this.job : null; }
   get air() { return this.job && !('foes' in this.job) && !(this.job instanceof Stay) && !(this.job instanceof Comb) ? this.job : null; }
-  constructor(readonly c: Course, private suit: Suit) { this.track = new Track(suit); if (c.kind === 'stay') this.job = new Stay(suit, c.m.course!, survey.rnd); if (c.kind === 'comb') this.job = new Comb(suit, c.m.course!, survey.rnd, den.now); if (c.kind === 'guard' || c.kind === 'rescue' || c.kind === 'flow' || c.kind === 'chase') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } if (c.pool || c.kind === 'search') for (const g of c.m.course!) { g.r *= RULE.near; g.scan! *= RULE.stay; } this.track.begin(c.m); if (c.kind === 'escort' || c.kind === 'deliver' || c.kind === 'bridges' || c.kind === 'rocks') this.job = takeJob(c.kind, suit, c.m.course!); if (c.kind === 'train') { traffic.stage(STATION - 60 - CHASE.from, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
+  constructor(readonly c: Course, private suit: Suit) { this.watch = c.lamps ? new Watch(c.lamps) : null; this.tower = c.tower ? new Tower() : null; if (c.fork) { const w = c.m.course!, first = (ORDER.get(c) ?? (ORDER.set(c, w.map((g) => ({ ...g }))), ORDER.get(c)!)); first.forEach((g, i) => (w[i] = { ...g })); } this.list = c.m.course!; this.track = new Track(suit); if (c.kind === 'stay') this.job = new Stay(suit, c.m.course!, survey.rnd); if (c.kind === 'comb') this.job = new Comb(suit, c.m.course!, survey.rnd, den.now); if (c.kind === 'guard' || c.kind === 'rescue' || c.kind === 'flow' || c.kind === 'chase') this.job = takeSkyJob(c.kind, suit, c.m.course!, survey.rnd); if (c.pool) Object.assign(c.m.course!, sought(draw(c.pool, survey.rnd))); else if (c.kind === 'search') { const now = pick(); put(now); Object.assign(c.m.course!, signs(now)); } if (c.pool || c.kind === 'search') for (const g of c.m.course!) { g.r *= RULE.near; g.scan! *= RULE.stay; } this.track.begin(c.m); if (c.kind === 'escort' || c.kind === 'deliver' || c.kind === 'bridges' || c.kind === 'rocks') this.job = takeJob(c.kind, suit, c.m.course!); if (c.kind === 'train') { traffic.stage(STATION - 60 - CHASE.from, CHASE.v); const n = traffic.cars.length, e = traffic.cars.filter((q) => q.kind.length === 1).length, w = n - 1 - e; this.marks = [0.12, 0.38, 0.64, 0.9].map((f) => n - 2 - Math.floor(f * w)); this.marked(); } }
   /** m the train has left. */
   get left() { return Math.max(0, traffic.s - hole()[1]); }
   /** Which car the stage i is about: the last, the marked ones, the engine. */
@@ -150,15 +154,25 @@ export class Run {
   }
   /** A search: 0..1, how strong the next signal is here. */
   get signal() { const g = this.c.m.course![this.gate], p = this.suit.pos; return !g?.scan ? 0 : Math.max(0.02, 1 - Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z) / 620) ** 2; }
+  /** The other of two signals that are open together. */
+  get other(): Gate | null { const i = this.gate; return this.c.fork?.includes(i) ? this.c.m.course![i + 1] : null; }
+  /** He has turned to the other one: it is the next now. And the one he puts off does not wait for ever. */
+  private choose(): 'swap' | 'late' | null {
+    const f = this.c.fork, w = this.c.m.course!, i = this.gate, p = this.suit.pos; if (!f) return null; const far = (g: Gate) => Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z);
+    if (f.includes(i)) { this.forkT += DT; this.late = false; if (!this.track.l.kills && far(w[i + 1]) < 420 && far(w[i + 1]) < far(w[i]) * 0.7) { [w[i], w[i + 1]] = [w[i + 1], w[i]]; this.list = w.slice(); return 'swap'; } return null; }
+    if (f.includes(i - 1)) { this.forkT += DT; if (!this.late && this.forkT > RULE.wait && w[i].foes && !this.track.l.kills && far(w[i]) > 350) { this.late = true; w[i] = { ...w[i], foes: w[i].foes! + 1 }; this.list = w.slice(); return 'late'; } } else this.forkT = 0; return null;
+  }
+  /** 0..1: how far the sand has cleared (1 where there is none). */ get clear() { return this.c.gust ? clearAt(this.t) : 1; }
   /** What to do now, in words. */
-  get hint() { if (this.job) return this.done ? '' : this.job.hint; const g = this.c.m.course![this.gate]; if (g?.live && !g.scan) return this.pushing ? `${this.effort > 0.4 ? '버티세요!' : '양손을 벌려 더 세게 미세요'} ${Math.round(traffic.v * 3.6)} km/h · 다리까지 ${Math.round(this.left / 10) * 10} m` : this.hold > 0 ? `제동 거는 중 ${Math.round((this.hold / CHASE.hold) * 100)}%` : this.gate ? g.text! : `${g.text} · ${Math.round(Math.hypot(g.x - this.suit.pos.x, g.y - this.suit.pos.y, g.z - this.suit.pos.z))} m`; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : this.c.kind === 'check' ? g.text! : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
+  get hint() { if (this.job) return this.done ? '' : this.job.hint; const g = this.c.m.course![this.gate]; if (g?.live && !g.scan) return this.pushing ? `${this.effort > 0.4 ? '버티세요!' : '양손을 벌려 더 세게 미세요'} ${Math.round(traffic.v * 3.6)} km/h · 다리까지 ${Math.round(this.left / 10) * 10} m` : this.hold > 0 ? `제동 거는 중 ${Math.round((this.hold / CHASE.hold) * 100)}%` : this.gate ? g.text! : `${g.text} · ${Math.round(Math.hypot(g.x - this.suit.pos.x, g.y - this.suit.pos.y, g.z - this.suit.pos.z))} m`; return !g ? '' : g.scan ? (this.track.l.scan > 0 ? `기록 중 ${Math.round((this.track.l.scan / g.scan) * 100)}%` : this.c.kind === 'check' ? g.text! : this.c.photos ? `사진 속 장소: ${g.text}` : this.c.gust ? `${g.text} · ${untilClear(this.t) > 0 ? `${Math.ceil(untilClear(this.t))}초 뒤 모래바람이 걷힙니다` : '걷혔습니다! 빛기둥을 찾으세요'}` : `${g.text} · 신호 ${'▮'.repeat(Math.ceil(this.signal * 8))}${'▯'.repeat(8 - Math.ceil(this.signal * 8))}`) : this.tower?.hold ? `중계 탑 끄는 중 ${Math.round((this.tower.hold / TOWER.hold) * 100)}%` : this.other ? `신호 두 곳: 먼저 갈 곳을 고르세요` : g.foes ? `${g.text} ${this.track.l.kills}/${g.foes}` : g.text ?? ''; }
   /** After every physics step. 'ring' / 'miss': one more behind; 'back': put the suit at `place()`. */
-  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | JobEvent | SkyEvent {
+  tick(): 'ring' | 'miss' | 'back' | 'seen' | 'under' | 'swap' | 'late' | 'tower' | JobEvent | SkyEvent {
     if (this.done || this.failed) return null;
     this.t += DT; if (this.job) return this.work(this.job); if (this.c.kind === 'train') return this.chase(); const g = this.gate, m = this.missed, s = this.suit;
     if (this.back > 0) { this.back -= DT; if (this.back > 0) return null; this.back = 0; return 'back'; }
     if (s.crashed || (s.hardLanded && !this.c.m.course![g].mode && this.c.kind !== 'alarm' && this.c.kind !== 'check' && this.c.kind !== 'search')) this.crashes++; // he picks himself up where he is (user, 2026-12-31): the lost time is the price
-    const lid = this.lid; if (lid !== null) { this.seen = Math.max(0, this.seen + (s.pos.y > lid ? DT / RULE.seen : -DT / 3)); if (this.seen >= 1) { this.seen = 0; this.caught++; this.back = BACK; return 'seen'; } }
+    const lid = this.lid; if (lid !== null) { this.seen = this.watch && s.pos.y <= lid ? this.watch.step(s.pos, this.seen) : Math.max(0, this.seen + (s.pos.y > lid ? DT / RULE.seen : -DT / 3)); if (this.watch && s.pos.y > lid) this.watch.t += DT; if (this.seen >= 1) { this.seen = 0; this.caught++; this.back = BACK; return 'seen'; } }
+    { const e = this.choose(); if (e) return e; } if (this.tower) { const [x, y, z] = this.c.tower!; if (this.tower.step(Math.hypot(s.pos.x - x, s.pos.y - y, s.pos.z - z), s.vel.length())) return 'tower'; }
     this.track.tick(); if (this.gate === g) return null;
     const miss = this.missed > m; if (miss) this.t += RULE.penalty;
     this.at.push(this.t); return miss ? 'miss' : 'ring';

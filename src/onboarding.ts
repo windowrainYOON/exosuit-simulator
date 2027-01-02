@@ -131,16 +131,20 @@ export class Training {
   restart() { if (this.open) { this.wasPaused = false; this.show(false); } this.now = null; this.saved = load(null, false).saved; this.start(CORE[0]); }
   redo() { if (this.state === 'sum') this.start(this.ch); else if (this.now) this.go(this.now.id, true); }
   private blink() { this.veil.classList.remove('on'); void this.veil.offsetWidth; this.veil.classList.add('on'); }
+  private extra: { ids: string[]; then: () => void } | null = null;
+  /** A few lessons just before a mission, then back to it. */
+  practice(ids: string[], then: () => void) { const [id, ...rest] = ids.filter((k) => this.h.device() !== 'touch' || !mission(k).noTouch); if (!id) { then(); return; } this.start(CHAPTERS.find((c) => c.ids.includes(id))!, id); this.extra = { ids: rest, then }; this.el.classList.add('extra'); }
+  private extraOn(): boolean { const e = this.extra; if (!e) return false; const id = e.ids.shift(); if (id) { this.go(id); return true; } this.extra = null; this.end(); e.then(); return true; }
   /** The next lesson of the course (without a check mark, unless the course is flown again), or its summary. */
   next() {
-    if (this.state === 'sum') { this.skipCourse(); return; }
+    if (this.extraOn()) return; if (this.state === 'sum') { this.skipCourse(); return; }
     const i = this.ids(this.ch).indexOf(this.now?.id ?? ''), n = this.ids(this.ch).find((k, j) => j > i && (this.again || !this.saved.ok.includes(k)));
     if (n) this.go(n); else this.summary();
   }
   /** On to the next course, whatever is left of this one. */
-  skipCourse() { const c = this.nextChapter(); if (c) { this.h.say(`${CORE.indexOf(c) + 1}. ${c.name}`); this.start(c, this.ids(c).find((k) => !this.saved.ok.includes(k)), true); } else this.end(); }
+  skipCourse() { if (this.extra) { this.extra.ids.length = 0; this.extraOn(); return; } const c = this.nextChapter(); if (c) { this.h.say(`${CORE.indexOf(c) + 1}. ${c.name}`); this.start(c, this.ids(c).find((k) => !this.saved.ok.includes(k)), true); } else this.end(); }
   /** Out of the tutorial, into free flight. It stays in the settings. */
-  skipAll() { this.end(); this.h.say('자유 비행. 튜토리얼은 설정에 있습니다'); }
+  skipAll() { if (this.extra) { this.extra.ids.length = 0; this.extraOn(); return; } this.end(); this.h.say('자유 비행. 튜토리얼은 설정에 있습니다'); }
   private nextChapter() { const left = (c: Chapter) => this.ids(c).some((k) => !this.saved.ok.includes(k)), i = CORE.indexOf(this.ch); return i < 0 ? undefined : CORE.slice(i + 1).find(left); }
   private summary() {
     const n = this.ids(this.ch).filter((k) => this.saved.ok.includes(k)).length, c = this.nextChapter(), all = n === this.ids(this.ch).length;
@@ -151,7 +155,7 @@ export class Training {
     this.fill(n / this.ids(this.ch).length); this.saved.done = true; this.save();
   }
   end() {
-    this.now = null; this.state = 'fly'; this.wait = 0; this.saved.done = true; this.save(); this.h.drill(null);
+    this.extra = null; this.el.classList.remove('extra'); this.now = null; this.state = 'fly'; this.wait = 0; this.saved.done = true; this.save(); this.h.drill(null);
     this.el.hidden = true; document.body.classList.remove('training', 'quiet'); this.hints(null);
   }
 

@@ -59,11 +59,14 @@ void main() {
   vec3 P = vP, V = P - cameraPosition; float d = length(V); V /= d; vec4 L = place(P.xz); vec2 uv = P.xz * uMap.x + uMap.yz;
   vec3 far = vec3(L.x * 2.0 - 1.0, 0.0, L.y * 2.0 - 1.0); far.y = sqrt(max(1.0 - dot(far, far), 0.02)); if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) far = normalize(vN);
   vec3 N = normalize(mix(normalize(vN), far, smoothstep(180.0, 700.0, d))), G = N;
-  float steep = 1.0 - smoothstep(0.60, 0.80, N.y), big = A(P.xz / 610.0, 1.0).g, mid = A(P.xz / 83.0, 2.0).g; vec3 col = strata(P.y + (big - 1.0) * 26.0 + (mid - 1.0) * 5.0);
+  float steep = 1.0 - smoothstep(0.60, 0.80, N.y), big = A(P.xz / 610.0, 1.0).g, mid = A(P.xz / 83.0, 2.0).g; float wave = sin(P.x / 173.0 + 0.7) * 4.5 + sin(P.z / 211.0) * 5.5 + sin((P.x + P.z) / 61.0) * 1.3; vec3 col = strata(P.y + wave + (big - 1.0) * 8.0 + (mid - 1.0) * 2.0);
   // the rock itself: layers on the cliffs, stones on the slopes
   vec2 c = abs(N.x) > abs(N.z) ? P.zy : P.xy; vec3 T = abs(N.x) > abs(N.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), ma = vec3(1.0), mb = vec3(0.5, 0.5, 1.0); float hollow = 1.0;
   if (steep > 0.01) {
-    vec3 a = A(c / vec2(9.0, 7.0), 0.0), e = A(c / vec2(47.0, 38.0), 0.0), b = B(c / vec2(9.0, 7.0), 0.0), k = B(c / vec2(47.0, 38.0), 0.0); ma = mix(vec3(dot(a, vec3(0.333))), a, 0.35) * mix(1.0, dot(e, vec3(0.333)), 0.75); mb = vec3((b.xy + k.xy) * 0.5, b.z * k.z);
+    vec3 a = A(c / vec2(9.0, 7.0), 0.0), e = A(c / vec2(47.0, 38.0), 0.0), b = B(c / vec2(9.0, 7.0), 0.0), k = B(c / vec2(47.0, 38.0), 0.0); ma = mix(vec3(dot(a, vec3(0.333))), a, 0.35) * mix(1.0, dot(e, vec3(0.333)), 0.5); mb = vec3((b.xy + k.xy) * 0.5, b.z * k.z);
+    ${rich ? `float turnW = smoothstep(0.34, 0.66, min(abs(N.x), abs(N.z)) / max(abs(N.x) + abs(N.z), 1e-3) + 0.16) * 0.5; if (turnW > 0.01) { vec2 o = abs(N.x) > abs(N.z) ? P.xy : P.zy; // between two faces the picture of one goes over into that of the other: no seam, no stretched rock
+      vec3 a2 = A(o / vec2(9.0, 7.0), 0.0), e2 = A(o / vec2(47.0, 38.0), 0.0), b2 = B(o / vec2(9.0, 7.0), 0.0), k2 = B(o / vec2(47.0, 38.0), 0.0); ma = mix(ma, mix(vec3(dot(a2, vec3(0.333))), a2, 0.35) * mix(1.0, dot(e2, vec3(0.333)), 0.5), turnW); mb = mix(mb, vec3((b2.xy + k2.xy) * 0.5, b2.z * k2.z), turnW); }` : ''}
+    { float bed = P.y + wave + (mid - 1.0) * 1.5, l1 = A(vec2(c.x / 900.0, bed / 64.0), 1.0).g, l2 = A(vec2(c.x / 420.0, bed / 17.0), 2.0).g; ma *= clamp(1.0 + (l1 - 1.0) * 1.1, 0.5, 1.5) * clamp(1.0 + (l2 - 1.0) * 0.9 * (1.0 - smoothstep(500.0, 2200.0, d)), 0.5, 1.5); } // the layers it was laid down in: thick beds and thin ones
     ${rich ? 'float z = 1.0 - smoothstep(20.0, 90.0, d); if (z > 0.0) { vec3 q = A(c / 2.3, 1.0); ma *= mix(1.0, dot(q, vec3(0.333)), 0.7 * z); mb.xy += (B(c / 2.3, 1.0).xy - 0.5) * 0.7 * z; }' : ''}
   }
   vec3 ga = A(P.xz / 3.4, 2.0), gb = B(P.xz / 3.4, 2.0), g2 = A(P.zx / 31.0, 1.0); vec3 gm = mix(vec3(dot(ga, vec3(0.333))), ga, 0.4) * mix(1.0, dot(g2, vec3(0.333)), 0.55); if (steep > 0.99) gm = vec3(1.0);
@@ -79,9 +82,10 @@ void main() {
   o += col * beam(P, N); if (uAirK.y > 0.5 && d < 400.0) { vec3 R = reflect(V, normalize(N + vec3(0.0, 1.5, 0.0))); o += heaven(vec3(R.x, abs(R.y), R.z)) * pow(1.0 - max(dot(-V, N), 0.0), 4.0) * 0.45 * (1.0 - steep) * L.w * smoothstep(400.0, 100.0, d); } // rain on it
   if (wet > 0.3) { // the river: slow, green, the sky in it
     float w = smoothstep(0.35, 0.6, wet), k = 1.0 / (1.0 + d * 0.02); vec2 q = P.xz + vec2(-uTime * 1.6, uTime * 0.5);
-    vec2 r = (B(q / 23.0, 1.0).xy - 0.5) * 0.10 * (0.3 + 0.7 * k) + (B(q.yx / 7.0 + uTime * 0.03, 1.0).xy - 0.5) * 0.10 * k; vec3 W = normalize(vec3(r.x, 1.0, r.y)), R = reflect(V, W); R.y = abs(R.y);
+    vec2 r = (B(q / 23.0, 1.0).xy - 0.5) * 0.17 * (0.3 + 0.7 * k) + (B(q.yx / 7.0 + uTime * 0.03, 1.0).xy - 0.5) * 0.10 * k; vec3 W = normalize(vec3(r.x, 1.0, r.y)), R = reflect(V, W); R.y = abs(R.y);
     float F = 0.03 + 0.97 * pow(1.0 - max(dot(-V, W), 0.0), 5.0), wall = smoothstep(0.0, 0.42 + 0.35 * (1.0 - L.w), R.y); vec3 m = mix(BOUNCE * vec3(0.278, 0.276, 0.271), min(textureCube(uSky, vec3(-R.x, R.yz)).rgb, vec3(6.0)), wall);
     o = mix(o, mix(vec3(0.026, 0.042, 0.032) * daylight() * (0.5 + 1.6 * L.z), m, F) , w);
+    { float sh = smoothstep(0.34, 0.44, wet) * (1.0 - smoothstep(0.50, 0.70, wet)), n = A((q + vec2(uTime * 0.7, 0.0)) / 9.0, 1.0).g * A(q.yx / 3.1, 2.0).g; o = mix(o, vec3(0.62, 0.64, 0.60) * (daylight() * (0.35 + 1.1 * L.z)), smoothstep(1.05, 1.9, n + 0.22 * sh) * sh * 0.5 * (1.0 - smoothstep(250.0, 900.0, d))); } // foam along the banks
   }
   gl_FragColor = vec4(air(o, P, cameraPosition), 1.0);
 #include <tonemapping_fragment>

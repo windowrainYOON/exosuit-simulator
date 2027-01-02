@@ -71,7 +71,7 @@ export function pilot(r: Run, s: Suit, fast: number): Pose {
   if (c.kind === 'escort') { const m = traffic.cars[traffic.cars.length >> 1], q = traffic.place(m), o = onLine(near(q.p[0], q.p[2])?.s ?? traffic.s), d = sideOf(o); return keep(s, q.p[0] + d[0] * 32, q.p[1] + 26, q.p[2] + d[2] * 32, -o.d[0] * traffic.v, -o.d[2] * traffic.v); }
   if (c.kind === 'rocks') { const q = onLine(ROCKS.at[r.gate][0] + 150), d = sideOf(q); return visit(s, q.p[0] + d[0] * 12, Math.max(q.p[1], s.land?.at(q.p[0] + d[0] * 12, q.p[2] + d[2] * 12) ?? 0) + 34, q.p[2] + d[2] * 12, false, q.p[1] + 60, false); }
   if (c.kind === 'bridges') { const w = weave(r, s); return along(s, w.p, w.i, fast, [Math.min(fast, 46), 56]); }
-  { const q = g[r.gate]; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.map === 'sky' ? q.y + (q.scan ? 0 : 14) : c.kind === 'low' ? q.y + 40 : c.pool ? (c.map === 'canyon' ? 560 : 460) : c.kind === 'search' ? (q.y > 140 || s.pos.y > 200 ? 380 : 150) : Math.max(q.y, c.map === 'canyon' ? 600 : 450), c.id === 'low', c.map === 'sky'); }
+  { const q = g[r.gate]; if (q.kind === 'do') return q.pose!.to ? (s.t % 1.2 < 0.8 ? q.pose! : {}) : (q.pose!.ly ?? 0) > 0 ? (r.t % 1.5 < 0.5 ? {} : q.pose!) : q.pose!; if (q.kind === 'spot') return visit(s, q.x, q.y, q.z, !q.foes && !q.scan, c.map === 'sky' ? q.y + (q.scan ? 0 : 14) : c.kind === 'low' ? q.y + 40 : c.pool ? (c.map === 'canyon' ? 560 : 460) : c.kind === 'search' ? (q.y > 140 || s.pos.y > 200 ? 380 : 150) : Math.max(q.y, c.map === 'canyon' ? 600 : 450), c.id === 'low', c.map === 'sky'); }
   return along(s, way, r.gate, fast);
 }
 /** Along a line of points, between way[i] and way[i + 1] now. */

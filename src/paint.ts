@@ -9,6 +9,8 @@ import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 export const PLATES = ['helm', 'helmback', 'ear', 'crest', 'neck', 'collar', 'chest', 'pec', 'pecin', 'chestside', 'rib', 'belly', 'backup', 'backlow', 'spine', 'shoulder', 'shoulderpl', 'upper', 'upperfront', 'upperside', 'elbow',
   'fore', 'foretop', 'forepl', 'hand', 'pelvis', 'hip', 'butt', 'thigh', 'thighfront', 'thighside', 'thighback', 'knee', 'shin', 'shinfront', 'calf', 'instep', 'toe', 'heel', 'disc'] as const;
 type Plate = (typeof PLATES)[number];
+/** So many plates can be lifted (uLift in reactors.ts, four to a vector). */
+export const LIFTS = 96;
 const ACCENT: Plate[] = ['helm', 'backup', 'backlow', 'upper', 'thigh', 'thighfront'], GREY: Plate[] = ['disc'];
 /** 0 as it is (dark grey), 1 the main colour, 2 the accent. */
 export const PLACE = Object.fromEntries(PLATES.map((p) => [p, ACCENT.includes(p) ? 2 : GREY.includes(p) ? 0 : 1])) as Record<Plate, 0 | 1 | 2>;
@@ -41,7 +43,7 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
   m.onBeforeCompile = (s, r2) => {
     was.call(m, s, r2); Object.assign(s.uniforms, U, LIGHT);
     const put = (at: string, code: string, src: 'vertexShader' | 'fragmentShader') => { s[src] = s[src].replace(`#include <${at}>`, `#include <${at}>\n${code}`); };
-    put('common', 'attribute vec4 aPlate, aSlot, aSlot2; varying vec4 vPlate, vSlot, vSlot2; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate; vSlot = aSlot; vSlot2 = aSlot2; vRest = position;', 'vertexShader');
+    put('common', 'attribute vec4 aLift; uniform vec4 uLift[24]; attribute vec4 aPlate, aSlot, aSlot2; varying vec4 vPlate, vSlot, vSlot2; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate; vSlot = aSlot; vSlot2 = aSlot2; vRest = position; if (aLift.w > -0.5 && dot(aLift.xyz, aLift.xyz) > 0.0) { int i = int(aLift.w + 0.5); transformed += aLift.xyz * uLift[i / 4][i % 4]; }', 'vertexShader');
     put('common', `varying vec4 vPlate, vSlot, vSlot2; bool open(vec4 s) { return abs(s.z) < ${f(REACH)} && max(abs(s.y) - ${f(W)}, abs(s.x) + abs(s.y) - s.w) < 0.0; }
       varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; uniform vec3 uReactor; uniform float uPower; float gPaint = 0.0, gPolish = 0.0;
       float helmEdge(float y) { ${EDGE.slice(1).map(([y, z], i) => `if (y >= ${f(y)}) return mix(${f(z)}, ${f(EDGE[i][1])}, min(1.0, (y - ${f(y)}) / ${f(EDGE[i][0] - y)}));`).join(' ')} return 0.06; }`, 'fragmentShader');

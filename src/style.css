@@ -274,3 +274,27 @@ body.home #ui, body.home #hudc, body.home #speedfx, body.home #ob, body.home #ob
 #rcb .gift { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; min-height: 58px; padding: 8px 12px; font-family: inherit; text-align: left; touch-action: pan-y; } #rcb .gift i { grid-row: 1 / 3; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.5); } #rcb .gift b { font-size: 15px; } #rcb .gift span { grid-column: -2 / -1; font-size: 13px; opacity: 0.85; } #rcb .gift:not(:has(i)) { grid-template-columns: 1fr; } #rcb .gift.on { border-color: #7fff9f; background: #14492e; } #rcb .gift.shut { opacity: 0.55; }
 #rcb .paper { padding: 9px 12px; border-radius: 9px; border: 1px solid rgba(110, 215, 255, 0.4); background: rgba(10, 40, 58, 0.45); grid-column: 1 / -1; } #rcb .paper b { font-size: 15px; } #rcb .paper span { margin-left: 8px; font-size: 13px; opacity: 0.75; } #rcb .paper p { margin: 4px 0 0; } #rcb .paper.shut { opacity: 0.5; grid-column: auto; }
 #rcb .prizes { margin: 8px 0; } #rcb .prizes > p { font-size: 14px; color: #ffe08a; } #rcb .new { display: flex; justify-content: space-between; gap: 10px; width: 100%; min-height: 46px; margin-top: 6px; padding: 8px 14px; font-family: inherit; text-align: left; border-color: #ffd24a; } #rcb .new span { color: #ffe08a; } #rcb summary { cursor: pointer; padding: 10px 0; font-size: 15px; color: #8fe0ff; }
+
+/* the photo of the place looked for (조사) */
+#pic { position: fixed; left: 12px; top: 64px; margin: 0; z-index: 6; padding: 6px 6px 16px; background: #f3efe4; box-shadow: 0 3px 14px #0009; transform: rotate(-2deg); pointer-events: none; }
+#pic[hidden] { display: none; }
+#pic img { display: block; width: clamp(132px, 19vw, 230px); aspect-ratio: 8 / 5; object-fit: cover; filter: sepia(.25) contrast(1.05); }
+@media (max-height: 430px) { #pic { top: 54px; padding: 4px 4px 10px; } #pic img { width: 128px; } }
+
+/* films between the missions (film.ts): bars, words, skip; on the way home the sticks stay */
+#film { position: fixed; inset: 0; z-index: 7; pointer-events: none; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+#film[hidden], #filmveil[hidden] { display: none; }
+#film::before, #film > i { content: ""; position: absolute; left: 0; right: 0; height: clamp(44px, 12vh, 104px); background: #000; transition: transform .5s ease-out; }
+#film::before { top: 0; } #film > i { bottom: 0; }
+body.film.free #film::before { transform: translateY(-100%); } body.film.free #film > i { transform: translateY(100%); }
+#film .say { position: absolute; left: 50%; bottom: calc(clamp(44px, 12vh, 104px) / 2); transform: translate(-50%, 50%); width: max-content; max-width: 92vw; display: flex; gap: 10px; align-items: baseline; text-align: center; color: #fff; text-shadow: 0 1px 2px #000, 0 0 12px #000c; }
+#film .say[hidden] { display: none; }
+#film .say b { flex: none; font-size: 13px; font-weight: 600; color: #9fe8ff; }
+#film .say p { margin: 0; font-size: clamp(15px, 2.1vw, 21px); line-height: 1.25; word-break: keep-all; }
+body.film.free #film .say { transform: translateX(-50%); bottom: auto; top: max(18px, env(safe-area-inset-top)); max-width: min(560px, 60vw); }
+#film button { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); min-height: 44px; padding: 0 16px; pointer-events: auto; background: #0008; color: #fff; border: 1px solid #fff6; border-radius: 6px; font: 600 14px/1 inherit; font-family: inherit; touch-action: manipulation; }
+#filmveil { position: fixed; inset: 0; z-index: 6; pointer-events: none; }
+body.film #hudc, body.film #speedfx, body.film #rc, body.film #rcn, body.film #com, body.film #show, body.film #ob, body.film #obc, body.film #pic, body.film #bar, body.film #ui .trig, body.film #ui .msl, body.film #ui .takeoff { display: none !important; }
+body.film:not(.free) #ui { display: none; }
+.tessa.one b { color: #ffb27a; } .tessa.one i { filter: hue-rotate(190deg) saturate(1.6); }
+@media (prefers-reduced-motion: reduce) { #film::before, #film > i { transition: none; } }

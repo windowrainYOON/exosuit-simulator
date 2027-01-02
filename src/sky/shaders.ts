@@ -83,7 +83,7 @@ export const SKIN_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 ${AIR}${LIGHT}
-uniform sampler2D uBody, uWing, uFan, uBodyN, uWingN, uFanN; uniform float uTime, uHot; varying vec3 vP, vN; varying vec2 vU, vLit; varying float vKind;
+uniform sampler2D uBody, uWing, uFan, uBodyN, uWingN, uFanN; uniform float uTime, uHot, uCabin; varying vec3 vP, vN; varying vec2 vU, vLit; varying float vKind;
 vec3 bump(vec3 N, vec3 t) { vec3 a = dFdx(vP), b = dFdy(vP); vec2 u = dFdx(vU), w = dFdy(vU); vec3 p1 = cross(b, N), p2 = cross(N, a), T = p1 * u.x + p2 * w.x, B = p1 * u.y + p2 * w.y; float k = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)); return normalize(T * k * t.x + B * k * t.y + N * t.z); }
 void main() {
 #include <logdepthbuf_fragment>
@@ -96,7 +96,7 @@ void main() {
   else if (k > 6.5 && k < 7.5) { base = vec3(0.18, 0.19, 0.20); metal = 0.6; rough = 0.5; }
   else if (k > 7.5) { vec2 c = vU; base = vec3(0.045, 0.05, 0.06); metal = 0.7; rough = 0.35; }
   if (k < 2.5) N = bump(N, normalize(vec3(n.xy * (k < 0.5 ? 0.8 : 0.35), n.z)));
-  vec3 c = shade(base, metal, rough, N, V, vLit.x, mix(smoothstep(0.25, 0.85, vLit.x), vLit.y, uAirK.w)); if (k > 3.5 && k < 4.5) c += vec3(1.5, 1.05, 0.55) * uAirK.z * uAirK.z * 0.55; // the cabin is lit
+  vec3 c = shade(base, metal, rough, N, V, vLit.x, mix(smoothstep(0.25, 0.85, vLit.x), vLit.y, uAirK.w)); if (k > 3.5 && k < 4.5) c += vec3(1.5, 1.05, 0.55) * uAirK.z * uAirK.z * 0.55 * uCabin; // the cabin is lit
   gl_FragColor = vec4(far(c, -V, length(cameraPosition - vP)), 1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>

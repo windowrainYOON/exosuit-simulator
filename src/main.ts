@@ -8,6 +8,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRig, loadSuit, RIG } from './suitModel';
 import { FIRST, isColour, setPolish, setPaint, type Which } from './paint';
 import { power, setReactors } from './reactors';
+import { TwistView } from './twistview';
+import { Film } from './film';
+import { CheckView } from './checkview';
+import { FIRST as FIRST_FLIGHT } from './firstflight';
+import { descent, sceneOf, DOWN as HOMEWARD } from './scenes';
+import { courseOf } from './race';
 import { LOUD, loudness, type Moment, Music, scoreFor } from './music';
 import { FLAME } from '../effect/thrust';
 import { FLAMES, REACTORS, wear } from './rewards';
@@ -49,7 +55,7 @@ import { PcPilot } from './pckeys';
 import { PcUI } from './pcui';
 import { desk, takeMouse, fireStick, gamepad, muteTakeoff, padDpad, padHeld, padKind, padPressed, readInput, recenterTouch, setupTouch, source, takeCancel, weaponTouch } from './input';
 import { armThrottle, HEAD, type Input, over, Suit, WATER_FLOOR, ZERO_INPUT } from './flight';
-import { type Drill, type Gate, type Kind, type Mission, stage, type Start } from './missions';
+import { type Drill, type Gate, type Kind, type Mission, mission, stage, type Start } from './missions';
 import { Training } from './onboarding';
 import { Effects, Kind as Puff, Nozzle, SMOKE_SLOTS, vapourStrength } from '../effect';
 import { createCity, softToneMapping, type CityInput } from './city/city';
@@ -348,7 +354,7 @@ suitObj.add(rig.root);
 const animsP = loadAnims();
 function* suitSkins() { const l: THREE.MeshStandardMaterial[] = []; suitObj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) l.push((o as THREE.SkinnedMesh).material as THREE.MeshStandardMaterial); }); yield* l; }
 wetSkin = () => { for (const m of suitSkins()) { m.userData.dry ??= m.roughness; m.roughness = m.userData.dry * (1 - 0.45 * (city?.wet ?? 0)); } };
-void loadSuit(rig, animsP).then(() => { wetSkin(); if (!old) selfShadow(); });
+const suitReady = loadSuit(rig, animsP); void suitReady.then(() => { wetSkin(); if (!old) selfShadow(); });
 const head = rig.head;
 // Thrust: one nozzle (effect pack) per hand and foot; the flame leaves the bone's -Y from y below it. set(length m).
 const nozzles: Nozzle[] = [];
@@ -569,9 +575,13 @@ function tendRaid(dt: number) {
 /** An alarm: its drones circle the place, in sight from afar. */
 let callAt: Gate | null = null, callN = 0; // callN: groups of jets so far
 /** One of a greater number keeps the others from being locked from afar (rules.ts JAM): first it, by beam from near by or by rocket, or come close. */
-let jam: number | null = null; const jammed = () => jam !== null && alive(jam);
+let jam: number | null = null; const jammed = () => (jam !== null && alive(jam)) || (!!race.run?.tower?.on && RULE.jam < 99);
+/** Some sidestep the first missile that comes near (RULE.dodge): then they need a while; the next one, a beam or a rocket gets them. t: s it still darts, rest: s until it can again. */
+const DODGE = { near: 120, for: 0.7, rest: 4.5, v: 34 }, dodgers = new Map<number, { t: number; rest: number; v: THREE.Vector3 }>();
+function tendDodge(dt: number) { for (const [i, q] of dodgers) { if (!alive(i)) { dodgers.delete(i); continue; } q.rest = Math.max(0, q.rest - dt); if (q.t > 0) { q.t -= dt; drones.list[i].pos.addScaledVector(q.v, dt * Math.min(1, q.t * 4)); } } }
 function placeCall(g: Gate) {
-  jam = race.on && !air && (g.foes ?? 0) >= RULE.jam ? 0 : null; if (jam !== null) say('방해 드론이 락온을 막습니다. 주황 표시를 로켓이나 빔으로 먼저 처리하세요');
+  dodgers.clear(); if (race.on && !air && (g.foes ?? 0) >= 3) for (let k = 0; k < RULE.dodge; k++) dodgers.set(g.foes! - 1 - k, { t: 0, rest: 0, v: new THREE.Vector3() });
+  const tw = race.run?.tower; jam = !tw && race.on && !air && (g.foes ?? 0) >= RULE.jam ? 0 : null; if (jam !== null) say('방해 드론이 락온을 막습니다. 주황 표시를 로켓이나 빔으로 먼저 처리하세요');
   if (locals) { callAt = g; const n = g.foes!, R = HOMES[locals.home].ring; for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2; enemies[k].set(g.x + Math.sin(a) * R, Math.max(g.y + (k % 2 ? 5 : -3), landY(g.x + Math.sin(a) * R, g.z + Math.cos(a) * R) + 12), g.z + Math.cos(a) * R); respawnAt[k] = 0; easy[k] = 0.25; drones.place(k, enemies[k], star, 'quad'); } return; }
   if (air) { callAt = g; jets.forEach((j) => (j.on = false)); for (let k = 0; k < g.foes!; k++) { let l = (k + callN) % 4, at = 0.1; for (let q = 0; q < 1; q += 0.1) { send(k, l, q, 34 + 2 * callN); if (jets[k].pos.distanceTo(suit.pos) > 90 && jets[k].pos.distanceTo(suit.pos) < 190) { at = q; break; } } send(k, l, at, 32 + 2 * callN); } callN++; return; }
   callAt = g; for (let k = 0; k < g.foes!; k++) { const a = (k / g.foes!) * Math.PI * 2; enemies[k].set(g.x + Math.sin(a) * 26, g.y + (k % 2 ? 5 : -3), g.z + Math.cos(a) * 26); respawnAt[k] = 0; easy[k] = 0.25; drones.place(k, enemies[k], star, k % 3 === 2 ? 'lifter' : 'quad'); drones.list[k].easy = 0.25; }
@@ -665,7 +675,7 @@ function jetTargets(dt: number) {
 }
 function moveEnemies(dt: number) {
   if (air) { jetTargets(dt); return; }
-  tendDrill(dt); tendJob(dt);
+  tendDrill(dt); tendDodge(dt); tendJob(dt);
   const f = camera.getWorldDirection(new THREE.Vector3()); star.pos = suit.pos; star.vel = suit.vel; star.look = Math.atan2(f.x, f.z); const ray = aimRay(); star.rise = ray.y / Math.max(0.2, Math.hypot(ray.x, ray.z));
   enemies.forEach((e, i) => {
     if (!alive(i) || railJob()?.foes[i]) return;
@@ -683,14 +693,14 @@ const points = (g: THREE.BufferGeometry, m: THREE.PointsMaterial) => Object.assi
 const enemyDots = points(enemyGeo, new THREE.PointsMaterial({ vertexColors: true, size: 7, sizeAttenuation: false, fog: false }));
 scene.add(enemyDots); // until the models are there
 const alive = (i: number) => respawnAt[i] === 0;
-const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = () => (race.on ? RULE.lock : 1);
+const LOCK_MIN = 0, LOCK_N = 4, LOCK_TIME = () => (race.on ? RULE.lock * (race.run?.tower && !race.run.tower.on ? 0.5 : 1) : 1);
 let aimDist: number[] = []; // px from the aim point per hostile, refreshed each frame (fire picks the closest)
 const CONTACT = 4000, LOCK_RANGE = 3000; // m: radar contacts (green boxes, radar disc); lock-on, in every mode
 const lockMax = () => (drill === 'rocket' ? 300 : Math.min(LOCK_RANGE, race.run?.rail?.reach ?? LOCK_RANGE)); // the sniper lesson needs a target that does not lock
 const detected = new Map<number, number>(); // enemy -> seconds detected
 const locked = new Set<number>();
 // Missiles: homing, a glowing point with a smoke trail (`s`: its slot in fx.smoke).
-const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number; s: number }[] = [];
+const missiles: { p: THREE.Vector3; v: THREE.Vector3; t: number; age: number; s: number; /** s since its target sidestepped it */ gone?: number }[] = [];
 // Fixed-size buffers + draw range (geometry that starts empty and is replaced each frame did not draw).
 const pool = (n: number, color = false) => {
   const g = new THREE.BufferGeometry();
@@ -940,13 +950,15 @@ function launchMissile(i: number, side: 1 | -1) {
 function updateMissiles(dt: number) {
   if (mag.t > 0 && (mag.t -= dt) <= 0) { mag.t = 0; mag.n = RULE.salvo; }
   for (let j = missiles.length - 1; j >= 0; j--) {
-    const m = missiles[j], e = enemies[m.t];
+    const m = missiles[j], e = enemies[Math.max(0, m.t)];
     m.age += dt;
     const to = e.clone().sub(m.p), d = to.length();
-    if (alive(m.t) && d < 4) { // hit
+    if (m.t >= 0 && alive(m.t) && d < 4) { // hit
       kill(m.t, 'missile'); fx.smoke.set(m.s, m.p, 0);
       missiles.splice(j, 1); continue;
     }
+    { const q = dodgers.get(m.t); if (q && q.rest <= 0 && m.age > EJECT && d < DODGE.near) { q.rest = DODGE.rest; q.t = DODGE.for; q.v.set(-to.z, 0, to.x).setLength(DODGE.v * (Math.random() < 0.5 ? 1 : -1)).setY(9); m.t = -1; say('회피 드론이 미사일을 피했습니다. 바로 한 발 더 쏘세요'); } }
+    if (m.t < 0) { m.gone = (m.gone ?? 0) + dt; m.p.addScaledVector(m.v, dt); fx.smoke.set(m.s, m.p, Math.max(0.02, 1 - m.gone)); if (m.gone > 1 || wallTo(m.p.clone().addScaledVector(m.v, -dt), m.p)) { explode(m.p.clone(), 3); fx.smoke.set(m.s, m.p, 0); missiles.splice(j, 1); } continue; }
     if (m.age > 16 || !alive(m.t)) { fx.smoke.set(m.s, m.p, 0); missiles.splice(j, 1); continue; }
     const speed = Math.min(40 + Math.max(0, m.age - EJECT) * 200, 180 + 270 * THREE.MathUtils.clamp((d - 500) / 1500, 0, 1)); // boosts to 180 m/s; up to 450 while the target is far (3 km in about 11 s)
     let top = 0; // a building in the way: up and over it
@@ -1409,6 +1421,15 @@ function goalMark(c: CanvasRenderingContext2D, W: number, H: number, hide: (x: n
   const a = Math.atan2(-v.y, v.x), rx = W * 0.3, ry = H * 0.27, x = W / 2 + Math.cos(a) * rx, y = H * 0.48 + Math.sin(a) * ry; c.save(); c.translate(x, y); c.rotate(a);
   c.beginPath(); c.moveTo(16, 0); c.lineTo(-9, 11); c.lineTo(-3, 0); c.lineTo(-9, -11); c.closePath(); c.fill(); c.restore(); c.fillText(t, x - Math.cos(a) * 26, y - Math.sin(a) * 20 + 4);
 }
+/** What else can be gone to in this mission: the other of two signals, the relay tower. */
+function drawOthers(c: CanvasRenderingContext2D, W: number, H: number) {
+  const r = race.run; if (!r || r.done || r.failed) return; const o = r.other, t = r.tower?.on ? r.c.tower! : null;
+  for (const [p, col, name] of [[o && [o.x, Math.max(6, o.y), o.z], '#9fd0ff', o?.foes ? `드론 ${o.foes}` : '착지'], [t, '#ffb060', '중계 탑']] as [number[] | null, string, string][]) {
+    if (!p) continue; const v0 = new THREE.Vector3(...(p as [number, number, number])), d = v0.distanceTo(suit.pos), v = v0.clone().applyMatrix4(camera.matrixWorldInverse), q = v0.project(camera); c.save(); c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.2; c.textAlign = 'center'; c.font = '700 14px system-ui, sans-serif'; const word = `${name} ${d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`}`;
+    if (v.z < 0 && Math.abs(q.x) < 0.94 && Math.abs(q.y) < 0.86) { const x = ((q.x + 1) / 2) * W, y = ((1 - q.y) / 2) * H; c.beginPath(); c.moveTo(x, y - 8); c.lineTo(x + 8, y + 6); c.lineTo(x - 8, y + 6); c.closePath(); c.stroke(); c.fillText(word, x, y - 15); }
+    else { const a = Math.atan2(-v.y, v.x), x = W / 2 + Math.cos(a) * W * 0.25, y = H * 0.48 + Math.sin(a) * H * 0.22; c.translate(x, y); c.rotate(a); c.beginPath(); c.moveTo(12, 0); c.lineTo(-7, 8); c.lineTo(-7, -8); c.closePath(); c.stroke(); c.rotate(-a); c.fillText(word, -Math.cos(a) * 30, -Math.sin(a) * 22 + 4); } c.restore();
+  }
+}
 /** The place marked on the map: a pin with its distance, seen through everything; off the screen an arrow, further in than the one of a mission. */
 function drawPing(c: CanvasRenderingContext2D, W: number, H: number) {
   if (!ping.at) return; const p = new THREE.Vector3(ping.at.x, ping.at.y + 2, ping.at.z), d = p.distanceTo(suit.pos), v = p.clone().applyMatrix4(camera.matrixWorldInverse), q = p.project(camera), t = d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`;
@@ -1474,6 +1495,7 @@ function drawTargets() {
     if (!t.on) c.setLineDash([3, 3]);
     c.lineWidth = 4; box(i, 'rgba(0,30,15,0.5)', false, 9, false); // dark edge: stands out against bright walls and sky
     if (jammed() && i === jam) { c.setLineDash([]); c.lineWidth = 2.5; const b = box(i, 'rgba(255,170,60,1)', false, 12); c.fillText('방해', t.x, t.y - b - 9); return; }
+    if (dodgers.has(i)) { c.setLineDash([]); c.lineWidth = 2; const b = box(i, 'rgba(120,200,255,1)', false, 11); c.fillText('회피', t.x, t.y - b - 9); return; }
     c.lineWidth = 1.75; box(i, t.on ? 'rgba(90,255,140,1)' : 'rgba(90,255,140,0.75)', false, 9, t.on && t.aim < H * 0.2);
     c.setLineDash([]);
   });
@@ -1514,7 +1536,7 @@ function drawTargets() {
     c.strokeStyle = c.fillStyle = on; c.lineWidth = 3; c.beginPath(); c.arc(ax, ay, r, -Math.PI / 2, -Math.PI / 2 + f * 2 * Math.PI); c.stroke(); c.beginPath(); c.arc(ax, ay, 1.8, 0, 7); c.fill();
     if (d < AIM_MODE[snipe.kind].range * 0.99) c.fillText(d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`, ax, ay + r + 14);
   }
-  drawPing(c, W, H); drawGoal(c, W, H);
+  drawPing(c, W, H); drawOthers(c, W, H); drawGoal(c, W, H);
   if (suit.indoors) return; // no radar under the rock
   // Radar: heading-up (camera), CONTACT range, top right.
   const boxTop = H * 0.45 - Math.max(12, Math.round(H / 32)) * 0.8; // altitude box top edge (drawHud)
@@ -1601,7 +1623,29 @@ const training: Training = new Training({
 const changeLevel = (v: string) => { if (isLevel(v)) { setLevel(v); store.set('level', v); } }; { const v = store.get('level'); setLevel(isLevel(v) ? v : mobile ? 'easy' : 'normal'); }
 // Time attack: race.ts has the course and the rules, raceui.ts the clock and the board. No targets, no weapons (but for `armed` ones), no slow motion.
 const story = new Story({ store, map: mapName });
+/** The films between the missions; `down`: s since the last way home began (null: none). */
+let down: number | null = null, morning = false; const isSky = () => air as import('./sky/sky').Sky | null;
+const film: Film = new Film({
+  me: () => ({ p: [suit.pos.x, suit.pos.y, suit.pos.z], h: suit.heading }), calm: calmMotion,
+  train: () => { const c = trainNow.cars[0]; if (!c) return { p: [0, 0, 0], h: 0 }; const q = trainNow.place(c), k = (c.turned ? -1 : 1); return { p: q.p, h: Math.atan2(q.d[0] * k, q.d[2] * k) }; },
+  floor: (x, z) => (air ? isSky() && down !== null && groundY !== null ? groundY : -1e9 : suit.obstacles.reduce((f, b) => (Math.abs(x - b.x) < b.hx + 0.3 && Math.abs(z - b.z) < b.hz + 0.3 && b.h < suit.pos.y + 30 && !(b as { y0?: number }).y0 ? Math.max(f, b.h) : f), landY(x, z))),
+  show: (s) => { if (s?.check) void checkView.make(); if (s?.map === 'canyon' && s.id === '1open') { trainNow.stage(STATION - 2400, 14, false); trainNow.held = false; } if (s?.landing) { down = 0; morning = false; } mapUI.show(false); },
+  shift: (s, t) => (s.landing && groundY !== null ? [0, groundY, (HOMEWARD.touch - 0.4 - t) * HOMEWARD.v] : null),
+});
+let groundY: number | null = null; const checkView = new CheckView(suitObj, (w, g, r) => audio?.play(w, { g, r })), checking = () => checkView.now;
+/** Once a frame: films go on; on the last one the clouds come up, then the land. */
+function tendFilm(dt: number) {
+  film.update(dt, paused); const g = isSky(); if (!g) return;
+  if (film.scene?.landing) { down = film.t; if (down > HOMEWARD.ground && !morning) { morning = true; lent ??= [hour, weather]; relight('dusk', weather); } } else if (down !== null && !race.open) { down = null; film.cover(0, '#fff'); groundY = null; g.fall(0, null); suit.station = false; }
+  if (down === null) return; const d = descent(down); groundY = g.fall(paused ? 0 : dt, d); if (!film.on) return; suit.station = true; film.cover(d.white || Math.max(0, (down - 70.2) / 1.5), d.white ? '#dfe5ee' : '#000'); if (groundY !== null) { suit.pos.y = Math.max(suit.pos.y, groundY + 2.2); landShake = Math.max(landShake, down > HOMEWARD.touch && down < HOMEWARD.touch + 1 ? 0.4 : 0); }
+}
+/** The last mission: each hold changes the airliner. The cabin flickers, goes dark, and is lit again once it is over. */
+/** The check alone, from the settings. */
+function seeCheck() { training.end(); paused = false; stageAt(FIRST_FLIGHT.m, FIRST_FLIGHT.m.start); film.play(sceneOf(0, false)!, () => {}); }
+let cabinS = 1; function tendDeck(dt: number, t: number) { const g = isSky(), r = race.run; if (!g) return; const on = r?.c.id === 'skydeck' ? r.gate : 0, want = on === 1 ? (Math.sin(t * 23) + Math.sin(t * 7.3) > 0.4 ? 0.15 : 1) : on === 2 ? (Math.sin(t * 31) > 0.9 ? 0.5 : 0.12) : on === 3 ? 0 : 1; cabinS += (want - cabinS) * Math.min(1, dt * (on === 1 || on === 2 ? 20 : 1.5)); g.cabin(cabinS); if (on && on < 4 && suit.cling && !calmMotion) landShake = Math.max(landShake, 0.05 * on); }
 const race: RaceUI = new RaceUI({
+  film: (s, then) => { if (s) film.play(s, then ?? (() => {})); else film.abort(); }, filming: () => film.on,
+  practice: (ids, back) => { const then = () => { race.show(true, null, back); }; if (back.map === 'manhattan' && mapName === 'manhattan') { race.stop(); paused = false; training.practice(ids, then); } else reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('practice', ids.join()); u.searchParams.set('back', back.id); }); },
   keys: () => pcOn() && !mobile, dress: () => dress(),
   story, suit, store, say, map: mapName, level: changeLevel, settings: () => settings.show(true), lessons: () => { if (wild) reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('lessons', '1'); }); else { resetAll(); training.show(true); } }, free: () => { training.end(); paused = false; firstKeys(); say('자유 비행'); }, fly: (m) => reopen((u) => toMap(u, m)), go: (c) => reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }), stage: (m, st) => stageAt(m, st), paused: () => paused, pause: (v) => (paused = v),
   call: placeCall, begin: (c) => { mag.n = RULE.salvo; mag.t = 0; jam = null; training.end(); if (MOOD[c.id]) { lent ??= [hour, weather]; relight(...MOOD[c.id]); } callAt = null; setDrill(armed(c) ? 'call' : 'calm'); if (air) { callN = 0; jets.forEach((j) => (j.on = false)); } slow = false; shot = look = null; }, end: () => { setDrill(null); if (air) { jets.forEach((j) => (j.on = false)); } }, buzz: () => { buzz(0.3, 0.5, 90); navigator.vibrate?.(25); },
@@ -1621,7 +1665,7 @@ function backUp() {
 }
 /** The reset button: back to the start, and the training from its first mission, nothing checked. In a time attack: that again. */
 function startOver() { if (race.on) { race.start(); return; } if (wild) { paused = false; resetAll(); shot = null; return; } paused = false; resetAll(); shot = look = null; training.restart(); }
-const ghostView = new GhostView(scene);
+const ghostView = new GhostView(scene), twistView = new TwistView(scene);
 const course = new CourseView(scene), jobView = land ? new JobView(scene) : null;
 // The settings panel (the gear at the top left). Letter keys do the same.
 /** The page again with something else in its address; into the flight, not to the first window. */
@@ -1655,6 +1699,7 @@ const settings = new Settings(() => [
   ] },
   { name: '화면', rows: [
     { kind: 'do', name: '보상 (불꽃, 리액터 빛, 칭호, 기록)', stay: true, act: () => { settings.show(false, true); race.rewards(); } },
+    { kind: 'do', name: '슈트 점검 장면 보기', stay: true, act: () => { settings.show(false, true); if (mapName !== 'manhattan' || race.atHome || race.on) reopen((u) => { toMap(u, 'manhattan'); u.searchParams.set('check', '1'); }); else seeCheck(); } },
     { kind: 'do', name: '슈트 색 바꾸기', stay: true, act: () => { settings.show(false, true); paintUI.show(true); } },
     ...(city ? [{ kind: 'pick' as const, name: '시간대', key: 'N', get: () => hour as string, set: (v: string) => setHour(v as Hour), of: ORDER.map((h) => [h, HOURS[h].name] as [string, string]) }] : []),
     ...(city && skiesOf(mapName).length > 1 ? [{ kind: 'pick' as const, name: '날씨', get: () => weather as string, set: (v: string) => setWeather(v as Weather), of: skiesOf(mapName).map((w) => [w, skyName(mapName, w)] as [string, string]) }] : []),
@@ -1840,7 +1885,7 @@ function frame(now: number) {
   }
 
   if (!paused) for (let i = queue.length - 1; i >= 0; i--) if ((queue[i].t -= real * ts) <= 0) queue.splice(i, 1)[0].f();
-  simInput = inp; training.update(real, paused); race.update(real, paused); story.update(real, paused); mapUI.update(real); if (!paused && ping.update(suit.pos)) say('핑에 도착했습니다'); if (!paused && !race.on && !race.open && !training.now && !training.open) { const c = story.reached(suit.pos); if (c) race.show(true, null, c); } if (race.on) slow = false;
+  simInput = inp; training.update(real, paused); race.update(real, paused); tendFilm(real); tendDeck(paused ? 0 : real, now / 1000); story.update(real, paused || film.on); mapUI.update(real); if (!paused && ping.update(suit.pos)) say('핑에 도착했습니다'); if (!paused && !race.on && !race.open && !training.now && !training.open) { const c = story.reached(suit.pos); if (c) race.show(true, null, c); } if (race.on) slow = false;
   const mg = cfg.mass * cfg.g, ratio = suit.thrust / mg, speed = suit.vel.length(); power((ratio - 0.6) / 2.2, animT, real);
   if (!paused) {
     updateSpray(real * ts);
@@ -2340,9 +2385,10 @@ function frame(now: number) {
   }
   for (const f of rig.fingers) f.bone.quaternion.setFromAxisAngle(f.axis, curlS[f.side > 0 ? 0 : 1] * f.fist);
 
+  checkView.joints(rig, film.scene?.check ? film.t : null);
   // The back jets blow down along the back in the air, straight back on a run, a little outwards, clear of the open plates.
   const lit = (k: number, n: number) => (paused ? k : k * (0.93 + 0.07 * Math.sin(animT * 47 + n * 2.1)));
-  const plateOpen = (name: string) => (name.startsWith('rib') ? backJet.ribs[+name[3]] : name === 'hatch' ? Math.max(1.15 * airbrake.u[2], PLATE.hatch.open * backJet.hatch) : PLATE.calfin.open * backJet.calf.s);
+  const chk = checking(), plateOpen = (name: string) => (chk ? Math.min(1, name.startsWith('rib') ? chk.ribs[+name[3]] : name === 'hatch' ? chk.hatch : chk.calf) : name.startsWith('rib') ? backJet.ribs[+name[3]] : name === 'hatch' ? Math.max(1.15 * airbrake.u[2], PLATE.hatch.open * backJet.hatch) : PLATE.calfin.open * backJet.calf.s);
   for (const [i, { f, pipe, P, name, kind, n }] of plateJets.entries()) { const j = backJet[kind], k = lit(j.k, i) * (kind === 'chest' ? THREE.MathUtils.smoothstep(backJet.ribs[n], 0.5, 0.9) : 1); const fan = kind === 'back' ? backJet.full : 0; f.set(k < 0.02 ? 0 : 0.07 + (P.length + CRUISE_FAN.longer * fan) * k); if (kind === 'back') { const q = THREE.MathUtils.lerp(0.5, 1, THREE.MathUtils.smoothstep(j.k, 0.15, 0.55)); f.group.scale.set(THREE.MathUtils.lerp(P.wide, CRUISE_FAN.wide, fan) * q, q, THREE.MathUtils.lerp(P.deep ?? 1, CRUISE_FAN.deep, fan) * q); } const u = plateOpen(name); pipe.visible = kind === 'back' && u > 0.05; (pipe.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 * Math.min(1, j.k * 2); }
   rig.plates(plateOpen);
   // Nozzles: the air bends the slow tail; the flame spreads over the ground (roofs only once standing on one).
@@ -2365,7 +2411,7 @@ function frame(now: number) {
   head.quaternion.slerp(chestQi.clone().multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hd)), Math.min(1, real * 7)); // look in the body frame; the head rides the chest
   rig.sync(suit.onGround || suit.mode === 'ground' ? suit.pos.y - cfg.comHeight * suit.up().y : undefined); // the model's skeleton follows the rig
   if (air) air.people.update(paused ? 0 : real * ts, race.run?.air ?? null, [palmPos(1), palmPos(0)], new THREE.Vector3(0, 0, 1).applyAxisAngle(Y, suit.heading), suit.vel); // the passengers hang on his hands
-  rig.flaps(airbrake.u);
+  rig.flaps(chk ? chk.flaps : airbrake.u); if (chk) { nozzles[0].set(0.22 * chk.palm); nozzles[1].set(0.22 * chk.palm); for (const k of [2, 3]) nozzles[k].set(0.16 * chk.sole); }
 
   // Trail from the feet.
   const feet = tmp.copy(DOWN).multiplyScalar(cfg.comHeight).applyQuaternion(suit.q).add(suit.pos).clone();
@@ -2554,6 +2600,7 @@ function frame(now: number) {
   camera.near = 0.1; camera.updateProjectionMatrix();
   if (paintUI.open) paintView(); else if (race.atHome && race.open) paintView(innerWidth * (innerWidth > innerHeight ? 0.42 : 0), innerWidth > innerHeight ? 0 : innerHeight * 0.45, 0.42, 0.02, -1); /* the menu is on the left: he stands on the right */
 
+  if (film.camera(camera)) rig.fade(1);
   if (dbgGroup.visible) {
     const s = 2 / mg, hands = [0.3, -0.3].map((x) => new THREE.Vector3(x, -0.65, 0).applyQuaternion(suit.q).add(suit.pos));
     setArrow(dbg.JL, hands[0], suit.JL, s * 5);
@@ -2599,7 +2646,7 @@ function frame(now: number) {
     lampLights.forEach((l, i) => { const v = city!.lampAt[i]; l.position.set(v.x, v.y, v.z); l.intensity = v.w * 22; });
     city.update(paused ? 0 : real * (slow ? 0.25 : 1), camera, suit, suit.pos.y - cfg.comHeight - floor, suitObj);
   }
-  course.lid(race.lid?.y ?? null, suit.pos); course.update(paused ? 0 : real, goals(), training.base, calmMotion, suit.pos);
+  { const l = race.lid; course.lid(l && (!race.run?.watch || l.y - suit.pos.y < 9) ? l.y : null, suit.pos); } twistView.update(paused ? 0 : real * ts, race.run); if (land) (city as unknown as { clearing?: (k: number) => void } | null)?.clearing?.(race.run?.c.gust && !race.run.done ? race.run.clear : 0); course.update(paused ? 0 : real, film.on ? null : goals(), training.base, calmMotion, suit.pos);
   jobView?.update(railJob(), carry.holds ? carry : null); layRocks?.((railJob()?.foes ?? []).flatMap((q) => (q.rock ? [{ x: q.x, y: q.on || q.out > 0 ? q.y - q.size * 0.3 : -5000, z: q.z, size: q.size, yaw: q.yaw, roll: q.out * 2.6 }] : [])));
   locals?.draw(drones.list, (i) => alive(i) && !railJob()?.foes[i]?.rock, paused ? 0 : real * ts); if (!air) drones.draw(locals ? () => false : alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (lent && !race.on && !race.open) { const m = lent; lent = null; relight(...m); } // the mission and its board are over: his own light again
@@ -2629,6 +2676,7 @@ function frame(now: number) {
   }
 }
 // Where it begins: a mission picked on another map, the lessons, free flight on another map, else the first window.
-{ const u = new URL(location.href), id = params.get('mission'), known = ['mission', 'free', 'lessons'].filter((k) => params.has(k)); known.forEach((k) => u.searchParams.delete(k)); if (known.length) history.replaceState(null, '', u);
-  if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(params.has('nocard') || params.has('onboarding'))) race.home(); }
+{ const u = new URL(location.href), id = params.get('mission'), known = ['mission', 'free', 'lessons', 'practice', 'back', 'check'].filter((k) => params.has(k)); known.forEach((k) => u.searchParams.delete(k)); if (known.length) history.replaceState(null, '', u);
+  const drill = params.get('practice'), back = params.get('back');
+  if (drill && back && !wild) { paused = false; training.practice(drill.split(',').filter((k) => mission(k)), () => { const c = courseOf(back); if (c) { if (c.map === mapName) race.show(true, null, c); else reopen((u) => { toMap(u, c.map); u.searchParams.set('mission', c.id); }); } }); } else if (params.has('check') && !wild) { training.end(); void suitReady.then(seeCheck, () => {}); } else if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(params.has('nocard') || params.has('onboarding'))) race.home(); }
 requestAnimationFrame(frame);

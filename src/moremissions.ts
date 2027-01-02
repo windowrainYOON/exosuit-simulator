@@ -1,6 +1,8 @@
 // The missions that each map had not: every map has now a time attack, an alarm, a low run and a search. Data only; race.ts has the rules, race.test.ts flies them.
 import { EVERY, type Gate, run, way } from './missions';
+import { JAM, RULE } from './rules';
 import type { Course } from './race';
+import { ALLEY_LAMPS, FENCE_LAMPS } from './twists';
 
 type P3 = [number, number, number];
 /** A place that a search may ask for. y: where the signal is. */
@@ -43,11 +45,11 @@ const TOWN0: P3 = [0, 92, -20], TOWN: P3[] = [[0, 88, 120], [0, 68, 300], [0, 60
 const FENCE0: P3 = [-1350, 78, 1660], FENCE: P3[] = [[-1180, 66, 1660], [-1020, 46, 1660], [-860, 32, 1660], [-690, 30, 1660], [-520, 26, 1668], [-350, 24, 1678], [-180, 22, 1692], [-20, 22, 1706], [90, 30, 1660], [150, 42, 1560], [185, 50, 1470]];
 
 export const MORE: Course[] = [
-  make({ id: 'alley', kind: 'low', lid: 24, map: 'manhattan', name: '빌딩 숲 잠행', about: '5번가에서 42번가, 7번가를 낮게 숨어 지나 센트럴파크 잔디밭에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 2.9 km.', medals: [75, 95, 130] }, ALLEY0, [...way(ALLEY0, ALLEY, 12), land(0, 0, 40, 28)], '지점'),
+  make({ id: 'alley', kind: 'low', lid: 30, lamps: ALLEY_LAMPS, map: 'manhattan', name: '빌딩 숲 잠행', about: '5번가에서 42번가, 7번가를 숨어 지나 센트럴파크 잔디밭에 착지하세요. 순찰 드론이 거리 위를 오가며 아래를 비춥니다. 2.9 km.', rule: '불빛 안에 머무르거나 지붕 높이 위로 올라가면 들키고, 마지막 지점에서 이어집니다.', tip: '불빛은 위로 갈수록 좁아집니다. 불빛이 멀어질 때 지나가거나, 높이를 올려 벽 쪽으로 비켜 가세요. 빠르게 지나치면 들키지 않습니다.', medals: [75, 95, 130] }, ALLEY0, [...way(ALLEY0, ALLEY, 12), land(0, 0, 40, 28)], '지점'),
   make({ id: 'trace', kind: 'search', pool: NYC, map: 'manhattan', name: '신호 추적', about: '도시 어딘가에 숨은 발신기 다섯 개를 찾으세요. 옥상과 광장, 거리에 있고 장소는 할 때마다 바뀝니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [290, 360, 480] }, [60, 60, 40], sought(NYC.spots.slice(0, 5)), '신호'),
-  make({ id: 'patrol', kind: 'alarm', map: 'canyon', name: '협곡 출동', about: '골짜기와 고원 위에서 신호가 일곱 번 뜹니다. 빛기둥이 선 곳의 드론을 격추하거나 그 자리에 착지하세요.', medals: [230, 290, 380] }, [900, 80, -375], [call(200, 110, -40, 2), land(108, 37, -792), call(520, 330, -1100, 3), land(800, 485.7, 760), call(217, 540, 900, 3), land(-480, 450.3, 1160), call(-640, 150, -285, 4)], '신호'),
-  make({ id: 'distress', kind: 'search', pool: GORGE, map: 'canyon', name: '조난 신호', about: '협곡에 떨어진 신호 장치 다섯 개를 찾으세요. 강가와 절벽 중턱, 고원에 있고 장소는 할 때마다 바뀝니다. 가까이 가서 천천히 머물면 기록됩니다.', medals: [310, 390, 500] }, [300, 60, -60], sought(GORGE.spots.slice(0, 5)), '신호'),
+  make({ id: 'patrol', kind: 'alarm', fork: [0, 2, 4], map: 'canyon', name: '협곡 출동', about: '골짜기와 고원 위에서 신호가 두 곳씩 함께 뜹니다. 먼저 갈 곳을 골라 드론을 격추하거나 그 자리에 착지하세요. 모두 일곱 곳입니다.', rule: () => (RULE.wait < 900 ? `먼저 가까이 간 쪽이 첫 신호가 됩니다. ${RULE.wait}초 안에 다음 신호로 가지 않으면 그곳의 드론이 한 대 늘어납니다.` : '먼저 가까이 간 쪽이 첫 신호가 됩니다.'), medals: [230, 290, 380] }, [900, 80, -375], [call(200, 110, -40, 2), land(108, 37, -792), call(520, 330, -1100, 3), land(800, 485.7, 760), call(217, 540, 900, 3), land(-480, 450.3, 1160), call(-640, 150, -285, 4)], '신호'),
+  make({ id: 'distress', kind: 'search', pool: GORGE, gust: true, map: 'canyon', name: '조난 신호', about: '협곡에 떨어진 신호 장치 다섯 개를 찾으세요. 강가와 절벽 중턱, 고원에 있고 장소는 할 때마다 바뀝니다. 모래바람이 짙지만 가끔 걷힙니다.', rule: '', tip: '모래바람이 걷히는 몇 초 동안 다음 장치의 빛기둥이 멀리서도 보입니다. 그때 높은 곳에서 방향을 잡아 두세요. 도착하면 천천히 머물러 기록합니다.', medals: [310, 390, 500] }, [300, 60, -60], sought(GORGE.spots.slice(0, 5)), '신호'),
   make({ id: 'town', map: 'ruins', name: '폐허 타임어택', about: '큰길을 따라 내려가 숲을 돌고, 산 위 전파망원경과 안테나 능선을 넘어 광장으로 돌아옵니다. 고리 32개, 5.2 km.', medals: [113, 125, 155] }, TOWN0, way(TOWN0, TOWN, 14), '고리'),
-  make({ id: 'nest', kind: 'alarm', map: 'ruins', name: '드론 소탕', about: '버려진 도시에 드론이 자리를 잡았습니다. 빛기둥이 선 곳의 드론을 격추하거나 그 자리에 착지하세요.', medals: [220, 280, 370] }, [0, 100, -20], [call(-760, 130, 75, 2), land(-230, 68.1, -370), call(-40, 330, -900, 3), land(270, 41.9, 55), call(780, 120, -160, 3), land(130, 23.6, 960, 18), call(130, 130, 1110, 4)], '신호'),
-  make({ id: 'fence', kind: 'low', lid: 30, map: 'ruins', name: '연구소 잠입', about: '강을 따라 낮게 숨어 들어가 연구소 뒤편의 빛기둥에 착지하세요. 붉은 격자 위로 올라가면 들킵니다. 1.9 km.', medals: [55, 70, 100] }, FENCE0, [...way(FENCE0, FENCE, 13), land(200, 32.1, 1370, 24)], '지점'),
+  make({ id: 'nest', kind: 'alarm', tower: [640, 148, -600], map: 'ruins', name: '드론 소탕', about: '버려진 도시에 드론이 자리를 잡았습니다. 빛기둥이 선 곳의 드론을 격추하거나 그 자리에 착지하세요. 동쪽 언덕의 중계 탑이 드론을 돕습니다.', rule: () => (RULE.jam < 99 ? `중계 탑이 켜져 있으면 ${JAM} m보다 먼 드론은 락온되지 않습니다. 탑 꼭대기 옆에 잠깐 멈추면 꺼지고, 그 뒤로는 어디서든 빨리 락온됩니다.` : '중계 탑 꼭대기 옆에 잠깐 멈추면 탑이 꺼지고 락온이 빨라집니다.'), tip: '탑부터 끄면 길이 멀어지지만 뒤가 편합니다. 드론부터 잡으려면 로켓이나 빔으로 가까이에서 싸우세요. 주황 표시가 탑입니다.', medals: [230, 290, 380] }, [0, 100, -20], [call(-760, 130, 75, 2), land(-230, 68.1, -370), call(-40, 330, -900, 3), land(270, 41.9, 55), call(780, 120, -160, 3), land(130, 23.6, 960, 18), call(130, 130, 1110, 4)], '신호'),
+  make({ id: 'fence', kind: 'low', lid: 34, lamps: FENCE_LAMPS, map: 'ruins', name: '연구소 잠입', about: '강을 따라 숨어 들어가 연구소 뒤편의 빛기둥에 착지하세요. 탐조등 다섯 개가 강과 마당을 훑습니다. 1.9 km.', rule: '탐조등 안에 머무르거나 너무 높이 올라가면 들키고, 마지막 지점에서 이어집니다.', tip: '탐조등은 양쪽 끝에서 잠깐 느려집니다. 반대쪽으로 지나간 직후에 들어가세요.', medals: [55, 70, 100] }, FENCE0, [...way(FENCE0, FENCE, 13), land(200, 32.1, 1370, 24)], '지점'),
 ];

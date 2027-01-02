@@ -5,6 +5,9 @@ import { traffic } from './canyon/train';
 import { put } from './ruins/sites';
 import { STORY, STEPS } from './story';
 import { RULE } from './rules';
+import { GUST } from './twists';
+import { type Scene, sceneOf } from './scenes';
+import { FIRST_PC, PRACTICE } from './firstflight';
 import { RESCUE } from './sky/jobs';
 import { bestKey, type Level, LEVELS, LEVEL_NAMES, level, levelled } from './level';
 import { type Story, tessaBox } from './storyui';
@@ -18,6 +21,7 @@ export type RaceHooks = {
   begin: (c: Course) => void; end: () => void; // the targets and the tutorial go / come back
   call: (g: Gate) => void; // an alarm: its drones appear
   story: Story; map: string; level: (l: Level) => void; settings: () => void; lessons: () => void; free: () => void; fly: (map: string) => void; go: (c: Course) => void; // the map being flown; a mission of another one: there
+  /** plays a film, then goes on; null: breaks it off */ film: (s: Scene | null, then?: () => void) => void; filming: () => boolean; practice: (ids: string[], back: Course) => void;
   keys: () => boolean; dress: () => void; // flown with mouse and keys; what he wears has changed
   tone: (f: number, long?: boolean) => void; buzz: () => void; store: { get(k: string): string | null; set(k: string, v: string): void };
 };
@@ -50,8 +54,8 @@ export class RaceUI {
   /** A low run: the height not to pass, and how far he is found out. */
   get lid() { const r = this.run, y = r && !r.done ? r.lid : null; return y === null ? null : { y, seen: r!.seen }; }
   /** A search without marks of its own: the place is shown once he is near. */
-  private get nearby() { const r = this.run!, g = r.c.m.course![r.gate], p = this.h.suit.pos; return !!r.c.pool && !!g && Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z) < 130; }
-  get way() { return this.run && !this.run.done && (this.run.c.kind !== 'search' || this.nearby) && (this.run.job?.shown ?? true) && !this.run.pushing && !this.run.failed ? { gates: this.run.c.m.course!, at: this.run.gate } : null; }
+  private get nearby() { const r = this.run!, g = r.c.m.course![r.gate], p = this.h.suit.pos; return !!r.c.pool && !!g && Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z) < (r.c.gust && r.clear > 0.5 ? GUST.far : 130); }
+  get way() { return this.run && !this.run.done && (this.run.c.kind !== 'search' || this.nearby) && (this.run.job?.shown ?? true) && !this.run.pushing && !this.run.failed ? { gates: this.run.list, at: this.run.gate } : null; }
 
   /** The first window: three buttons, the suit beside them. Nothing flies until one of them leads into a flight. */
   atHome = false; /** The last flight home is being flown (ending.ts). */ ending = false; private view: 'home' | 'campaign' | 'free' | 'board' | 'rewards' = 'board';
@@ -130,7 +134,7 @@ export class RaceUI {
     { const d = E(row, 'div', 'best'); E(d, 'b', '', '최고 기록'); E(d, 'span', '', this.best ? clock(this.best.t) : '없음'); }
     if (!done) E(card, 'p', 'tip', this.h.keys() && PC_TIPS[c.id] ? PC_TIPS[c.id] : c.tip ? words(c.tip) : c.kind === 'train' ? `열차는 시속 ${Math.round(CHASE.v * 3.6)} km로 달립니다. 표시된 칸에서 ${CHASE.near} m 안에 들어가 속도를 맞추고 ${CHASE.hold}초를 버티세요. 네 칸을 모두 걸고 기관차 앞으로 가면 저절로 붙습니다. 그때 양손을 벌리면 더 세게 밉니다.` : c.kind === 'search' ? '화면 위의 장소 힌트를 보고 그쪽으로 가세요. 소리가 빨라질수록 가깝습니다. 신호 근처에서 멈추듯 천천히 1.5초 머무르세요.' : c.kind === 'low' ? '화면의 붉은 격자가 넘으면 안 되는 높이입니다. 넘어가면 곧바로 다시 내려오세요.' : c.kind === 'alarm' ? '드론은 원 안에 1초 두면 락온됩니다. 미사일은 3 km까지 닿습니다. 착지는 빛기둥 위에서 멈춘 뒤 ' + (this.h.keys() ? 'C를 누르고 있으면 됩니다.' : '양손을 천천히 안쪽으로 모으면 됩니다.') + (RULE.salvo ? ` 미사일은 ${RULE.salvo}발을 쏘면 ${RULE.refill}초 동안 다시 채웁니다.` : '') : '출발 신호가 나면 양손을 끝까지 아래로 당겨 순항으로 들어가세요. 순항이 되면 손을 한 번 뗐다가 조종합니다. 좁은 모퉁이 앞에서는 양손을 안쪽으로 모아 속도를 줄이세요.');
     const btns = E(card, 'div', 'btns'), b = (cls: string, text: string, f: () => void) => { const e = E(btns, 'button', cls, text); e.type = 'button'; e.addEventListener('click', f); return e; };
-    const go = b('go', done ? '다시 도전' : '시작', () => { this.leave(); this.start(); }); if (done?.failed && mine) b('', '건너뛰기', () => { const s = tale.step!, t = tale.advance(); this.closeChapter(s); this.campaign(t); }); if (done || !this.atHome) b('', '캠페인', () => this.campaign()); b('', done ? '자유 비행' : '닫기', () => { if (done) { this.leave(); this.h.free(); } else this.show(false); }); if (mine && done && !done.failed) { const n = courseOf(tale.step?.mission ?? null); go.classList.remove('go'); const x = b('go', n ? (n.map === this.h.map ? '다음 미션' : '다음 장으로') : '캠페인 보기', () => (n ? this.pick(n.id) : this.campaign())); btns.prepend(x); x.focus({ preventScroll: true }); } else go.focus({ preventScroll: true });
+    const go = b('go', done ? '다시 도전' : '시작', () => { this.leave(); this.start(); }); if (done?.failed && mine) b('', '건너뛰기', () => { const s = tale.step!, t = tale.advance(); this.closeChapter(s); this.campaign(t); }); { const p = PRACTICE[c.id]; if (!done && p) b('', `연습: ${p.name}`, () => { this.leave(); this.h.practice(p.ids, c); }); } if (done || !this.atHome) b('', '캠페인', () => this.campaign()); b('', done ? '자유 비행' : '닫기', () => { if (done) { this.leave(); this.h.free(); } else this.show(false); }); if (mine && done && !done.failed) { const n = courseOf(tale.step?.mission ?? null); go.classList.remove('go'); const x = b('go', n ? (n.map === this.h.map ? '다음 미션' : '다음 장으로') : '캠페인 보기', () => (n ? this.pick(n.id) : this.campaign())); btns.prepend(x); x.focus({ preventScroll: true }); } else go.focus({ preventScroll: true });
   }
   /** The story one step on; the last one of a chapter leaves a paper. */
   private goOn() { const s = this.h.story.step!, t = this.h.story.advance(); this.closeChapter(s); return t; }
@@ -147,12 +151,21 @@ export class RaceUI {
     this.before = tally(this.h.store); this.slips = 0; this.rooms.clear(); this.tape = new Tape();
     this.atHome = false; document.body.classList.remove('home'); this.c = levelled(courseOf(this.c.id)!); this.best = readBest(this.h.store.get(bestKey(this.c.id)), this.c); this.h.pause(false); this.h.begin(this.c); this.h.stage(this.c.m, this.c.m.start); this.run = new Run(this.c, this.h.suit); this.wait = HOLD; this.tick0 = 9; this.gapT = this.endT = 0;
     this.ghost = haunted(this.c) ? Tape.read(this.h.store.get(ghostKey(bestKey(this.c.id)))) : null;
-    this.bar.hidden = false; document.body.classList.add('racing'); document.body.classList.toggle('quiet', !armed(this.c)); this.big.hidden = true; this.next(); this.put(this.g, ''); this.draw(); (document.activeElement as HTMLElement | null)?.blur?.(); this.h.story.hush(); this.h.story.goal = null; if (this.h.story.now(this.c)) this.h.story.say(this.h.story.step!.go);
+    this.bar.hidden = false; document.body.classList.add('racing'); document.body.classList.toggle('quiet', !armed(this.c)); this.big.hidden = true; this.next(); this.put(this.g, ''); this.draw(); (document.activeElement as HTMLElement | null)?.blur?.(); this.h.story.hush(); this.h.story.goal = null; this.shown = false; const s = this.h.story.now(this.c) ? this.h.story.step! : null, say = () => { if (s) this.h.story.say(s.go); }; this.opening(s, say);
+  }
+  private shown = false;
+  /** Before the first mission of a chapter, once: its film. He stands at the start meanwhile, and is put there again after it. */
+  private opening(s: { i: number; chapter: number } | null, then: () => void) {
+    const k = s && s.i === 0 ? sceneOf(s.chapter, false) : null; if (!k || this.h.store.get(`scene.${k.id}`)) { then(); return; } this.h.store.set(`scene.${k.id}`, '1'); this.h.film(k, () => { this.h.stage(this.c.m, this.c.m.start); this.run?.placed(); then(); });
+  }
+  /** After the last one: its film, then the result. */
+  private closing(): boolean {
+    const s = this.h.story.now(this.c) ? this.h.story.step! : null, k = s && s.i === s.of - 1 && !this.shown && this.run!.done && !this.run!.failed ? sceneOf(s.chapter, true) : null; if (!k) return false; this.shown = true; this.big.hidden = true; if (k.landing) this.ending = true; this.h.film(k, () => {}); return true;
   }
   private next() { const r = this.run!, g = r.c.m.course![r.gate]; if (g?.foes) this.h.call(g); }
-  stop() { if (!this.run) return; this.run = null; traffic.free(); put(null); this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.story.hush(); this.h.end(); }
+  stop() { if (!this.run) return; this.run = null; this.ending = false; this.h.film(null); this.photo(); traffic.free(); put(null); this.bar.hidden = this.big.hidden = true; document.body.classList.remove('racing', 'quiet'); this.h.story.hush(); this.h.end(); }
   /** During the count the hands do nothing; they may be held ready. */
-  hands(inp: Input): Input { return this.run && this.wait > 0 ? { ...ZERO_INPUT } : inp; }
+  hands(inp: Input): Input { return this.run && (this.wait > 0 || this.h.filming()) ? { ...ZERO_INPUT } : inp; }
   /** After every physics step. */
   tick() {
     const r = this.run; if (!r || this.wait > 0 || r.done || r.failed) return;
@@ -161,6 +174,8 @@ export class RaceUI {
     if (e === 'fail') { this.endT = 1.6; this.big.hidden = false; this.big.className = 'end'; this.put(this.big, '실패'); this.h.tone(150, true); return; }
     if (e === 'drop') { this.gapT = 2.2; this.g.className = 'g late'; this.put(this.g, '상자가 깨졌습니다'); this.h.tone(196, true); return; }
     if (e === 'lost') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, r.c.kind === 'guard' ? '여객기에 부딪혔습니다' : r.c.kind === 'escort' ? '화물칸을 잃었습니다 +20초' : r.c.kind === 'rescue' ? `낙하산이 펴졌습니다 +${RESCUE.cost}초` : '짐을 놓쳤습니다'); this.h.tone(196, true); return; }
+    if (e === 'swap') { this.h.tone(988); this.next(); return; } if (e === 'late') { this.gapT = 2.4; this.g.className = 'g late'; this.put(this.g, '다음 신호에 드론이 늘었습니다'); this.h.tone(330); this.next(); return; }
+    if (e === 'tower') { this.gapT = 3; this.g.className = 'g early'; this.put(this.g, '중계 탑이 꺼졌습니다. 이제 바로 락온됩니다'); this.h.tone(1046, true); this.h.buzz(); return; }
     if (e === 'back') { const p = r.place(); this.h.stage(r.c.m, p); r.placed(); return; }
     if (e === 'seen') { this.gapT = 2; this.g.className = 'g late'; this.put(this.g, '들켰습니다'); this.h.tone(196, true); return; }
     if (this.h.story.now(r.c)) { const t = this.h.story.step!.at?.[r.gate]; if (t && !r.done) this.h.story.say(t); }
@@ -172,19 +187,25 @@ export class RaceUI {
   private inRoom(id: string) { if (!id || this.rooms.has(id)) return; this.rooms.add(id); const t = this.h.story.now(this.run!.c) ? this.h.story.step!.rooms?.[id] : ''; if (t) this.h.story.say(t); }
   /** Once per drawn frame. */
   update(dt: number, paused: boolean) {
-    const r = this.run; if (!r || paused) return;
+    const r = this.run; if (!r || paused || this.h.filming()) return;
     if (this.wait > 0) {
       this.wait -= dt; const n = Math.ceil(this.wait - 0.2);
       if (n !== this.tick0) { this.tick0 = n; this.big.hidden = false; this.big.className = ''; void this.big.offsetWidth; this.big.className = n > 0 ? 'on' : 'on go'; this.put(this.big, n > 0 ? String(n) : '출발!'); if (n > 0) this.h.tone(440); }
       if (this.wait <= 0) { this.h.tone(880, true); this.gapT = 0.8; }
     } else if (this.gapT > 0) this.gapT -= dt;
-    if (this.gapT <= 0) { const up = r.lid !== null && r.seen > 0; this.g.className = up ? 'g late hint' : 'g hint'; this.put(this.g, r.done ? '' : up ? `내려가세요! 들킴 ${Math.round(r.seen * 100)}%` : this.h.keys() ? r.hint.replace('양손을 벌려 더 세게', 'W를 눌러 더 세게') : r.hint); }
-    { const k = r.comb; if ((r.c.kind === 'search' || (k && k.signal > 0)) && this.wait <= 0 && !r.done && (this.beep -= dt) <= 0) { const q = k ? k.signal : r.signal; this.beep = 1.7 - 1.58 * Math.sqrt(q); this.h.tone((k ? k.hold : r.track.l.scan) > 0 ? 1180 : 740 + 260 * q); } }
-    if (r.lid !== null && r.seen > 0 && this.h.suit.pos.y > r.lid && (this.beep -= dt) <= 0) { this.beep = 0.28; this.h.tone(620); }
+    if (this.gapT <= 0) { const up = r.lid !== null && r.seen > 0; this.g.className = up ? 'g late hint' : 'g hint'; this.put(this.g, r.done ? '' : up ? `${r.watch?.lit ? '불빛에서 벗어나세요!' : '내려가세요!'} 들킴 ${Math.round(r.seen * 100)}%` : this.h.keys() && r.c.kind === 'first' ? FIRST_PC[r.gate] ?? '' : this.h.keys() ? r.hint.replace('양손을 벌려 더 세게', 'W를 눌러 더 세게') : r.hint); }
+    { const k = r.comb; if (((r.c.kind === 'search' && (!r.c.photos || r.signal > 0.3)) || (k && k.signal > 0)) && this.wait <= 0 && !r.done && (this.beep -= dt) <= 0) { const q = k ? k.signal : r.signal; this.beep = 1.7 - 1.58 * Math.sqrt(q); this.h.tone((k ? k.hold : r.track.l.scan) > 0 ? 1180 : 740 + 260 * q); } }
+    if (r.lid !== null && r.seen > 0 && (this.h.suit.pos.y > r.lid || r.watch?.lit) && (this.beep -= dt) <= 0) { this.beep = 0.28; this.h.tone(620); }
     if (this.wait <= 0 && !r.done && !r.failed && this.gapT <= 0 && !this.big.hidden) this.big.hidden = true;
     if (this.wait <= 0 && !r.done && !r.failed && r.gate > 0) this.big.hidden = true;
-    this.draw(); if ((r.done || r.failed) && (this.endT -= dt) <= 0) { this.stop(); this.show(true, r); }
+    this.draw(); if ((r.done || r.failed) && (this.endT -= dt) <= 0 && !this.closing()) { this.stop(); this.show(true, r); }
   }
-  private draw() { const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.job && (r.c.map === 'canyon' || r.stay) ? r.job.status : r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : r.c.kind === 'rescue' ? (r.gate >= n - 1 ? '모두 구조 그물로' : `구조 ${r.gate}/${n - 1}명`) : `${r.job?.status ? `${r.job.status} · ` : ''}${UNIT[r.c.id] ? UNIT[r.c.id] : r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
+  private draw() { this.photo(); const r = this.run!, n = r.c.m.course!.length; this.put(this.t, clock(r.t)); this.put(this.n, r.job && (r.c.map === 'canyon' || r.stay) ? r.job.status : r.c.kind === 'train' ? `남은 거리 ${(r.left / 1000).toFixed(1)} km · 제동 ${Math.min(4, Math.max(0, r.gate - 1))}/4` : r.c.kind === 'rescue' ? (r.gate >= n - 1 ? '모두 구조 그물로' : `구조 ${r.gate}/${n - 1}명`) : `${r.job?.status ? `${r.job.status} · ` : ''}${UNIT[r.c.id] ? UNIT[r.c.id] : r.c.kind === 'alarm' || r.c.kind === 'search' ? '신호' : r.c.kind === 'low' ? '지점' : r.c.kind === 'first' ? '단계' : '고리'} ${Math.min(r.gate + 1, n)}/${n}`); }
+  private pic = document.createElement('figure'); private picOf = -1;
+  /** The photo of the place he looks for. */
+  private photo() {
+    const r = this.run, n = r?.c.photos && !r.done && this.wait <= 0 ? r.c.m.course![r.gate]?.pic ?? -1 : -1; if (n === this.picOf) return; this.picOf = n; this.pic.hidden = n < 0; if (n < 0) return;
+    if (!this.pic.isConnected) { this.pic.id = 'pic'; document.body.append(this.pic); } this.pic.textContent = ''; const i = document.createElement('img'); i.src = `${import.meta.env.BASE_URL}ruins/site-${String(n).padStart(2, '0')}.webp`; i.alt = ''; this.pic.append(i);
+  }
   private put(e: HTMLElement, s: string) { if (e.textContent !== s) e.textContent = s; }
 }

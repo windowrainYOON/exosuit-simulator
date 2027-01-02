@@ -46,6 +46,7 @@ export function fly(c: Course, fast: number, hand: (p: Pose) => Pose = (p) => p,
 const job = (c: Course) => ['escort', 'deliver', 'bridges', 'rocks'].includes(c.kind ?? ''); // railjobs.test.ts
 describe('time attack', () => {
   for (const c of COURSES.filter((q) => q.map !== 'sky')) {
+    if (c.kind === 'first') it('first: one thing after the other, slowly or fast, nothing to fail', () => { const o = [40, 60].map((v) => { const { r, log } = fly(c, v); return [r.done, r.crashes, medal(c, r.t), `${r.t.toFixed(0)} ${log} ${r.at.map((t) => t.toFixed(0))}`]; }); expect([o.map((q) => q.slice(0, 2)), (o[1][2] as number) <= 1, o.map((q) => q[3])]).toEqual([[[true, 0], [true, 0]], true, expect.anything()]); });
     if (c.kind !== 'alarm' && c.kind !== 'search' && c.kind !== 'train' && c.kind !== 'stay' && c.kind !== 'comb' && !job(c)) it(`${c.id}: every ring hangs free of the houses and the rock, and so does each place to go on from`, () => {
       const g = c.m.course!, bad: string[] = [];
       g.forEach((q, i) => {

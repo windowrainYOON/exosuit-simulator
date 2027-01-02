@@ -131,6 +131,7 @@ export async function createCanyon(renderer: THREE.WebGLRenderer, scene: THREE.S
   const seen = () => ({ foggy: false, wet: mood.wet, expose: mood.expose, bright: mood.bright, environment: envRT!.texture as THREE.Texture, suit: mood.suit, haze: mood.haze });
   const me = {
     feet: [new THREE.Vector4(), new THREE.Vector4()], deep: 0, lampAt: Array.from({ length: 6 }, () => new THREE.Vector4(0, -9999, 0, 0)), weather() {}, look() {}, looked() {}, ...seen(),
+    /** The sand in the wind lets him see for a while (0 thick .. 1). */ clearing(k: number) { U.uAirK.value[0] = mood.thick * (1 - 0.78 * k); },
     async mood(h: Hour, w: Weather) {
       const was = mood; mood = moodOf('canyon', h, w); if (mood === was) return; setMood(U, mood); sunDir.set(...mood.sun).normalize(); sky(); Object.assign(me, seen()); if (mood.sun.every((v, i) => v === was.sun[i])) return;
       shine(); const n = ++asked; rail?.dispose(); rail = null; U.uCast.value = blank; const made = await createRail(renderer, root, land, U, (x, y, z) => sunAt({ x, y, z }), quality); if (n !== asked || gone) { made.dispose(); return; } rail = made; jumped = true; // (the light is baked into its shapes)

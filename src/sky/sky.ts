@@ -5,13 +5,14 @@ import type { Place, Quality } from '../canyon/canyon';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { BASE, ENGINES, FLOW, type Jet, jets, TIPS } from './craft';
 import * as S from './shaders';
+import { Landing } from './landing';
 import { moodOf, setMood } from '../moods';
 import type { Hour } from '../city/times';
 const url = (f: string) => `${import.meta.env.BASE_URL}sky/${f}`;
 /** What of the jumbo is drawn near and far away; how fine the clouds are: steps of the eye's ray, share of the screen's points. */
 const LEVEL = { high: { near: 0, far: 1, steps: 56, px: 0.6, sea: 2048 }, low: { near: 1, far: 2, steps: 30, px: 0.5, sea: 1024 }, lite: { near: 1, far: 2, steps: 24, px: 0.42, sea: 1024 } } as const;
 /** What this map has more than the others. */
-export interface Sky extends Place { people: People; hot(camera: THREE.Camera): THREE.Vector4[] }
+export interface Sky extends Place { people: People; hot(camera: THREE.Camera): THREE.Vector4[]; /** The cabin's lights, 0..1. */ cabin(k: number): void; /** The way down (scenes.ts descent); null: back above the clouds. Gives the ground's height once there is one. */ fall(dt: number, d: { sink: number; alt: number | null; wheels: number; far: number } | null): number | null }
 export async function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, quality: Quality, hour: Hour): Promise<Sky> {
   let Q: (typeof LEVEL)[Quality] = LEVEL[quality]; const dead: (() => void)[] = [], root = new THREE.Group(), L = new THREE.TextureLoader(), tex = async (f: string, rep = false) => { const t = await L.loadAsync(url(f)); t.anisotropy = 8; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; dead.push(() => t.dispose()); return t; };
   const clouds = await tex('clouds.webp', true), U: Record<string, { value: any }> = { uClouds: { value: clouds }, uShift: { value: new THREE.Vector3() }, uBase: { value: BASE }, uTime: { value: 0 }, uFlow: { value: FLOW }, uSky: { value: null } };
@@ -35,9 +36,10 @@ export async function createSky(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   const hn = new DataView(raw).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, hn))) as { nv: number; k: number; u: [number, number]; lod: number[] }, pad = (n: number) => (n + 3) & ~3; let o = 4 + hn;
   const parts = { position: new THREE.BufferAttribute(new Int16Array(raw, o, h.nv * 4), 4), aN: new THREE.BufferAttribute(new Int8Array(raw, (o += h.nv * 8), h.nv * 4), 4, true), aUv: new THREE.BufferAttribute(new Uint16Array(raw, (o += h.nv * 4), h.nv * 2), 2, true), aLit: new THREE.BufferAttribute(new Uint8Array(raw, (o += h.nv * 4), h.nv * 4), 4, true) }; o += h.nv * 4;
   const lods = h.lod.map((n) => { const g = new THREE.BufferGeometry(); for (const [k, v] of Object.entries(parts)) g.setAttribute(k, v); g.setIndex(new THREE.BufferAttribute(new Uint32Array(raw, o, n), 1)); o += n * 4; dead.push(() => g.dispose()); return g; });
-  const skinM = new THREE.ShaderMaterial({ name: 'sky-jumbo', vertexShader: S.SKIN_VERT, fragmentShader: S.SKIN_FRAG, side: THREE.DoubleSide, uniforms: { ...U, uHot: { value: 0 }, uBody: { value: null }, uWing: { value: null }, uFan: { value: null }, uBodyN: { value: await tex('jumbo-body-n.webp') }, uWingN: { value: await tex('jumbo-wing-n.webp') }, uFanN: { value: await tex('jumbo-fan-n.webp') } } });
+  const skinM = new THREE.ShaderMaterial({ name: 'sky-jumbo', vertexShader: S.SKIN_VERT, fragmentShader: S.SKIN_FRAG, side: THREE.DoubleSide, uniforms: { ...U, uCabin: { value: 1 }, uHot: { value: 0 }, uBody: { value: null }, uWing: { value: null }, uFan: { value: null }, uBodyN: { value: await tex('jumbo-body-n.webp') }, uWingN: { value: await tex('jumbo-wing-n.webp') }, uFanN: { value: await tex('jumbo-fan-n.webp') } } });
   const craft = new THREE.Group(), hull = new THREE.Mesh(lods[Q.near], skinM); craft.position.set(0, BASE, 0); hull.scale.setScalar(h.k); hull.frustumCulled = false; craft.add(hull); dead.push(() => skinM.dispose()); root.add(craft);
   for (const [u, f] of [['uBody', 'body'], ['uWing', 'wing'], ['uFan', 'fan']]) skinM.uniforms[u].value = await tex(`jumbo-${f}-wave.webp`);
+  let landing: Landing | null = null, sunk = false; const landed = () => (landing ??= (() => { const l = new Landing(U, tri, craft); root.add(l.root); dead.push(() => l.dispose()); return l; })());
   const disc = new THREE.CircleGeometry(1, 48), discM = new THREE.ShaderMaterial({ name: 'sky-fan', vertexShader: S.DISC_VERT, fragmentShader: S.DISC_FRAG, uniforms: U }); for (const [x, y, z] of ENGINES) { const m = new THREE.Mesh(disc, discM); m.scale.setScalar(1.44); m.position.set(x, y, z + 0.1); craft.add(m); }
   // ---- trails
   const tg = new THREE.BufferGeometry(), a: number[] = [], ix: number[] = [], NZ = 110; for (let s = 0; s < 6; s++) for (let i = 0; i <= NZ; i++) { const z = 6000 * (i / NZ) ** 2.6 + i * 0.35; for (const e of [-1, 1]) a.push(z, e, s); if (i < NZ) { const k = (s * (NZ + 1) + i) * 2; ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
@@ -78,6 +80,10 @@ varying vec3 vP, vN, vC, vK; void main() {
     lite() { Q = LEVEL.lite; hull.geometry = lods[Q.near]; },
     background: back0 as unknown as THREE.Texture, horizon, sunDir: sunDirV, step: () => 0, drawn: () => false, walls() {}, stats: () => ({ share: 1, pieces: 1 }),
 people,
+    cabin(k: number) { skinM.uniforms.uCabin.value = k; },
+    fall(dt: number, d: { sink: number; alt: number | null; wheels: number; far: number } | null) {
+      if (!d) { if (sunk) { sunk = false; landing!.update(0, null, 1, 0, 1); U.uBase.value = BASE; back.visible = trail.visible = true; } return null; } sunk = true; const l = landed(); renderer.getDrawingBufferSize(wh); U.uBase.value = BASE + d.sink * 1330; l.update(dt, d.alt, d.far, d.wheels, wh.y); back.visible = trail.visible = d.alt === null; return l.floor;
+    },
     /** The hot air behind the engines on the screen: where it begins (view, m), how strong. */
     hot(camera: THREE.Camera) { ENGINES.forEach(([x, y, z], i) => { v4.set(x, y + BASE, z - 9).applyMatrix4(camera.matrixWorldInverse); heat[i].set(v4.x, v4.y, v4.z, 1 - THREE.MathUtils.smoothstep(v4.length(), 60, 130)); }); return heat; },
     update(dt: number) { U.uTime.value = (U.uTime.value + dt) % 600; U.uShift.value.z = (U.uShift.value.z + FLOW * dt) % S.TILE; jets.forEach((j, i) => fly(j, flock[i])); }, dispose() { scene.remove(root); dead.forEach((d) => d()); },

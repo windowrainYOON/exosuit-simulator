@@ -18,7 +18,7 @@ const t = <T extends object, K extends keyof T>(o: T, k: K, easy: T[K], hard: T[
 const TUNE = [
   t(RULE, 'penalty', 2, 5), t(RULE, 'seen', 3, 1.3), t(RULE, 'lock', 0.6, 1.4), t(RULE, 'near', 1.5, 0.85), t(RULE, 'stay', 0.6, 1.5),
   // the runaway train
-  t(CHASE, 'v', 35, 45), t(CHASE, 'near', 40, 24), t(CHASE, 'match', 30, 18), t(CHASE, 'hold', 2, 4), t(CHASE, 'slip', 0.05, 0.3), t(CHASE, 'push', 2.6, 1.6), t(CHASE, 'from', 0, 6700), t(CHASE, 'idle', 1, 0.5), t(RULE, 'salvo', 0, 3), t(RULE, 'refill', 0, 7), t(RULE, 'jam', 99, 2),
+  t(CHASE, 'v', 35, 45), t(CHASE, 'near', 40, 24), t(CHASE, 'match', 30, 18), t(CHASE, 'hold', 2, 4), t(CHASE, 'slip', 0.05, 0.3), t(CHASE, 'push', 2.6, 1.6), t(CHASE, 'from', 0, 6700), t(CHASE, 'idle', 1, 0.5), t(RULE, 'salvo', 0, 3), t(RULE, 'refill', 0, 7), t(RULE, 'jam', 99, 2), t(RULE, 'lamp', 1.8, 0.6), t(RULE, 'dodge', 0, 2), t(RULE, 'wait', 999, 30),
   // the other trains
   t(ESCORT, 'waves', [1, 2, 2, 3, 3], [3, 3, 4, 5, 5]), t(ESCORT, 'hold', 14, 7), t(ESCORT, 'max', 6, 3),
   t(DELIVER, 'v', 6, 10), t(DELIVER, 'set', 0.6, 1.2), t(DELIVER, 'side', 4, 2.6), t(DELIVER, 'high', 6, 4.3), t(DELIVER, 'rel', 10, 7),

@@ -23,7 +23,8 @@ export class Story {
   begin() { this.n = 0; this.h.store.set('story', writeStory(0)); }
   /** The story has gone on: what she says to it. */
   advance() { const s = this.step!; this.n = this.n! + 1; this.h.store.set('story', writeStory(this.n)); const last = s.i === s.of - 1; return last ? [s.done, STORY[s.chapter].end] : [s.done]; }
-  say(...t: string[]) { this.lines.push(...t.filter(Boolean)); }
+  /** Several lines in one: a new line each; '1호|' before one: the other voice. */
+  say(...t: string[]) { this.lines.push(...t.flatMap((q) => q.split('\n')).filter(Boolean)); }
   hush() { this.lines.length = 0; this.left = 0; this.box.hidden = true; }
   /** Where to fly to in free flight: only what was chosen on the map (the story goes on in the campaign window). */
   get target(): Course | null { const c = courseOf(this.goal); return c && c.map === this.h.map ? c : null; }
@@ -43,6 +44,6 @@ export class Story {
   update(dt: number, paused: boolean) {
     if (paused) { this.box.classList.toggle('back', true); return; } this.box.classList.toggle('back', false);
     if (this.left > 0) { this.left -= dt; if (this.left <= 0) this.box.hidden = true; return; }
-    const t = this.lines.shift(); if (t) { this.p.textContent = t; this.box.hidden = false; this.left = readTime(t); }
+    const q = this.lines.shift(); if (q) { const old = q.startsWith('1호|'), t = old ? q.slice(3) : q; this.box.firstElementChild!.classList.toggle('one', old); this.p.previousElementSibling!.textContent = old ? '1호' : TESSA.name; this.p.textContent = t; this.box.hidden = false; this.left = readTime(t); }
   }
 }
