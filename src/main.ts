@@ -1636,7 +1636,7 @@ const film: Film = new Film({
   show: (s) => { if (s?.check) void checkView.make(); if (s?.map === 'canyon' && s.id === '1open') { trainNow.stage(STATION - 2400, 14, false); trainNow.held = false; } if (s?.landing) { down = 0; morning = false; } mapUI.show(false); },
   shift: (s, t) => (s.landing && groundY !== null ? [0, groundY, (HOMEWARD.touch - 0.4 - t) * HOMEWARD.v] : null),
 });
-let groundY: number | null = null; const checkView = new CheckView(suitObj, (w, g, r) => audio?.play(w, { g, r })), checking = () => checkView.now;
+let groundY: number | null = null; const checkView = new CheckView(suitObj, (w, g, r) => audio?.play(w, { g, r }), rig), checking = () => checkView.now;
 /** Once a frame: films go on; on the last one the clouds come up, then the land. */
 function tendFilm(dt: number) {
   film.update(dt, paused); const g = isSky(); if (!g) return;

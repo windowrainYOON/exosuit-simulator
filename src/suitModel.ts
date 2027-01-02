@@ -11,8 +11,10 @@ const PLATES = PLATE_LIST as JetPlate[];
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FLAPS, poseFlap } from './airbrake';
 import { PLATE } from './backjet';
-import { loadPlates, paintSuit } from './paint';
+import { ageMetal, loadPlates, loadWear, loadWorks, paintSuit } from './paint';
 import { addReactors } from './reactors';
+import { plainShadow } from './plainshape';
+import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 
 /** Rest-pose rig sizes (m), measured on suit.glb (ground at y 0) moved down by SHIFT. */
 export const RIG = {
@@ -59,9 +61,10 @@ export function buildRig() {
   // Forearm covers (weapon bay lids) turn on their hinge: quaternion from hingeAxes[i] and an angle.
   const covers = [1, -1].map((sg, i) => B(m(RIG.hinge, sg), elbows[i]));
   const hingeAxes = [1, -1].map((sg) => new THREE.Vector3(sg * RIG.hingeAxis[0], RIG.hingeAxis[1], RIG.hingeAxis[2]));
-  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, give: [new THREE.Vector3(), new THREE.Vector3()], sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, jets: PLATES.map((p) => ({ ...p, at: new THREE.Group(), hot: null as THREE.MeshStandardMaterial | null })), plates: (_open: (name: string) => number) => {}, fade: (_a: number) => {} };
+  return { root, waist, chest, head, pivots, elbows, hands, hips, knees, ankles, kneecaps, covers, hingeAxes, fingers, give: [new THREE.Vector3(), new THREE.Vector3()], sync: (_floorY?: number) => {}, flaps: (_u: ArrayLike<number>) => {}, jets: PLATES.map((p) => ({ ...p, at: new THREE.Group(), hot: null as THREE.MeshStandardMaterial | null, joint: 0 })), plates: (_open: (name: string) => number) => {}, fade: (_a: number) => {}, /** The finer model of the check, loaded when it is wanted; swap puts it on, or away for good. */ detail: null as null | (() => Promise<Detail>), swap: (_on: boolean) => {} };
 }
 type Rig = ReturnType<typeof buildRig>;
+export type Detail = { group: THREE.Group; body: THREE.SkinnedMesh; plates: Uint8Array };
 /** The nozzle of a helper jet: a flat bell with vanes in it, its mouth at 0, blowing to -Y; it comes up from under the armour as its plate opens. a, b: half its width and depth, m. */
 function jetNozzle(a: number, b: number) {
   const L = 0.024, N = 28, pos: number[] = [], sec = (k: number, y: number, t = 0) => Array.from({ length: N }, (_, i) => { const w = (i / N) * 2 * Math.PI, c = Math.cos(w), s = Math.sin(w); return [Math.sign(c) * Math.abs(c) ** 0.55 * (a * k - t), y, Math.sign(s) * Math.abs(s) ** 0.55 * (b * k - t)]; });
@@ -75,21 +78,24 @@ function jetNozzle(a: number, b: number) {
 const NOZZLE = new THREE.MeshStandardMaterial({ name: 'Nozzle', color: 0x6d7278, metalness: 0.9, roughness: 0.36, side: THREE.DoubleSide });
 /** Where a jet would rather blow than straight down: outward, to the front (times as much as down). free: just so, not along its plate. */
 const rib = { out: -0.1, fore: 0.75 }, AIM: Record<string, { out: number; fore: number; free?: boolean }> = { rib0: rib, rib1: rib, rib2: rib, hatch: { out: -0.1, fore: -0.7 }, calfin: { out: 0, fore: -0.14, free: true }, calfout: { out: 0.05, fore: -0.14, free: true } };
-const JET = { q: new THREE.Quaternion(), n: new THREE.Vector3(), d: new THREE.Vector3(), x: new THREE.Vector3(), m: new THREE.Matrix4() };
+const JET = { q: new THREE.Quaternion(), n: new THREE.Vector3(), d: new THREE.Vector3(), x: new THREE.Vector3(), m: new THREE.Matrix4(), up: new THREE.Vector3(0, 1, 0) };
 /** Gives each plate over a jet (src/jetplates.json) a bone of its own at its hinge; the calves get a dark bed under it (chest and back have a bay in the model). Before the first picture. */
 function hingePlates(rig: Rig, model: THREE.Object3D, bone: Record<string, THREE.Object3D>, at: (n: string) => THREE.Vector3) {
   let mesh: THREE.SkinnedMesh | null = null; model.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.material as THREE.Material).name === 'Suit') mesh = m; }); if (!mesh) return;
   const m = mesh as THREE.SkinnedMesh, sk = m.skeleton, idx = m.geometry.getAttribute('skinIndex'), w = m.geometry.getAttribute('skinWeight'), dark = new THREE.MeshStandardMaterial({ color: 0x17191c, metalness: 0.7, roughness: 0.55 }), names = sk.bones.map((b) => b.name);
-  const V = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]), turn: { b: THREE.Bone; ax: THREE.Vector3; n: THREE.Vector3; j: Rig['jets'][number]; bed: THREE.Mesh | null; noz: THREE.Group; u: number }[] = [];
+  const V = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]), turn: { b: THREE.Bone; ax: THREE.Vector3; n: THREE.Vector3; j: Rig['jets'][number]; bed: THREE.Mesh | null; noz: THREE.Group; push: { o: THREE.Object3D; barrel: THREE.Mesh; rod: THREE.Mesh; tip: THREE.Vector3 }[]; u: number }[] = [], barrel = new THREE.CylinderGeometry(0.0042, 0.0042, 0.026, 10).translate(0, 0.013, 0), rod = new THREE.CylinderGeometry(0.0022, 0.0022, 1, 8).translate(0, 0.5, 0), chrome = new THREE.MeshStandardMaterial({ name: 'Rod', color: 0xc8cbd0, metalness: 1, roughness: 0.2 });
   for (const j of rig.jets) {
-    const on = bone[j.on], o = at(j.on), b = new THREE.Bone(), piv = V(j.pivot); b.name = `jet_${j.name}_${j.side > 0 ? 'l' : 'r'}`; b.position.copy(piv).sub(o); on.add(b);
-    const from = names.indexOf(j.on), n = sk.bones.length; sk.bones.push(b); sk.boneInverses.push(new THREE.Matrix4().makeTranslation(o.x - piv.x, o.y - piv.y, o.z - piv.z).multiply(sk.boneInverses[from]));
+    const on = bone[j.on], o = at(j.on), o0 = o, b = new THREE.Bone(), piv = V(j.pivot); b.name = `jet_${j.name}_${j.side > 0 ? 'l' : 'r'}`; b.position.copy(piv).sub(o); on.add(b);
+    const from = names.indexOf(j.on), n = (j.joint = sk.bones.length); sk.bones.push(b); sk.boneInverses.push(new THREE.Matrix4().makeTranslation(o.x - piv.x, o.y - piv.y, o.z - piv.z).multiply(sk.boneInverses[from]));
     for (const [a, c] of j.verts) for (let i = a; i < a + c; i++) { idx.setXYZW(i, n, n, n, n); w.setXYZW(i, 1, 0, 0, 0); }
     let bed: THREE.Mesh | null = null; if (j.bed && j.tris && j.mid) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(j.bed, 3)); g.setIndex(j.tris); g.computeVertexNormals(); bed = new THREE.Mesh(g, dark); bed.position.copy(V(j.mid)).sub(o); bed.visible = false; on.add(bed); }
-    j.at.position.copy(V(j.mouth)).sub(o); on.add(j.at); const P = PLATE[j.name], z = jetNozzle(P.r * P.wide, P.r * (P.deep ?? 1)); j.at.add(z.o); j.hot = z.hot; turn.push({ b, ax: V(j.axis), n: V(j.normal), j, bed, noz: z.o, u: -1 });
+    j.at.position.copy(V(j.mouth)).sub(o); on.add(j.at); const P = PLATE[j.name], z = jetNozzle(P.r * P.wide, P.r * (P.deep ?? 1)); j.at.add(z.o); j.hot = z.hot;
+    // two cylinders push it open: root in the body, tip under the plate
+    const ax = V(j.axis), nn = V(j.normal), down = V(j.mouth).sub(piv); down.addScaledVector(nn, -down.dot(nn)); const calf = j.name.startsWith('calf'), push = (calf ? [0.16, -0.16] : [0.32, -0.32]).map((s) => { const at = ax.clone().multiplyScalar(s * j.width), o = new THREE.Object3D(), bl = new THREE.Mesh(barrel, dark), rd = new THREE.Mesh(rod, chrome); o.position.copy(piv).sub(o0).add(at).addScaledVector(down, calf ? 0.25 : 0.5).addScaledVector(nn, -0.026); o.add(bl, rd); o.visible = false; on.add(o); return { o, barrel: bl, rod: rd, tip: at.clone().addScaledVector(down, calf ? 0.62 : 0.95).addScaledVector(nn, calf ? -0.017 : -0.0105) }; });
+    turn.push({ b, ax: V(j.axis), n: V(j.normal), j, bed, noz: z.o, push, u: -1 });
   }
   idx.needsUpdate = w.needsUpdate = true; sk.init();
-  rig.plates = (open) => { for (const t of turn) { const u = open(t.j.name); if (u === t.u) continue; t.u = u; t.b.quaternion.setFromAxisAngle(t.ax, u * t.j.angle); if (t.bed) t.bed.visible = u > 0.02; t.noz.visible = u > 0.12; t.noz.position.z = 0.026 * (1 - Math.min(1, u * 1.7));
+  rig.plates = (open) => { for (const t of turn) { const u = open(t.j.name); if (u === t.u) continue; t.u = u; t.b.quaternion.setFromAxisAngle(t.ax, u * t.j.angle); if (t.bed) t.bed.visible = u > 0.02; t.noz.visible = u > 0.12; for (const c of t.push) { c.o.visible = u > 0.08; if (!c.o.visible) continue; const d = JET.d.copy(c.tip).applyQuaternion(t.b.quaternion).add(t.b.position).sub(c.o.position), l = d.length(); c.o.quaternion.setFromUnitVectors(JET.up, d.divideScalar(l)); c.barrel.scale.y = Math.min(1, l / 0.03); c.rod.scale.y = l; } t.noz.position.z = 0.026 * (1 - Math.min(1, u * 1.7));
     // The jet runs along under its plate: flat against it as it stands now, and within that toward AIM.
     const { q, n, d, x, m: M } = JET; n.copy(t.n).applyQuaternion(q.copy(t.b.quaternion)); d.set(AIM[t.j.name].out * t.j.side, -1, AIM[t.j.name].fore); if (!AIM[t.j.name].free) d.addScaledVector(n, -d.dot(n)); d.normalize(); x.crossVectors(d, n).normalize(); if (AIM[t.j.name].free) n.crossVectors(d, x).negate(); M.makeBasis(x, d.clone().negate(), n.negate()); t.j.at.quaternion.setFromRotationMatrix(M); } };
 }
@@ -132,7 +138,7 @@ const twistOf = (q: THREE.Quaternion, ax: THREE.Vector3) => { // twist part of q
 
 /** Loads suit.glb under the rig's parent and sets rig.sync; fingers take the fist pose from the motion bake. */
 export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, number[]> }>) {
-  const [gltf, { fist }, plates] = await Promise.all([new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/suit.glb`), fistP, loadPlates().catch((e) => { console.error('paint:', e); return null; })]); // without the plates: grey, as baked
+  const [gltf, { fist }, plates, wear, works] = await Promise.all([new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/suit.glb`), fistP, loadPlates().catch((e) => { console.error('paint:', e); return null; }), loadWear('suit-wear.webp').catch((e) => { console.error('wear:', e); return null; }), loadWorks().catch((e) => { console.error('works:', e); return null; })]); // without the plates: grey, as baked
   const model = gltf.scene;
   model.position.y = -SHIFT;
   const bone: Record<string, THREE.Object3D> = {};
@@ -241,7 +247,27 @@ export async function loadSuit(rig: Rig, fistP: Promise<{ fist: Record<string, n
     }
   };
   let body: THREE.SkinnedMesh | undefined; model.traverse((o) => { const n = ((o as THREE.Mesh).material as THREE.Material | undefined)?.name; if (n === 'Suit') body = o as THREE.SkinnedMesh; });
-  if (body && plates) paintSuit(body, plates);
+  if (body && plates) paintSuit(body, plates, wear);
+  for (const m of mats) if (m.name === 'Mechanism' || m.name === 'Lining') ageMetal(m as THREE.MeshStandardMaterial, m.name === 'Lining', works);
   if (body && plates) try { mats.push(addReactors(body)); } catch (e) { console.error('reactors:', e); } // (without them: the plates stay closed)
   rig.root.parent!.add(model);
+  // The check (check.ts) shows him from close by with every plate open: a model of its own, on the same bones, only for that time.
+  const light: THREE.Object3D[] = []; model.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) light.push(o); });
+  let fine: Detail | null = null, coming: Promise<Detail> | null = null;
+  if (body) rig.detail = () => (coming ??= (async () => {
+    const [raw, b, w2, k2] = await Promise.all([fetch(`${import.meta.env.BASE_URL}models/suit-check.glb.gz`).then((r) => { if (!r.ok) throw new Error(`suit-check: ${r.status}`); return r.arrayBuffer(); }), loadPlates('suit-check-parts'), loadWear('suit-check-wear.webp'), loadWorks('-check')]);
+    let u: Uint8Array = new Uint8Array(raw); if (u[0] === 31 && u[1] === 139) u = gunzipSync(u); const g = await new GLTFLoader().parseAsync(u.slice().buffer as ArrayBuffer, ''), group = new THREE.Group(), sk = body!.skeleton, list: THREE.SkinnedMesh[] = []; g.scene.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) list.push(o as THREE.SkinnedMesh); });
+    group.visible = false; group.position.copy(body!.position); group.quaternion.copy(body!.quaternion); group.scale.copy(body!.scale); let suit: THREE.SkinnedMesh | null = null;
+    for (const m of list) {
+      const o = new THREE.SkinnedMesh(m.geometry, m.material), mat = o.material as THREE.MeshStandardMaterial; o.name = `check ${mat.name}`; o.frustumCulled = false; o.bind(sk, body!.bindMatrix); mat.alphaHash = true; mats.push(mat); group.add(o);
+      if (mat.name === 'Suit') { suit = o; const ix = o.geometry.getAttribute('skinIndex'), wt = o.geometry.getAttribute('skinWeight'); for (const [name, side, rs] of g.scene.userData.jets as [string, number, number[][]][]) { const n = rig.jets.find((q) => q.name === name && q.side === side)!.joint; for (const [a, c] of rs) for (let i = a; i < a + c; i++) { ix.setXYZW(i, n, n, n, n); wt.setXYZW(i, 1, 0, 0, 0); } } paintSuit(o, b, w2, k2); mats.push(addReactors(o)); }
+      else ageMetal(mat, mat.name === 'Lining', k2, true);
+    }
+    for (const o of group.children) { const m = o as THREE.SkinnedMesh; m.castShadow = body!.castShadow; m.receiveShadow = body!.receiveShadow; if (m.castShadow) plainShadow(m, 0.02); }
+    body!.parent!.add(group); return (fine = { group, body: suit!, plates: b });
+  })());
+  rig.swap = (on) => {
+    for (const o of light) o.visible = !(on && fine); if (fine) fine.group.visible = on;
+    if (!on && fine) { fine.group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); const t = m.material as THREE.MeshStandardMaterial; for (const q of [t.map, t.normalMap, t.roughnessMap]) q?.dispose(); t.dispose(); const i = mats.indexOf(t); if (i >= 0) mats.splice(i, 1); }); fine.group.removeFromParent(); fine = coming = null; }
+  };
 }
