@@ -298,7 +298,7 @@ function gatherWalls(p: THREE.Vector3, dt: number) {
       if (Math.abs(b.x - p.x) > b.hx + r || Math.abs(b.z - p.z) > b.hz + r) continue;
       const slot = (b as { facts?: { tile?: number } }).facts?.tile;
       if (city && slot !== undefined && city.drawn(slot)) continue;
-      let s = boxSolid.get(b); if (!s) boxSolid.set(b, (s = { x0: b.x - b.hx, x1: b.x + b.hx, z0: b.z - b.hz, z1: b.z + b.hz, y0: b.y0 ?? -1, y1: b.h + (city ? 1.4 : 0.3), rings: null }));
+      let s = boxSolid.get(b); if (!s) boxSolid.set(b, (s = { x0: b.x - b.hx, x1: b.x + b.hx, z0: b.z - b.hz, z1: b.z + b.hz, y0: b.y0 === undefined ? -1 : b.y0 - 1.4, y1: b.h + (city ? 1.4 : 0.3), rings: null }));
       if (!out.includes(s)) out.push(s);
     }
 }

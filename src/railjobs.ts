@@ -21,7 +21,7 @@ export const DELIVER = { v: 9, n: 3, take: 0.7, set: 1, side: 2.8, high: 4.5, re
 /** bridges: m/s of the train; only bridges deeper than this; m under the rails where the ring hangs. */
 export const BRIDGES = { v: 40, deep: 45, down: 17, r: 10 };
 /** rocks: m/s of the train; where they fall and how many; m between them; s they fall; from how far they can be locked; the train this near lets the next ones fall early. */
-export const ROCKS = { v: 24, at: [[10130, 2], [9570, 3], [8700, 3], [7860, 4]] as [number, number][], gap: 32, fall: 1.7, reach: 900, early: 650 };
+export const ROCKS = { v: 24, at: [[10180, 2], [9600, 3], [8980, 3], [8740, 4]] as [number, number][], gap: 32, fall: 1.7, reach: 900, early: 650 };
 
 /** The openings under the deep bridges, from the station westwards, and which way through: from the one side (1: right of eastwards) to the other. */
 export const passes = () => bridges.filter((b) => b.deep > BRIDGES.deep && b.to < STATION).flatMap((b) => b.open.map((o) => (o[0] + o[1]) / 2)).sort((a, b) => b - a);
