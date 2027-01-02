@@ -62,6 +62,7 @@ import { Drones, FILMS, HillWorld, LandWorld, World } from './drones';
 import { PadUI } from './padui';
 import { type ArmWay, armWay, lay, type Look, lookW, mirrored, pick, toward } from './variety';
 import { MoveCam, place } from './movecam';
+import { Bench, mapOfSpot } from './bench';
 import { BodyMotion, FootLock, shoulderGive, Weight, WEIGHT } from './body';
 import { easeDir, SHOTCAM, ShotCam } from './shotcam';
 import './style.css';
@@ -71,7 +72,7 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 // Look of the Manhattan map: 'lite' / 'low' / 'high' = the city (src/city/), 'old' = plain grey boxes. From ?gfx=, the tuning panel, or
 // 'auto': by device, then a step down (STEPS) whenever frames stay slow. The step is remembered for three days.
 const params = new URLSearchParams(location.search);
-const mapName = (['blocks', 'canyon', 'ruins', 'sky'] as const).find((m) => m === params.get('map')) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도'], ['blocks', '연습장']];
+const mapName = (['blocks', 'canyon', 'ruins', 'sky'] as const).find((m) => m === (params.get('map') ?? mapOfSpot(params.get('spot')))) ?? 'manhattan', MAPS: [string, string][] = [['manhattan', '뉴욕'], ['canyon', '협곡'], ['ruins', '폐허 도시'], ['sky', '고고도'], ['blocks', '연습장']];
 /** Maps without lessons. */
 const wild = mapName === 'canyon' || mapName === 'ruins' || mapName === 'sky';
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -1704,11 +1705,11 @@ function padAim(i: Input, side: number) {
   return { x: x * k + d.x * 0.35, y: y * k + d.y * 0.35 };
 }
 function frame(now: number) {
-  if (!old && !fixedPx && !changing) { // sharpness first, whatever was chosen; on 'auto' a simpler city when even the smallest picture is slow
+  if (!old && !fixedPx && !changing && !bench) { // sharpness first, whatever was chosen; on 'auto' a simpler city when even the smallest picture is slow
     if (tuner.add(now - last) !== null) { renderer.setPixelRatio(pixels()); watch.reset(1500); }
     const n = gfxAuto ? slower(gfxStep) : null; if (watch.add(now - last) && tuner.floor && n !== null) void takeStep(n);
   }
-  requestAnimationFrame(frame); fit();
+  requestAnimationFrame(frame); fit(); bench?.before();
   if (!padTold && source === 'pad' && mobile && sound.on && !audio) { padTold = true; say('화면을 한 번 누르면 소리가 켜집니다'); } // a pad press may not start sound
   const real = Math.min((now - last) / 1000, 0.1);
   last = now;
@@ -2598,7 +2599,7 @@ function frame(now: number) {
   locals?.draw(drones.list, (i) => alive(i) && !railJob()?.foes[i]?.rock, paused ? 0 : real * ts); if (!air) drones.draw(locals ? () => false : alive, camera, paused ? 0 : real * ts, now / 1000, renderer.domElement.height, city ? sun.intensity / 3.1 : 1, city?.sunAt);
   if (lent && !race.on && !race.open) { const m = lent; lent = null; relight(...m); } // the mission and its board are over: his own light again
   if (city && post) {
-    // the eye: how sunny is it where one looks?
+    bench?.start(); // the eye: how sunny is it where one looks?
     camera.getWorldDirection(tmp); const [b1, b0] = city.bright; let sunny = city.sunAt(suit.pos) * 0.8, w = 0.8; for (const d of [9, 24, 55]) { tmp2.copy(camera.position).addScaledVector(tmp, d); tmp2.y = Math.max(tmp2.y, 1 + landY(tmp2.x, tmp2.z)); sunny += city.sunAt(tmp2); w++; }
     const at = Math.max(tmp.dot(city.sunDir), 0) ** 12 * city.sunAt(camera.position);
     renderer.toneMappingExposure = city.expose * eye.step(eye.goal(b1, b0, sunny / w) * (1 - 0.14 * at) * (1 - 0.08 * Math.max(tmp.y, 0)), paused ? 0 : real);
@@ -2606,7 +2607,7 @@ function frame(now: number) {
     combView?.update(paused ? 0 : real * ts, race.run?.comb ?? null);
     if (stayView) { const d = stayView.update(paused ? 0 : real * ts, race.run?.stay ?? null, calmMotion, suit.pos), q = (city as { square?: { drop: number } | null }).square; if (q) q.drop = d ?? (stayView.on ? 1 : 0); }
     if (air) { post.heat(calmMotion ? null : air.hot(camera), new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorldInverse), camera, now / 1000); }
-    city.look(camera); post.render(scene, camera, now / 1000); city.looked();
+    city.look(camera); post.render(scene, camera, now / 1000); city.looked(); bench?.after(now);
   } else renderer.render(scene, camera);
 
   frames++;
@@ -2622,7 +2623,14 @@ function frame(now: number) {
     hud.textContent = `${suit.vClimb ? 'VCLIMB' : suit.mode.toUpperCase()}${cr}${brakeFlash > 0 ? ' BRAKE' : ''}${paused ? ' PAUSED' : ''}${slow ? ' x0.25' : ''}${snipe ? ' AIM' : ''}${fpv ? ' FPV' : ''} | ${ang} | ${source} | ${fps} fps | ${STEPS[gfxStep].look} x${pixels().toFixed(2)}${city ? ` near ${Math.round(city.stats().share * 100)}%` : ''}`;
   }
 }
+/** ?bench, ?spot=: the measuring screen (bench.ts). The picture is as sharp as a phone or desktop starts with, and stays so. */
+const bench = !old && (params.has('bench') || params.has('spot')) ? new Bench({
+  map: mapName, gl: renderer.getContext() as WebGL2RenderingContext, info: renderer.info.render, hour: (h) => relight(h, params.has('weather') ? weather : 'clear'),
+  settled: () => { const s = city?.stats() as { queued?: number; asked?: number } | undefined; return !!city && !s?.queued && !s?.asked; },
+  put: (s) => { if (!Number.isNaN(s.y)) suit.pos.set(s.x, landY(s.x, s.z) + s.y, s.z); suit.vel.set(0, 0, 0); if (!air) suit.heading = suit.look = suit.lastLook = s.h; },
+  about: () => `${STEPS[gfxStep].look} · ${renderer.domElement.width}×${renderer.domElement.height} · ${new Date().toISOString().slice(0, 10)}`,
+}, params) : null; if (bench) renderer.info.autoReset = false;
 // Where it begins: a mission picked on another map, the lessons, free flight on another map, else the first window.
 { const u = new URL(location.href), id = params.get('mission'), known = ['mission', 'free', 'lessons'].filter((k) => params.has(k)); known.forEach((k) => u.searchParams.delete(k)); if (known.length) history.replaceState(null, '', u);
-  if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(params.has('nocard') || params.has('onboarding'))) race.home(); }
+  if (id) race.openId(id); else if (params.has('lessons') && !wild) training.show(true); else if (params.has('free')) { training.end(); firstKeys(); } else if (params.has('home') || !(bench || params.has('nocard') || params.has('onboarding'))) race.home(); }
 requestAnimationFrame(frame);

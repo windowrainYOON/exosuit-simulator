@@ -1067,7 +1067,7 @@ export const SPILL_FRAG = /* glsl */ `
 varying vec2 vQ; varying vec3 vPos, vC; uniform float uHaze;
 void main() {
   #include <logdepthbuf_fragment>
-  float r = length(vQ); gl_FragColor = vec4(vC * pow(max(1.0 - r * r, 0.0), 2.0) * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), 1.0);
+  float r = length(vQ); gl_FragColor = vec4(vC * 0.3 * pow(max(1.0 - r * r, 0.0), 2.0) * exp(-distance(cameraPosition, vPos) * uHaze * 1.5), 1.0);
 #include <colorspace_fragment>
 }`;
 /** aTone: colour, glow (times uLights). */
