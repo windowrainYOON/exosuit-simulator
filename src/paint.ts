@@ -3,14 +3,13 @@
 // lies between the plates: stays dark grey) and how bright that plate usually is in the baked picture (square root).
 // The baked picture keeps its grooves, dirt and scratches: only its tone is replaced.
 import * as THREE from 'three';
+import { OPEN_GLSL } from './check';
 import { LIGHT, REACH, W } from './reactors';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 
 export const PLATES = ['helm', 'helmback', 'ear', 'crest', 'neck', 'collar', 'chest', 'pec', 'pecin', 'chestside', 'rib', 'belly', 'backup', 'backlow', 'spine', 'shoulder', 'shoulderpl', 'upper', 'upperfront', 'upperside', 'elbow',
   'fore', 'foretop', 'forepl', 'hand', 'pelvis', 'hip', 'butt', 'thigh', 'thighfront', 'thighside', 'thighback', 'knee', 'shin', 'shinfront', 'calf', 'instep', 'toe', 'heel', 'disc'] as const;
 type Plate = (typeof PLATES)[number];
-/** So many plates can be lifted (uLift in reactors.ts, four to a vector). */
-export const LIFTS = 96;
 const ACCENT: Plate[] = ['helm', 'backup', 'backlow', 'upper', 'thigh', 'thighfront'], GREY: Plate[] = ['disc'];
 /** 0 as it is (dark grey), 1 the main colour, 2 the accent. */
 export const PLACE = Object.fromEntries(PLATES.map((p) => [p, ACCENT.includes(p) ? 2 : GREY.includes(p) ? 0 : 1])) as Record<Plate, 0 | 1 | 2>;
@@ -41,7 +40,7 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
   m.onBeforeCompile = (s, r2) => {
     was.call(m, s, r2); Object.assign(s.uniforms, U, LIGHT);
     const put = (at: string, code: string, src: 'vertexShader' | 'fragmentShader') => { s[src] = s[src].replace(`#include <${at}>`, `#include <${at}>\n${code}`); };
-    put('common', 'attribute vec4 aLift; uniform vec4 uLift[24]; attribute vec4 aPlate, aSlot, aSlot2; varying vec4 vPlate, vSlot, vSlot2; varying vec3 vRest;', 'vertexShader'); put('begin_vertex', 'vPlate = aPlate; vSlot = aSlot; vSlot2 = aSlot2; vRest = position; if (aLift.w > -0.5 && dot(aLift.xyz, aLift.xyz) > 0.0) { int i = int(aLift.w + 0.5); transformed += aLift.xyz * uLift[i / 4][i % 4]; }', 'vertexShader');
+    put('common', 'attribute vec4 aLift; uniform float uCheck; attribute vec4 aPlate, aSlot, aSlot2; varying vec4 vPlate, vSlot, vSlot2; varying vec3 vRest;\n' + OPEN_GLSL, 'vertexShader'); put('begin_vertex', 'vPlate = aPlate; vSlot = aSlot; vSlot2 = aSlot2; vRest = position; if (uCheck > 0.0 && dot(aLift.xyz, aLift.xyz) > 0.0) transformed += aLift.xyz * plateOpen(uCheck, aLift.w);', 'vertexShader');
     put('common', `varying vec4 vPlate, vSlot, vSlot2; bool open(vec4 s) { return abs(s.z) < ${f(REACH)} && max(abs(s.y) - ${f(W)}, abs(s.x) + abs(s.y) - s.w) < 0.0; }
       varying vec3 vRest; uniform vec3 uMain, uAccent; uniform vec2 uPolish; uniform vec3 uReactor; uniform float uPower; float gPaint = 0.0, gPolish = 0.0;`, 'fragmentShader');
     // the plates are open along their joints over a reactor (reactors.ts): gone within the slot
@@ -53,7 +52,8 @@ export function paintSuit(mesh: THREE.Mesh, b: Uint8Array) {
         gPaint = 1.0 - chip; gPolish = gPaint * (which > 1.5 ? uPolish.y : uPolish.x); vec3 paint = which > 1.5 ? uAccent : uMain;
         // polished: part of the colour goes into the mirror image, so lighter; less of the dirt
         diffuseColor.rgb = mix(mix(paint * clamp(0.22 + 0.78 * k, 0.12, 1.25), min(paint * 1.5 + 0.02, 1.0) * clamp(0.4 + 0.6 * k, 0.2, 1.1), gPolish), diffuseColor.rgb, chip);
-      } }`, 'fragmentShader');
+      } else if (usual < 0.001) diffuseColor.rgb *= 0.16; // the inner face of a plate: bare dark metal
+    }`, 'fragmentShader');
     // the shine of the small reactors on the plate around them (reactors.ts writes it)
     put('emissivemap_fragment', 'totalEmissiveRadiance += uReactor * uPower * (vPlate.w / 255.0) * (0.16 + 1.8 * diffuseColor.rgb);', 'fragmentShader');
     put('roughnessmap_fragment', 'roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * 0.62, 0.2, 0.7), gPaint); roughnessFactor = mix(roughnessFactor, 0.09 + 0.12 * roughnessFactor, gPolish);', 'fragmentShader');

@@ -64,7 +64,7 @@ export function cutOut(P: ArrayLike<number>, index: ArrayLike<number>, list: Pla
       if (was === 2) { twice++; continue; } if (++was === 2) { const o = slot2.length - 12; for (let c = 0; c < 3; c++) slot2.splice(o + c * 4, 4, l[c][0], l[c][1], l[c][2], s.half); continue; } for (let c = 0; c < 3; c++) { slot2.push(9, 9, 9, 0); from.push(idx[i + c]); slot.push(l[c][0], l[c][1], l[c][2], s.half); idx[i + c] = first + from.length - 1; } } }
   return { idx, from, slot, slot2, twice };
 }
-export const LIGHT = { uReactor: { value: new THREE.Color(0.32, 0.72, 1) }, uPower: { value: 1 }, /** how far each plate is open (check.ts) */ uLift: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) } };
+export const LIGHT = { uReactor: { value: new THREE.Color(0.32, 0.72, 1) }, uPower: { value: 1 }, /** s of the check (check.ts), 0: none runs */ uCheck: { value: 0 } };
 export function setReactors(c: readonly number[]) { LIGHT.uReactor.value.setRGB(c[0], c[1], c[2]); }
 /** k: 0 at rest .. 1 full thrust; t s: at rest they breathe a little. */
 export function power(k: number, t: number, dt: number) { k = THREE.MathUtils.clamp(k, 0, 1); const to = 0.72 + 0.6 * k + 0.05 * Math.sin(t * 1.9) * (1 - k); LIGHT.uPower.value += (to - LIGHT.uPower.value) * Math.min(1, dt * 7); }

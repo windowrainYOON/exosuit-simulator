@@ -10,11 +10,12 @@ const s=new THREE.Scene();s.background=new THREE.Color(0x9aa0a6);const pm=new TH
 const d=new THREE.DirectionalLight(0xffffff,2.2);d.position.set(-2,4,3);s.add(d);const d2=new THREE.DirectionalLight(0xcfe0ff,1.4);d2.position.set(3,2,-4);s.add(d2);
 const cam=new THREE.PerspectiveCamera(28,W/H,.05,50);const g=new THREE.Group();s.add(g);const rig=buildRig();g.add(rig.root);
 const an=fetch('/exosuit-simulator/models/anims.json').then(x=>x.json());
-window.go=(async()=>{await loadSuit(rig,an);const cv=new CheckView(g,()=>{});await cv.make();LIGHT.uLift.value.forEach(v=>v.set(0,0,0,0));
+window.go=(async()=>{await loadSuit(rig,an);const cv=new CheckView(g,()=>{});await cv.make();LIGHT.uCheck.value=0;
  window.colour=(a,b)=>{setPaint('main',a);setPaint('accent',b)};
  window.view=async(o)=>{for(const q of [rig.waist,rig.chest,rig.head,...rig.pivots,...rig.elbows,...rig.hands,...rig.hips,...rig.knees,...rig.ankles,...rig.kneecaps,...rig.covers])q.quaternion.identity();
   const e=(q,x,y,z)=>q.quaternion.setFromEuler(new THREE.Euler(x,y,z));for(const i of [0,1]){const sg=i?-1:1;e(rig.pivots[i],0,0,sg*(o.spread??.22));if(o.knee){e(rig.knees[i],o.knee,0,0);e(rig.hips[i],-(o.knee)*.5,0,0);e(rig.kneecaps[i],o.knee/2,0,0)}if(o.elbow)e(rig.elbows[i],-o.elbow,0,0);if(o.lid)rig.covers[i].quaternion.setFromAxisAngle(rig.hingeAxes[i],-sg*1.5*o.lid)}
-  cv.joints(rig,o.t??null);rig.sync();rig.flaps(o.flaps??[0,0,0]);rig.plates(n=>n.startsWith('rib')?(o.ribs??0):n==='hatch'?(o.hatch??0):(o.calf??0));if(o.t!=null){const p=cv.now;rig.flaps(p.flaps);rig.plates(n=>Math.min(1,n.startsWith('rib')?p.ribs[+n[3]]:n==='hatch'?p.hatch:p.calf))}
+  cv.joints(rig,o.t??null);rig.sync();rig.flaps(o.flaps??[0,0,0]);rig.jets.forEach(j=>{if(j.hot)j.hot.emissiveIntensity=o.hot??1.9});rig.plates(n=>n.startsWith('rib')?(o.ribs??0):n==='hatch'?(o.hatch??0):(o.calf??0));if(o.t!=null){const p=cv.now;rig.flaps(p.flaps);rig.plates(n=>Math.min(1,n.startsWith('rib')?p.ribs[+n[3]]:n==='hatch'?p.hatch:p.calf))}
   for(let i=0;i<60;i++)power(o.power??.2,0,.1);const a=(o.a??20)*Math.PI/180,D=o.d??4.2,y=(o.y??-.52);cam.fov=o.fov??28;cam.updateProjectionMatrix();cam.position.set(Math.sin(a)*D+(o.x??0),y+(o.up??.15),Math.cos(a)*D);cam.lookAt(o.x??0,y,0);r.info.reset();r.render(s,cam);return [r.info.render.triangles,r.info.render.calls]};
+ const {SCENES}=await import('./src/scenes.ts');window.film=t=>{let u=t,S;for(S of SCENES[0].shots){if(u<S.s)break;u-=S.s}const k=u/S.s,e=k*k*(3-2*k),m=(a,b)=>a.map((q,i)=>q+((b??a)[i]-q)*e);window.view({t,spread:.12});for(const j of rig.jets)if(j.hot)j.hot.emissiveIntensity=2;r.setSize(960,540);cam.aspect=16/9;cam.fov=S.fov;cam.updateProjectionMatrix();const a=m(S.a,S.b),q=m(S.at,S.at2);cam.position.set(...a);cam.lookAt(...q);r.render(s,cam)};
  return true})();
 </script>

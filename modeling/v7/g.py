@@ -12,8 +12,9 @@ src=open(R+'src/paint.ts').read();PL=re.findall(r"'(\w+)'",src[src.index('PLATES
 def acc(k,dt,c):
     a=j['accessors'][k];v=j['bufferViews'][a['bufferView']];st=v.get('byteStride') or np.dtype(dt).itemsize*c;o=v.get('byteOffset',0)+a.get('byteOffset',0);return np.ndarray((a['count'],c),dt,BIN,o,(st,np.dtype(dt).itemsize)).copy()
 oldP=acc(0,'<f4',3);oldk=np.frombuffer(gzip.decompress(open('/home/claude/w/parts_v6.bin.gz','rb').read()),'u1').reshape(-1,2)[:,0];used=oldk>0;KT=cKDTree(oldP[used]);OK=oldk[used]
-def simp(P,F,err,cnt=0):
-    P=np.ascontiguousarray(P,np.float32);I=F.astype(np.uint32).ravel().copy();out=np.zeros_like(I);k=mo.simplify(out,I,P,target_index_count=cnt,target_error=err,options=4);F=out[:k].reshape(-1,3).astype(int);u,F=np.unique(F,return_inverse=True);return u,F.reshape(-1,3)
+THICK=.005
+def simp(P,F,err,cnt=0,opt=4):
+    P=np.ascontiguousarray(P,np.float32);I=F.astype(np.uint32).ravel().copy();out=np.zeros_like(I);k=mo.simplify(out,I,P,target_index_count=cnt,target_error=err,options=opt);F=out[:k].reshape(-1,3).astype(int);u,F=np.unique(F,return_inverse=True);return u,F.reshape(-1,3)
 def norms(P,F):
     N=np.zeros_like(P,dtype=float);m=np.cross(P[F[:,1]]-P[F[:,0]],P[F[:,2]]-P[F[:,0]])
     for i in range(3):np.add.at(N,F[:,i],m)
@@ -40,11 +41,14 @@ def plate(p,nr,t,w,b,kind=None,err=.00035,name=''):
     e=np.concatenate([F[:,[0,1]],F[:,[1,2]],F[:,[2,0]]]);ky=np.sort(e,1);ky=ky[:,0]*len(P)+ky[:,1];_,ii,ct=np.unique(ky,return_index=True,return_counts=True);bd=e[ii[ct==1]]
     d=P[bd[:,1]]-P[bd[:,0]];L=np.linalg.norm(d,axis=1,keepdims=True)+1e-9;d/=L;O=np.zeros_like(P);o0=np.cross(d,N[bd[:,0]]);o1=np.cross(d,N[bd[:,1]]);np.add.at(O,bd[:,0],o0);np.add.at(O,bd[:,1],o1);ln=np.linalg.norm(O,axis=1,keepdims=True);O=np.where(ln>1e-6,O/(ln+1e-9),0);bv=np.unique(bd);mit=np.clip(2/np.maximum(ln[bv],1e-3),1,1.7)
     sz=np.ptp(P,axis=0);r=min(.0018,np.sort(sz)[1]*.12);I=P.copy();I[bv]-=O[bv]*r*mit;mp=np.full(len(P),-1);mp[bv]=np.arange(len(bv));n0=len(P);nb=len(bv)
-    E=P[bv]-N[bv]*r*.42;B=P[bv]-N[bv]*.0040;nE=N[bv]+O[bv]*1.1;nE/=np.linalg.norm(nE,axis=1,keepdims=True);a,c=mp[bd[:,0]],mp[bd[:,1]]
+    th=min(THICK,np.sort(sz)[1]*.3);E=P[bv]-N[bv]*r*.42;B=P[bv]-N[bv]*th;nE=N[bv]+O[bv]*1.1;nE/=np.linalg.norm(nE,axis=1,keepdims=True);a,c=mp[bd[:,0]],mp[bd[:,1]]
     F2=np.concatenate([F,np.c_[bd[:,1],bd[:,0],n0+a],np.c_[bd[:,1],n0+a,n0+c],np.c_[n0+c,n0+a,n0+nb+a],np.c_[n0+c,n0+nb+a,n0+nb+c]]);Q=np.concatenate([I,E,B]);NN=np.concatenate([N,nE,O[bv]]);WW=np.concatenate([W,W[bv],W[bv]]);J,q=top4(WW,b);G,GN=ax(Q),ax(NN)
     if kind is None:
         kind=kind_of(name,b[int(m.argmax())],ax(p[np.unique(t)].mean(0)),G.min(0),G.max(0))
-    rg=SUIT.add(G,GN,box(G,GN),J,q,F2,PL.index(kind)+1);e2=np.concatenate([t[:,[0,1]],t[:,[1,2]],t[:,[2,0]]]);k2=np.sort(e2,1);k2=k2[:,0].astype(np.int64)*len(p)+k2[:,1];_,i2,c2=np.unique(k2,return_index=True,return_counts=True);hb=np.unique(e2[i2[c2==1]]);rec=dict(hb=ax(p[hb]),hn=ax(nr[hb]),name=name,kind=kind,c=G[:n0].mean(0),lo=G.min(0),hi=G.max(0),rg=rg,tri=len(F2),P=G[:n0],N=GN[:n0],bd=ax(p[u][bv]),bone=b[int(m.argmax())],edge=[G[bd[:,0]],G[bd[:,1]]],full=p[np.unique(t)]);PANELS.append(rec);return rec
+    rg=SUIT.add(G,GN,box(G,GN),J,q,F2,PL.index(kind)+1);
+    # its inner face: fewer triangles, the same border; plate number 0 = unpainted
+    shut=kind in('helm','helmback','ear','crest','toe') or max(np.ptp(P,axis=0))<.035;IP=P-N*th;u3,F3=simp(IP,F,.0022,opt=5);g3,n3=ax(IP[u3]),ax(-N[u3]);J3,q3=top4(W[u3],b);rb=None if shut else SUIT.add(g3,n3,box(g3,n3),J3,q3,F3[:,::-1],0)
+    e2=np.concatenate([t[:,[0,1]],t[:,[1,2]],t[:,[2,0]]]);k2=np.sort(e2,1);k2=k2[:,0].astype(np.int64)*len(p)+k2[:,1];_,i2,c2=np.unique(k2,return_index=True,return_counts=True);hb=np.unique(e2[i2[c2==1]]);rec=dict(hb=ax(p[hb]),hn=ax(nr[hb]),name=name,kind=kind,c=G[:n0].mean(0),lo=G.min(0),hi=G.max(0),rg=rg,rb=rb,tri=len(F2)+len(F3),P=G[:n0],N=GN[:n0],bd=ax(p[u][bv]),bone=b[int(m.argmax())],edge=[G[bd[:,0]],G[bd[:,1]]],full=p[np.unique(t)]);PANELS.append(rec);return rec
 def half(x):   # outward faces only
     return x
 JT={k:np.array(v) for k,v in D['J'].items()}
@@ -159,6 +163,10 @@ def find(kind_src,c,side):
 for q in PANELS:q['c_full']=ax(q['full'].mean(0))
 MOVE=dict(rib0=('ribcage',(.114,1.253,.128),'chest',.80,[(.122,1.277,1),(.180,1.325,1)],'rib'),rib1=('ribcage',(.165,1.273,.051),'chest',.72,[(.140,1.249,1),(.183,1.310,1)],'rib'),rib2=('ribcage',(.152,1.199,.043),'chest',.66,[(.121,1.194,1),(.184,1.248,1)],'rib'),
  hatch=('ribcage',(.173,1.288,-.053),'chest',1.012,[(.110,1.299,-1),(.176,1.326,-1)],'backlow'),calfin=('part4|part5',(.099,.37,-.014),'shin',.62,[(.147,.440,-1),(.088,.445,-1)],'calf'),calfout=('part4|part5',(.205,.38,-.048),'shin',.62,[(.153,.440,-1),(.212,.450,-1)],'calf'))
+import bpy
+from mathutils.bvhtree import BVHTree
+from mathutils import Vector
+_m=MECH.cat();UB=BVHTree.FromPolygons(_m[0].tolist(),_m[5].tolist())
 J=[]
 for nm,(sr,c,bn,ang,ends,kd) in MOVE.items():
     for sd in(1,-1):
@@ -169,7 +177,13 @@ for nm,(sr,c,bn,ang,ends,kd) in MOVE.items():
         a=e[1]-e[0];w=np.linalg.norm(a);a/=w;pv=(e[0]+e[1])/2;mid=q['c_full'];nn=q['N'].mean(0);nn-=a*(nn@a);nn/=np.linalg.norm(nn);d=mid-pv;d-=a*(d@a);d/=np.linalg.norm(d)
         if np.cross(a,d)@nn<0:a=-a
         q['kind']=kd;K0=q['rg'];SUIT.K[[i for i,_ in enumerate(SUIT.K) if sum(len(k) for k in SUIT.K[:i])==K0[0]][0]][:]=PL.index(kd)+1
-        J.append(dict(name=nm,side=sd,on='chest' if bn=='chest' else bn+('_l' if sd>0 else '_r'),axis=np.round(a,4).tolist(),pivot=np.round(pv,4).tolist(),normal=np.round(nn,4).tolist(),noz=np.round(pv+d*.016-nn*.004,4).tolist(),width=round(float(w),4),angle=ang,verts=[q['rg']]));q['jet']=nm;print(nm,sd,'mid drop',(d@[0,1,0]).round(2),'w',round(w,3),'n',nn.round(2),q['bone'])
+        # the mouth of the nozzle: on the dark body below the plate, this far down from the hinge
+        s_,bb,cap=dict(rib0=(.036,.0102,.016),rib1=(.040,.0102,.016),rib2=(.040,.0102,.016),hatch=(.062,.0106,.018),calfin=(.100,.0099,.014),calfout=(.100,.0099,.014))[nm];o_=pv+d*s_;t_=q['tri'];PV=q['P'];
+        if nm[0]=='c':o_=np.array([sd*(.156+(-.034 if nm=='calfin' else .034)),pv[1]-.088,-.085])
+        i_=np.argmin(np.linalg.norm(PV-(a*((PV-o_)@a)[:,None]+o_)-0*PV,axis=1)*0+np.linalg.norm(PV-o_,axis=1));o_=PV[i_];nk=nn
+        if nm[0]=='c':nk=q['N'][i_]/np.linalg.norm(q['N'][i_])
+        r_=UB.ray_cast(Vector((o_+nk*.004).tolist()),Vector((-nk).tolist()),.08);dp=(r_[3]-.004) if r_[0] is not None else .03;mouth=o_-nk*min(max(dp-bb*.85,-.002),cap);print('   under',round(dp*1000,1),'mm')
+        J.append(dict(mouth=np.round(mouth,4).tolist(),name=nm,side=sd,on='chest' if bn=='chest' else bn+('_l' if sd>0 else '_r'),axis=np.round(a,4).tolist(),pivot=np.round(pv,4).tolist(),normal=np.round(nn,4).tolist(),noz=np.round(pv+d*.016-nn*.004,4).tolist(),width=round(float(w),4),angle=ang,verts=[q['rg'],q['rb']]));q['jet']=nm;print(nm,sd,'mid drop',(d@[0,1,0]).round(2),'w',round(w,3),'n',nn.round(2),q['bone'])
 # ---- struts that carry the back flaps: root on the chest, tip on the flap, so they pull out as the flap opens (no new code or bone)
 def strut(S,Q,bn,r=.0058):
     S,Q=np.array(S,float),np.array(Q,float);d=(Q-S)/np.linalg.norm(Q-S);a=np.cross(d,[0,1,0.]);a/=np.linalg.norm(a);b=np.cross(d,a);th=np.arange(12)*np.pi/6;c=np.cos(th)[:,None]*a+np.sin(th)[:,None]*b
@@ -223,7 +237,7 @@ j['textures']=[dict(sampler=0,extensions={'EXT_texture_webp':{'source':i}}) for 
 M=lambda n_,c,o,nn=None,occ=False,ds=True:dict(name=n_,doubleSided=ds,pbrMetallicRoughness=dict(baseColorTexture=dict(index=c),metallicRoughnessTexture=dict(index=o)),**({'normalTexture':dict(index=nn)} if nn is not None else {}),**({'occlusionTexture':dict(index=o)} if occ else {}))
 j['materials']=[M('Suit',0,2,1),M('Mechanism',6,7),M('Lining',3,5,4,True)];j['asset']['generator']='suit v7';j['accessors']=accs;j['bufferViews']=views;j['buffers']=[dict(byteLength=off)];s=json.dumps(j,separators=(',',':'),ensure_ascii=False).encode();s+=b' '*(-len(s)%4);Dd=b''.join(out)
 open(R+'public/models/suit.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(s)+len(Dd))+struct.pack('<I4s',len(s),b'JSON')+s+struct.pack('<I4s',len(Dd),b'BIN\0')+Dd);print('MB',round((28+len(s)+len(Dd))/1e6,2))
-open(R+'public/models/suit-parts.bin.gz','wb').write(gzip.compress(np.c_[SK,np.full(len(SK),round(np.sqrt(.56)*255))].astype('u1').tobytes(),9,mtime=0));json.dump(J,open(R+'src/jetplates.json','w'),separators=(',',':'))
+open(R+'public/models/suit-parts.bin.gz','wb').write(gzip.compress(np.c_[SK,np.where(SK>0,round(np.sqrt(.56)*255),0)].astype('u1').tobytes(),9,mtime=0));json.dump(J,open(R+'src/jetplates.json','w'),separators=(',',':'))
 from collections import Counter
 print(Counter(q['kind'] for q in PANELS));T=Counter()
 for q in PANELS:T[q['kind']]+=q['tri']
